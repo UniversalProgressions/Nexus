@@ -13,6 +13,7 @@
 | [works.md](works.md) | work 判据、四种结构、roles、集合 | ✅ |
 | [bittorrent.md](bittorrent.md) | BT 元数据、目录模型、零拷贝、做种 | ✅ |
 | [gallerydl.md](gallerydl.md) | Kotlin 版 Danbooru 规格 | ✅ |
+| [nhentai.md](nhentai.md) | nhentai 客户端：URL 解析、元数据、图片 URL 规则、出处声明 | ✅ |
 | [backup.md](backup.md) | manifest/objects、恢复、DB 重建 | ✅ |
 | [security.md](security.md) | 本地 token、LAN 配对、权限 | ✅ |
 | [audit-doctor.md](audit-doctor.md) | 审计、孤儿、完整性 | ✅ |

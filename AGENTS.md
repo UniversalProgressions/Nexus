@@ -21,6 +21,7 @@ Nexus 是一个 Android 原生应用：**手机上的完整媒体库节点**（�
 
 ```bash
 git subtree pull --prefix=repos/gallery-dl https://github.com/mikf/gallery-dl.git master --squash
+git subtree pull --prefix=repos/nhentai https://github.com/DiamondMiner88/nhentai.git main --squash
 ```
 
 ### `repos/gallery-dl`
@@ -40,6 +41,25 @@ git subtree pull --prefix=repos/gallery-dl https://github.com/mikf/gallery-dl.gi
 > ⚠️ 上游是 GPL-2.0 的 Python 代码，我们是**独立实现的 Kotlin 复刻版**。
 > **不要逐行翻译或复制粘贴上游代码** —— 参考它的*行为*（URL 规则、API 字段、错误处理），
 > 用 Kotlin 的惯用写法重新表达。署名声明见 [`NOTICE`](NOTICE)。
+
+### `repos/nhentai`
+
+[DiamondMiner88/nhentai](https://github.com/DiamondMiner88/nhentai) 的 TypeScript 源码（**MIT**），
+同样是**行为参考**。我们的 Kotlin 重写在 [`core/nhentai/`](core/nhentai/)。
+
+**写 nhentai 相关代码时，先读这些位置：**
+
+| 位置 | 内容 |
+|---|---|
+| `repos/nhentai/src/api.ts` | API 入口：`fetchDoujin`、错误包装 |
+| `repos/nhentai/src/apitypes.ts` | 响应字段定义 |
+| `repos/nhentai/src/image.ts` | **图片 URL 构造规则**（`media_id` 不是 `gallery_id`） |
+| `repos/nhentai/src/constants.ts` | 主机与 API 根常量 |
+| `repos/nhentai/src/doujin.ts` | 字段映射与标题三态 |
+
+> 逐功能的来源对照与「未实现列表」见 [`docs/spec/nhentai.md`](docs/spec/nhentai.md) §0。
+> 同样的规矩：参考行为，不逐行翻译；必要处注释 `行为依据：repos/nhentai/...`。
+> MIT 许可证比 GPL 宽松，但仍**必须**保留版权与许可声明。
 
 ---
 

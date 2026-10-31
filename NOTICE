@@ -57,6 +57,48 @@ with this program; if not, write to the Free Software Foundation, Inc.,
   上游完整许可证文本：repos/gallery-dl/LICENSE
 
 --------------------------------------------------------------------------------
-许可证总览：本项目中所有由本项目编写的代码均为 GPL-2.0-or-later。
-            所有 vendored 代码保留其原始许可证。
+2. nhentai —— 行为参考与 Kotlin 重写
+--------------------------------------------------------------------------------
+
+  项目：nhentai
+  作者：DiamondMiner88
+  上游：https://github.com/DiamondMiner88/nhentai
+  许可证：MIT License
+  与本仓库的关系：git subtree，位于 repos/nhentai/（只读参考，不参与构建）
+
+  Nexus 的 `core/nhentai` 模块是对该库**部分功能**的 Kotlin 重写，
+  不是上游的官方 Kotlin/Android 版本，也未获上游背书。
+
+  当前实现范围：
+
+    - 按 gallery id / URL 获取单个 gallery 的元数据
+      （API: GET /api/gallery/{id}）
+    - URL 解析（/g/{id} 及其变体）
+    - 图片 / 封面 / 缩略图 URL 构造（注意使用 media_id 而非 gallery_id）
+    - 图片类型码到扩展名的映射（p/j/g/w → png/jpg/gif/webp）
+
+  明确**未**实现：搜索、首页、按标签搜索、相关推荐、随机 gallery、
+  评论、FlareSolverr 代理、blacklistedTags 过滤。
+
+  逐功能的来源对照见 docs/spec/nhentai.md §0。
+
+  关于代码来源：
+
+    `repos/nhentai/` 中的 TypeScript 源码仅作为**只读行为参考**被 vendor
+    进本仓库，不参与构建、不打包进 APK、不被 Kotlin 代码 import。
+
+    `core/nhentai` 中的 Kotlin 代码为独立编写。我们参考上游的行为契约
+    （API 路径、字段语义、图片 URL 构造规则、类型码映射），
+    但不逐行翻译或复制上游代码。
+    必要处以注释标注「行为依据：repos/nhentai/...」以便追溯。
+
+  MIT 许可证要求：本仓库分发时保留上游的版权声明与许可文本。
+  上游完整许可证文本：repos/nhentai/LICENSE
+
+--------------------------------------------------------------------------------
+许可证总览：
+  本项目中所有由本项目编写的代码均为 GPL-2.0-or-later。
+  所有 vendored 代码保留其原始许可证：
+    - repos/gallery-dl/  → GPL-2.0
+    - repos/nhentai/     → MIT
 --------------------------------------------------------------------------------
