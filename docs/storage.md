@@ -76,8 +76,10 @@
 
 - 导入模型：SAF/MediaStore 选文件 → 复制进专有目录；
 - 不再「就地索引任意目录」；
-- 备份改为 App 自己的导出接口（桌面不能直接读 `Android/data`）；
-- 存储层保留 `PathStorage` / `SAFStorage` 两种 backend。
+- 备份改为 App 自己的导出接口（桌面不能直接读 `Android/data`）。
+
+> **当前决定（2026-10-31）**：暂**不**保留 `SAFStorage` backend，只实现 `FileStorage`。
+> 理由见 [spec/core-storage.md §2](spec/core-storage.md)。上面这段是「权限被收回」时的应急预案，不是当前实现要求。
 
 ## FUSE 性能
 
