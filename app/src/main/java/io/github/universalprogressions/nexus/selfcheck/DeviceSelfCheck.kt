@@ -106,6 +106,9 @@ object DeviceSelfCheck {
             )
         } finally {
             PresetDatabase.delete(dir)
+            // 自检用的是临时目录，删库之外把目录本身也清掉，
+            // 否则 filesDir 下会留一个空的 selfcheck-preset/。
+            dir.delete()
         }
     }
 

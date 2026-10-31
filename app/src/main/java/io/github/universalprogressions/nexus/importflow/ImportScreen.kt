@@ -100,9 +100,11 @@ fun ImportScreen(vm: ImportViewModel) {
 
                 ImportStep.Confirm -> ConfirmStep(
                     state = state,
-                    onConfirm = vm::writeSidecar,
+                    onConfirm = vm::confirmAndImport,
                     onCancel = vm::reselectFolder,
                 )
+
+                ImportStep.Importing -> ImportingStep(state.progressLabel)
 
                 ImportStep.Done -> DoneStep(
                     state = state,
@@ -119,6 +121,7 @@ private fun stepTitle(step: ImportStep): String = when (step) {
     ImportStep.EnterUrl -> "粘贴 nhentai 链接"
     ImportStep.Fetching -> "获取元数据"
     ImportStep.Confirm -> "确认"
+    ImportStep.Importing -> "正在导入"
     ImportStep.Done -> "完成"
 }
 
@@ -162,8 +165,10 @@ private fun ChooseFolderStep(
         HorizontalDivider()
 
         if (browse.isEmpty) {
+            // 用 weight 占满剩余空间，而不是 fillMaxSize ——
+            // fillMaxSize 会把下面的按钮挤出屏幕。
             Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -338,8 +343,13 @@ private fun ConfirmStep(
         HorizontalDivider()
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onConfirm, modifier = Modifier.fillMaxWidth()) {
-                Text("写入 ${NhentaiSidecar.FILE_NAME}")
+                Text("写入元数据并导入")
             }
+            Text(
+                "会先写 ${NhentaiSidecar.FILE_NAME}，再把图片登记进库。图片不会被移动。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
                 Text("取消")
             }
@@ -348,17 +358,57 @@ private fun ConfirmStep(
 }
 
 @Composable
+private fun ImportingStep(label: String?) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CircularProgressIndicator()
+        Text(
+            label ?: "正在导入…",
+            modifier = Modifier.padding(top = 16.dp),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "导入会把每张图片算一遍 hash，首次可能要花一点时间。",
+            modifier = Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun DoneStep(state: ImportUiState, onStartOver: () -> Unit) {
+    val result = state.importResult
+
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("✓ 元数据已保存", style = MaterialTheme.typography.titleLarge)
+        Text("✓ 导入完成", style = MaterialTheme.typography.titleLarge)
+
+        // 导入统计：这几项能直接看出「是不是真的进去了」
+        if (result != null) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatRow("入库图片", "${result.importedCount} 张")
+                    StatRow("其中新增", "${result.assets.count { !it.reused }} 张")
+                    StatRow("复用已有", "${result.assets.count { it.reused }} 张")
+                    StatRow("写入标签", "${result.tagsApplied} 个")
+                    if (result.skippedCount > 0) {
+                        StatRow("跳过文件", "${result.skippedCount} 个")
+                    }
+                    StatRow("耗时", "${result.elapsedMillis} ms")
+                }
+            }
+        }
 
         state.writtenSidecar?.let { file ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("写入位置", style = MaterialTheme.typography.labelMedium)
+                    Text("元数据位置", style = MaterialTheme.typography.labelMedium)
                     Text(
                         file.absolutePath,
                         style = MaterialTheme.typography.bodySmall,
@@ -368,8 +418,33 @@ private fun DoneStep(state: ImportUiState, onStartOver: () -> Unit) {
             }
         }
 
+        // 跳过的文件要能看到原因，不能静默丢弃
+        if (result != null && result.skipped.isNotEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "有文件被跳过",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    result.skipped.take(5).forEach { s ->
+                        Text(
+                            "${s.file.name}：${s.reason}${if (s.message.isBlank()) "" else " (${s.message})"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
+        }
+
         Text(
-            "图片本身没有被移动或修改。",
+            "图片没有被移动或修改，只是登记进了库。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -377,6 +452,17 @@ private fun DoneStep(state: ImportUiState, onStartOver: () -> Unit) {
         Button(onClick = onStartOver, modifier = Modifier.fillMaxWidth()) {
             Text("再导入一本")
         }
+    }
+}
+
+@Composable
+private fun StatRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

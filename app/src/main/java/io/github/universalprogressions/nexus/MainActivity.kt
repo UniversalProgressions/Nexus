@@ -47,7 +47,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val vm: ImportViewModel = viewModel {
                         ImportViewModel(
-                            browser = DirectoryBrowser(DirectoryBrowser.sharedRoot()),
+                            browser = AppGraph.browser(),
+                            importer = AppGraph.importer(app),
                         )
                     }
                     ResumeEffect { vm.refreshPermission() }

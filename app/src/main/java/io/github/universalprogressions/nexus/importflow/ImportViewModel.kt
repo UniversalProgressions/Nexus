@@ -3,6 +3,8 @@ package io.github.universalprogressions.nexus.importflow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.browse.DirectoryBrowser
+import io.github.universalprogressions.nexus.importer.GalleryImporter
+import io.github.universalprogressions.nexus.importer.ImportResult
 import io.github.universalprogressions.nexus.nhentai.NhentaiClient
 import io.github.universalprogressions.nexus.nhentai.NhentaiException
 import io.github.universalprogressions.nexus.nhentai.NhentaiGallery
@@ -36,6 +38,9 @@ enum class ImportStep {
 
     /** 拉取到元数据，等用户确认。 */
     Confirm,
+
+    /** 确认后：先写旁车，再导入库。 */
+    Importing,
 
     /** 已写入旁车。 */
     Done,
@@ -73,7 +78,14 @@ data class ImportUiState(
     val urlInput: String = "",
     val error: String? = null,
     val gallery: NhentaiGallery? = null,
+
+    // ── 导入进度 ─────────────────────────────────────────────
+    /** 当前阶段说明，给用户看的。 */
+    val progressLabel: String? = null,
+    /** 旁车文件（成功后才有）。 */
     val writtenSidecar: File? = null,
+    /** 导入结果（成功后才有）。 */
+    val importResult: ImportResult? = null,
 )
 
 /**
@@ -93,6 +105,7 @@ data class ImportUiState(
  */
 class ImportViewModel(
     val browser: DirectoryBrowser,
+    private val importer: GalleryImporter,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ImportUiState())
@@ -154,6 +167,8 @@ class ImportViewModel(
                 selectedImageCount = 0,
                 gallery = null,
                 writtenSidecar = null,
+                importResult = null,
+                progressLabel = null,
                 error = null,
             )
         }
@@ -218,31 +233,80 @@ class ImportViewModel(
     // ------------------------------------------------------------------ 写入
 
     /**
-     * 把元数据写成 `nhentai.json`。
+     * 确认：**先写旁车，再导入库**。
      *
-     * 已有的同名文件会被覆盖 —— 重新拉取的意义就是刷新。
+     * ## 为什么是这个顺序
+     *
+     * 旁车是一个几 KB 的幂等文本文件，导入是重操作（算 hash、写库）。
+     * 先写旁车的好处：即使导入中途失败，旁车已经落盘，重试时只需重跑导入，
+     * 不用重新拉网络。
+     *
+     * 两步都失败时，第一步的错误优先（旁车都没写成，导入无从谈起）。
      */
-    fun writeSidecar() {
+    fun confirmAndImport() {
         val folder = _state.value.selectedFolder ?: return
         val gallery = _state.value.gallery ?: return
 
         viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
+            _state.update {
+                it.copy(
+                    step = ImportStep.Importing,
+                    progressLabel = "正在写入元数据…",
+                    error = null,
+                )
+            }
+
+            // ── 第一步：旁车 ────────────────────────────────────────
+            val sidecarFile = withContext(Dispatchers.IO) {
                 runCatching {
                     val target = File(folder, NhentaiSidecar.FILE_NAME)
                     target.writeText(NhentaiSidecar.encode(gallery.toSidecar()))
                     target
                 }
+            }.getOrElse { e ->
+                _state.update {
+                    it.copy(
+                        step = ImportStep.Confirm,
+                        progressLabel = null,
+                        error = "写入旁车失败：${e.message}",
+                    )
+                }
+                return@launch
+            }
+
+            // ── 第二步：导入库 ──────────────────────────────────────
+            _state.update {
+                it.copy(writtenSidecar = sidecarFile, progressLabel = "正在导入图片…")
+            }
+
+            val outcome = runCatching {
+                importer.import(
+                    folder = folder,
+                    sidecar = gallery.toSidecar(),
+                    sidecarFile = sidecarFile,
+                )
             }
 
             outcome.fold(
-                onSuccess = { file ->
+                onSuccess = { result ->
                     _state.update {
-                        it.copy(step = ImportStep.Done, writtenSidecar = file, error = null)
+                        it.copy(
+                            step = ImportStep.Done,
+                            progressLabel = null,
+                            importResult = result,
+                            error = null,
+                        )
                     }
                 },
                 onFailure = { e ->
-                    _state.update { it.copy(error = "写入失败：${e.message}") }
+                    // 旁车已经写好了，告诉用户这一点 —— 重试不用重新拉网络
+                    _state.update {
+                        it.copy(
+                            step = ImportStep.Confirm,
+                            progressLabel = null,
+                            error = "旁车已写入，但导入失败：${e.message}",
+                        )
+                    }
                 },
             )
         }

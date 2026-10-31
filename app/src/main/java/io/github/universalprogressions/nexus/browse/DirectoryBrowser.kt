@@ -21,15 +21,24 @@ class DirectoryBrowser(val root: File) {
      * 列出某个目录下的子目录（**不列文件**）。
      *
      * 导入流程只需要选文件夹，列文件只会让界面变吵。
-     * 隐藏目录也列出来 —— 用户可能把漫画放在 `.hidden/` 里。
+     *
+     * ## 为什么默认隐藏点开头目录
+     *
+     * 实测设备上 `/storage/emulated/0/Download` 里有 `.stversions`、
+     * `.7934039a`、`.td2d6d09_868F1E7F...` 这类同步工具和应用留下的目录，
+     * 数量上能盖过用户真正想找的动漫文件夹。
+     *
+     * 漫画放在 `.hidden/` 里是极少数情况，而噪音是常态 ——
+     * 所以默认隐藏，用户真需要时再打开（未实现开关）。
      *
      * 结果按名称排序，不可读的目录直接跳过（不报错，否则停在某个
      * 系统目录上整个列表就空了）。
      */
-    fun listDirectories(dir: File): List<File> {
+    fun listDirectories(dir: File, includeHidden: Boolean = false): List<File> {
         val children = dir.listFiles() ?: return emptyList()
         return children
             .filter { it.isDirectory }
+            .filter { includeHidden || !it.name.startsWith('.') }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
