@@ -29,6 +29,9 @@ class NexusDatabase(driver: SqlDriver) {
     val works = WorkRepository(db)
     val externalRefs = ExternalRefRepository(db)
 
+    /** 扫描 runId 的单调递增序列。见 [ScanRunSequence]。 */
+    val scanRuns = ScanRunSequence(this)
+
     /**
      * 执行一段写事务。
      *

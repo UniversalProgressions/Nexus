@@ -7,6 +7,7 @@ import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.PresetDatabase
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.GalleryImporter
+import io.github.universalprogressions.nexus.library.WorkRefresher
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import java.io.File
 
@@ -103,11 +104,36 @@ object AppGraph {
                 database = database(context),
                 hasher = Sha256Hasher(),
                 // 目前单设备单根。以后做多库根时这里要变成真正的标识。
-                deviceId = "local",
-                rootId = "shared",
+                deviceId = DEVICE_ID,
+                rootId = ROOT_ID,
             ).also { importer = it }
         }
     }
 
+    @Volatile
+    private var refresher: WorkRefresher? = null
+
+    /**
+     * 「刷新这个作品」的执行器。
+     *
+     * 底层是 [LibraryScanner]，但只扫**单个作品的目录**。
+     * 全盘扫描实测 2.5 万文件、几分钟，且产出无归属的 asset —— 不做。
+     */
+    fun workRefresher(context: Context): WorkRefresher {
+        refresher?.let { return it }
+
+        return synchronized(this) {
+            refresher ?: WorkRefresher.default(
+                database = database(context),
+                deviceId = DEVICE_ID,
+                rootId = ROOT_ID,
+            ).also { refresher = it }
+        }
+    }
+
     fun browser(): DirectoryBrowser = DirectoryBrowser(DirectoryBrowser.sharedRoot())
+
+    // 目前单设备单根。以后做多库根时这里要变成真正的标识。
+    const val DEVICE_ID = "local"
+    const val ROOT_ID = "shared"
 }

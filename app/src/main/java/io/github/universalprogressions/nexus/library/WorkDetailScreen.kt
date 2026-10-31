@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -24,6 +26,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -49,6 +53,25 @@ fun WorkDetailScreen(
 ) {
     val state by vm.detail.collectAsStateWithLifecycle()
 
+    // 刷新结果用对话框展示。
+    //
+    // 试过两个方案都不行：
+    // - Box 里 align(TopCenter) 的横幅：被同级的 LazyVerticalGrid 盖住；
+    // - Snackbar：showSnackbar 是挂起的，而 detail state 在刷新后还会更新，
+    //   effect 被取消，Snackbar 还没显示就被收走。
+    //
+    // 对话框是独立的窗口层，不受这些问题影响。
+    state.refreshMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = vm::dismissRefreshMessage,
+            confirmButton = {
+                TextButton(onClick = vm::dismissRefreshMessage) { Text("知道了") }
+            },
+            title = { Text("刷新结果") },
+            text = { Text(message) },
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -62,6 +85,20 @@ fun WorkDetailScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    // 刷新只扫**这个作品的目录**，不扫全盘 ——
+                    // 全盘扫描实测 2.5 万文件、几分钟，且产出无归属。
+                    if (state.refreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(end = 16.dp).size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        IconButton(onClick = vm::refreshCurrentWork) {
+                            Icon(Icons.Default.Refresh, contentDescription = "刷新这个作品")
+                        }
                     }
                 },
             )

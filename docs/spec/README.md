@@ -28,3 +28,4 @@
 | [core-database.md](core-database.md) | `core:sqlite` + `core:database` 的分层、driver 注入、词表导入 | ✅ |
 | [importer.md](importer.md) | 手动导入器：文件夹 + 旁车 → asset / work / tagging | ✅ |
 | [schema-migration.md](schema-migration.md) | schema 变更策略、SQLDelight 可空性陷阱 | ✅ |
+| [scanning.md](scanning.md) | 为什么不做全盘扫描；「刷新这个作品」的实现 | ✅ |

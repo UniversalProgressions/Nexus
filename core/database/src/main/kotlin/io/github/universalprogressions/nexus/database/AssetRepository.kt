@@ -104,6 +104,10 @@ class AssetRepository(private val db: NexusDb) {
         queries.markStaleLocationsMissing(rootId, runId)
     }
 
+    /** 某个 root 下已标 missing 的位置数。 */
+    fun countMissingUnderRoot(rootId: String): Long =
+        queries.countMissingUnderRoot(rootId).executeAsOne()
+
     /**
      * 设置 primary。
      *

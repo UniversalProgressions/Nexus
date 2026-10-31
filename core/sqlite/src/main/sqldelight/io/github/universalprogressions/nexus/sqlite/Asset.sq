@@ -99,6 +99,15 @@ UPDATE asset_location
 SET is_missing = 1
 WHERE root_id = ? AND last_seen_run < ? AND is_missing = 0;
 
+/**
+ * 某个 root 下已标 missing 的位置数。
+ *
+ * 用于衡量一次清扫到底变了多少 —— 清扫前后的差就是本次新增的 missing。
+ */
+countMissingUnderRoot:
+SELECT COUNT(*) FROM asset_location
+WHERE root_id = ? AND is_missing = 1;
+
 /** 任选一个未缺失的 location 提升为 primary（部分唯一索引要求先降级旧的）。 */
 clearPrimaryForAsset:
 UPDATE asset_location SET is_primary = 0 WHERE asset_id = ?;

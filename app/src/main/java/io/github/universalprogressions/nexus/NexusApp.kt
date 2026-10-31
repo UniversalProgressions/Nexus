@@ -85,7 +85,10 @@ fun NexusAppRoot() {
     ) { mutableStateOf<Route>(Route.Library) }
 
     val libraryVm: LibraryViewModel = viewModel {
-        LibraryViewModel(AppGraph.database(context))
+        LibraryViewModel(
+            database = AppGraph.database(context),
+            refresher = AppGraph.workRefresher(context),
+        )
     }
 
     when (val current = route) {

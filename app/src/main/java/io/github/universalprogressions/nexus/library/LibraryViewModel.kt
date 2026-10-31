@@ -26,6 +26,7 @@ data class LibraryUiState(
     /** 筛选后的结果，界面直接用它。 */
     val works: List<WorkSummary> = emptyList(),
     val error: String? = null,
+
 )
 
 /** work 详情的状态。 */
@@ -36,6 +37,12 @@ data class WorkDetailUiState(
     /** 标签名 → 分类名，已按分类排序。 */
     val tags: List<Pair<String, String>> = emptyList(),
     val error: String? = null,
+
+    // ── 刷新 ───────────────────────────────────────────────
+    /** 刷新进行中。 */
+    val refreshing: Boolean = false,
+    /** 刷新结果摘要；null 表示没刷过。 */
+    val refreshMessage: String? = null,
 )
 
 /**
@@ -51,6 +58,7 @@ data class WorkDetailUiState(
  */
 class LibraryViewModel(
     private val database: NexusDatabase,
+    private val refresher: WorkRefresher,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -147,6 +155,71 @@ class LibraryViewModel(
         return result
     }
 
+    // ------------------------------------------------------------------ 扫描
+
+    // ------------------------------------------------------------------ 刷新作品
+
+    /**
+     * 刷新当前打开的作品：只重扫它的目录，把磁盘变化同步回来。
+     *
+     * ## 为什么不扫全盘
+     *
+     * 实测 `/storage/emulated/0` 上有 2.5 万个媒体文件，全盘首次扫描要好几分钟；
+     * 而且产出的只是无归属的 asset —— 没有 work、没有标签，用户用不了。
+     *
+     * 一本漫画的边界只有用户知道，所以库的构成由**导入**决定，
+     * 扫描只维护**已有内容**。
+     */
+    fun refreshCurrentWork() {
+        val current = _detail.value
+        val summary = current.summary ?: return
+        if (current.refreshing) return
+
+        viewModelScope.launch {
+            _detail.update { it.copy(refreshing = true, refreshMessage = null) }
+
+            val paths = current.members.map { it.assetId.asUuidString() to it.path }
+            val outcome = runCatching { refresher.refresh(paths) }
+
+            if (outcome.isFailure) {
+                val e = outcome.exceptionOrNull()
+                _detail.update {
+                    it.copy(
+                        refreshing = false,
+                        refreshMessage = "刷新失败：${e?.javaClass?.simpleName}: ${e?.message}",
+                    )
+                }
+                return@launch
+            }
+
+            val result = outcome.getOrThrow()
+
+            // 重新读数据（location 可能变了），但**不重建整个 state** ——
+            // 重建会把刚算出来的 refreshMessage 冲掉。
+            val reloaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    database.works.members(summary.id) to database.works.tags(summary.id)
+                        .map { (name, category) -> name to category.wireName }
+                }
+            }
+
+            _detail.update { current2 ->
+                val (members, tags) = reloaded.getOrDefault(current2.members to current2.tags)
+                current2.copy(
+                    refreshing = false,
+                    refreshMessage = result.summary,
+                    members = members,
+                    tags = tags,
+                )
+            }
+        }
+    }
+
+    /** 关掉刷新结果提示。 */
+    fun dismissRefreshMessage() {
+        _detail.update { it.copy(refreshMessage = null) }
+    }
+
     /** 标签前缀补全：只返回**确实被用过**的标签。 */
     suspend fun suggestTags(prefix: String, limit: Long = 10): List<String> =
         withContext(Dispatchers.IO) {
@@ -158,10 +231,16 @@ class LibraryViewModel(
             }.getOrDefault(emptyList())
         }
 
-    /** 打开一个 work 的详情。 */
-    fun openWork(id: Id) {
+    /**
+     * 打开一个 work 的详情。
+     *
+     * @param keepMessage 保留当前的刷新提示。
+     *   刷新完需要重读数据，但不能把刚算出来的「已刷新 N 项」冲掉。
+     */
+    fun openWork(id: Id, keepMessage: Boolean = false) {
         viewModelScope.launch {
-            _detail.value = WorkDetailUiState(loading = true)
+            val previousMessage = if (keepMessage) _detail.value.refreshMessage else null
+            _detail.value = WorkDetailUiState(loading = true, refreshMessage = previousMessage)
 
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
@@ -181,6 +260,8 @@ class LibraryViewModel(
                         members = members,
                         tags = tags,
                         error = if (summary == null) "这个作品已不存在" else null,
+                        // 重读数据不应冲掉刷新提示
+                        refreshMessage = previousMessage,
                     )
                 },
                 onFailure = { e ->
