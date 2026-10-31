@@ -1,0 +1,48 @@
+-- 验证点 1：BLOB 主键 + WITHOUT ROWID
+-- 验证点 5：唯一索引 + 部分索引
+-- 验证点 6：BLOB 作为外键目标
+
+CREATE TABLE asset (
+    id          BLOB NOT NULL PRIMARY KEY,
+    content_hash BLOB NOT NULL,
+    indexed_at  INTEGER NOT NULL,
+    forgotten_at INTEGER,
+    byte_size   INTEGER NOT NULL DEFAULT 0,
+    media_kind  TEXT NOT NULL DEFAULT 'image'
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX asset_hash ON asset(content_hash);
+
+-- 部分索引：只给未遗忘的 asset 建索引，搜索默认不返回墓碑
+CREATE INDEX asset_indexed_at ON asset(indexed_at DESC) WHERE forgotten_at IS NULL;
+
+countAssets:
+SELECT COUNT(*) FROM asset;
+
+-- 验证点 2：多个 location，最多一个 primary
+CREATE TABLE asset_location (
+    id          BLOB NOT NULL PRIMARY KEY,
+    asset_id    BLOB NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    device_id   TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    root_id     TEXT NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'original',
+    is_primary  INTEGER NOT NULL DEFAULT 0,
+    is_missing  INTEGER NOT NULL DEFAULT 0,
+    size        INTEGER NOT NULL,
+    mtime_sec   INTEGER NOT NULL,
+    last_seen_run INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX location_device_path ON asset_location(device_id, path);
+CREATE INDEX location_asset ON asset_location(asset_id);
+
+-- 部分索引 + 唯一：每个 asset 最多一个 primary
+CREATE UNIQUE INDEX location_one_primary
+    ON asset_location(asset_id) WHERE is_primary = 1;
+
+-- 验证点 2：扫描清扫时按 run 查
+CREATE INDEX location_stale ON asset_location(root_id, last_seen_run);
+
+selectByAsset:
+SELECT * FROM asset_location WHERE asset_id = ? ORDER BY path;

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-10-31T13:04:21.738Z" hostname="DESKTOP-CFKJDHP" time="0.967">
+  <properties/>
+  <testcase name="cursor pagination yields a stable total order with identical timestamps" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.674"/>
+  <testcase name="partial unique index enforces one primary location per asset" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.021"/>
+  <testcase name="view exposes primary path and hides forgotten assets" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.081"/>
+  <testcase name="without rowid tables reject duplicate primary keys" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.012"/>
+  <testcase name="exclude removes assets carrying the blacklisted tag" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.049"/>
+  <testcase name="schema creates without rowid tables" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.031"/>
+  <testcase name="multi tag AND returns only targets matching every tag" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.01"/>
+  <testcase name="tag resolves through alias after rename" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.008"/>
+  <testcase name="rejected taggings are invisible through the accepted view" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.025"/>
+  <testcase name="multiple non-primary locations are allowed" classname="io.github.universalprogressions.nexus.spike.SchemaSpikeTest" time="0.032"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

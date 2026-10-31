@@ -1,0 +1,38 @@
+-- 验证点 1：带 name 唯一约束的 WITHOUT ROWID 词表表
+-- 验证点 3：tag 的 name 历史 / 别名
+-- 验证点 4：多态 tagging（asset 或 work）
+
+CREATE TABLE tag (
+    id          BLOB NOT NULL PRIMARY KEY,
+    name        TEXT NOT NULL,
+    category    TEXT NOT NULL DEFAULT 'general',
+    is_deprecated INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX tag_name ON tag(name);
+
+-- 别名：旧名 -> tag。用于「改名后旧输入仍可解析」
+CREATE TABLE tag_alias (
+    alias       TEXT NOT NULL PRIMARY KEY,
+    tag_id      BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+-- 验证点 4：多态断言。target_id 指向 asset 或 work，由 target_kind 区分。
+-- 这里刻意**不加外键**：多态表无法建指向两张表的外键，
+-- 完整性靠应用层 + Doctor 检查（见 spec/data-model.md §9）。
+CREATE TABLE tagging (
+    target_kind TEXT NOT NULL,      -- 'asset' | 'work'
+    target_id   BLOB NOT NULL,
+    tag_id      BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+    source      TEXT NOT NULL,      -- 'manual' | 'import' | 'ai'
+    review      TEXT NOT NULL,      -- 'pending' | 'accepted' | 'rejected'
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (target_kind, target_id, tag_id, source)
+) WITHOUT ROWID;
+
+-- 验证点 2：部分索引 —— 搜索只认 accepted，索引也只建 accepted 的
+CREATE INDEX tagging_accepted ON tagging(tag_id, target_kind, target_id)
+    WHERE review = 'accepted';
+
+CREATE INDEX tagging_target ON tagging(target_kind, target_id);

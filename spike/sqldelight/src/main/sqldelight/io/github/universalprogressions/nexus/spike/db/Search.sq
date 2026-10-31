@@ -1,0 +1,76 @@
+-- 验证点 3：视图
+-- 验证点 5：多标签 AND（HAVING COUNT(DISTINCT)）
+-- 验证点 5：exclude（NOT EXISTS）
+-- 验证点 7：游标分页（(indexed_at, id) 全序）
+
+-- 视图：只看的见的 asset + 它的 primary path
+CREATE VIEW asset_with_primary_path AS
+SELECT
+    a.id            AS asset_id,
+    a.content_hash  AS content_hash,
+    a.indexed_at    AS indexed_at,
+    a.media_kind    AS media_kind,
+    l.path          AS primary_path
+FROM asset AS a
+LEFT JOIN asset_location AS l
+    ON l.asset_id = a.id AND l.is_primary = 1 AND l.is_missing = 0
+WHERE a.forgotten_at IS NULL;
+
+-- 视图：accepted 标签断言，把多态摊平成方便 join 的形状
+CREATE VIEW accepted_tagging AS
+SELECT target_kind, target_id, tag_id, source
+FROM tagging
+WHERE review = 'accepted';
+
+-- 多标签 AND：asset 必须同时命中所有给定 tag_id
+-- SQLDelight 不支持动态 IN 列表，所以这里用固定数量的占位符。
+-- 真实实现按「最大同时搜索标签数」生成，或用 CTE 变通。
+-- 这个查询能编译通过本身就是验证点。
+selectAssetsWithAllTags:
+SELECT t.target_id
+FROM accepted_tagging AS t
+WHERE t.target_kind = 'asset'
+  AND t.tag_id IN (?, ?)
+GROUP BY t.target_id
+HAVING COUNT(DISTINCT t.tag_id) = 2;
+
+-- exclude：带黑名单标签的 asset 不返回
+selectAssetsExcludingTag:
+SELECT v.asset_id, v.primary_path
+FROM asset_with_primary_path AS v
+WHERE NOT EXISTS (
+    SELECT 1 FROM accepted_tagging AS t
+    WHERE t.target_kind = 'asset'
+      AND t.target_id = v.asset_id
+      AND t.tag_id = ?
+)
+ORDER BY v.indexed_at DESC, v.asset_id DESC
+LIMIT ?;
+
+-- 游标分页：同一 indexed_at 用 id 兜底，保证全序稳定
+selectAssetsPageAfter:
+SELECT v.asset_id, v.indexed_at, v.primary_path
+FROM asset_with_primary_path AS v
+WHERE v.indexed_at < ?
+   OR (v.indexed_at = ? AND v.asset_id < ?)
+ORDER BY v.indexed_at DESC, v.asset_id DESC
+LIMIT ?;
+
+-- 标签前缀补全（走当前名索引）
+selectTagPrefix:
+SELECT id, name, category
+FROM tag
+WHERE name LIKE :prefix || '%' AND is_deprecated = 0
+ORDER BY name
+LIMIT :limit;
+
+-- 通过别名解析标签（改名后旧输入仍可用）
+resolveTagByNameOrAlias:
+SELECT t.id, t.name
+FROM tag AS t
+WHERE t.name = :input
+UNION
+SELECT t.id, t.name
+FROM tag_alias AS a
+JOIN tag AS t ON t.id = a.tag_id
+WHERE a.alias = :input;

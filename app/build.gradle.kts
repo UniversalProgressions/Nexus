@@ -34,6 +34,14 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        unitTests {
+            // Compose Preview 和 Robolectric 都需要编译后的 Android 资源
+            // 来解析 layout XML 与 theme 属性。关掉会导致
+            // `generateDebugComposePreviewRunfiles` 任务创建失败。
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {

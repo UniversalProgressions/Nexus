@@ -45,6 +45,9 @@
 
 1. `.sq` 文件是 Android 的权威 schema，与 [spec/data-model.md](spec/data-model.md) 的宏观模型保持一致；CI 里跑 SQLDelight 的 schema 校验。
 2. ID 用 `ByteArray`（16 字节），时间用 `Long`（epoch ms），不需要 TypeConverter。
+   ⚠️ **`.sq` 里必须写 `BLOB`，不能写 `BLOB(16)`** —— SQLDelight 2.4.1 的解析器
+   不接受带长度的 BLOB，会直接报语法错（已验证，见 ADR-AND-021 的 spike 结果）。
+   长度约束靠应用层保证；SQLite 本身也不强制 BLOB 长度。
 3. 连接参数：`foreign_keys=ON`、`journal_mode=WAL`、`busy_timeout=5000`。
 4. 单写者：Kotlin 核心是唯一写者；Go BT sidecar 不碰 DB。
 5. 迁移用 `.sqm`，从 version 1 开始；禁止 destructive migration。
@@ -53,6 +56,8 @@
 
 ## 风险
 
-- **SQLDelight 对 `WITHOUT ROWID` / 部分索引 / 视图的解析支持**要在第一个 spike 里验证；如果某个特性不支持，再决定是退到裸 SQLite 还是调整 DDL；
+- ~~**SQLDelight 对 `WITHOUT ROWID` / 部分索引 / 视图的解析支持**要在第一个 spike 里验证~~
+  ✅ **已验证通过**（2026-10-31）。四类特性全部支持；唯一的坑是 `BLOB(16)` 写法非法。
+  详见 [ADR-AND-021 的 spike 结果](decisions.md)；验证代码在 `spike/sqldelight`。
 - AI 对 SQLDelight 的熟悉度不如 Room，但 SQL 是标准，生成代码也稳定；
 - 多模块下把 SQLDelight 放在 `core:database`，其他模块只依赖生成的 Queries/Repository。

@@ -135,5 +135,37 @@
 
 - 决定：Android 端用 SQLDelight；`.sq` 为权威 schema，Room 不用。
 - 理由：schema 依赖 `WITHOUT ROWID`、部分索引、视图、复杂搜索 SQL；Room 的实体模型表达不了，只能 callback 绕过，迁移/校验会变脆。
-- 风险：先在 spike 里验证 SQLDelight 对这三类 DDL 的支持。
-- 状态：已定（2026-10-31）
+- 状态：已定（2026-10-31；同日 spike 验证通过，见下）
+
+### Spike 结果（2026-10-31 验证通过）
+
+验证方式：`spike/sqldelight` 模块按完整 schema（asset / location / tag / tagging /
+work / collection / 视图 / 搜索查询）写了一整套 `.sq`，在两层验证：
+
+1. **编译期**——SQLDelight 2.4.1 生成器能解析并生成代码；
+2. **运行期**——生成的 schema 在真实 SQLite（JDBC 内存库）上建得起来，
+   且特性行为符合预期。
+
+| 特性 | 结果 | 备注 |
+|---|---|---|
+| `WITHOUT ROWID` | ✅ | 建表、写入、复合主键、自引用 DAG 边都行 |
+| 部分索引 | ✅ | `WHERE forgotten_at IS NULL`、`WHERE review = 'accepted'` |
+| 部分**唯一**索引 | ✅ | `UNIQUE INDEX ... WHERE is_primary = 1` 真能拦住第二个 primary |
+| 视图 | ✅ | 含 `LEFT JOIN` + `WHERE` 的视图可建可查 |
+| BLOB 主键 / 外键 | ✅ | 但**不能带长度**（见下） |
+| `HAVING COUNT(DISTINCT ...)` | ✅ | 多标签 AND 可用 |
+| `NOT EXISTS` | ✅ | exclude 可用 |
+| `UNION` 别名解析 | ✅ | 改名后旧输入仍可解析 |
+| 游标分页 `(indexed_at, id)` | ✅ | 相同时间戳下全序稳定，不重不漏 |
+
+**唯一发现的不兼容点：`BLOB(16)` 写不得。**
+SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接报
+`')', ',', <column constraint real> or AS expected, got '('`，
+并连带让所有引用该表的视图/查询报 `No column found`（噪音很大，根因只有这一处）。
+
+- 影响：`docs/database.md` §2 的「ID 用 `ByteArray`（16 字节）」仍然成立，
+  但 `.sq` 里必须写 `BLOB` 而不是 `BLOB(16)`；长度约束靠应用层保证。
+- SQLite 本身也不强制 BLOB 长度（类型亲和性），所以无实质损失。
+
+**结论：ADR-AND-021 选型成立，可按 SQLDelight 推进 `core:database`。**
+验证代码保留在 `spike/sqldelight`，真实 schema 落地后可删除该模块。
