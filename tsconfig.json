@@ -1,0 +1,13 @@
+{
+    "compilerOptions": {
+        "module": "nodenext",
+        "moduleResolution": "nodenext",
+        "target": "es2021",
+        "lib": ["es2021"],
+        "outDir": "./dist",
+        "strict": true,
+        "declaration": true,
+        "removeComments": true
+    },
+    "include": ["src"]
+}
