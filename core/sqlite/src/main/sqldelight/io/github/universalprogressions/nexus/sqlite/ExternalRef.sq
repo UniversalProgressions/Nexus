@@ -1,0 +1,36 @@
+-- 来源记录：这个 asset 来自哪个站点的哪个帖子。
+--
+-- 见 docs/spec/data-model.md §2。一个 asset 可以有多条 ref
+-- （同一张图同时出现在两个站点），但 `(site, post, page)` 唯一。
+
+CREATE TABLE external_ref (
+    site     TEXT    NOT NULL,
+    post     TEXT    NOT NULL,
+    page     INTEGER NOT NULL DEFAULT 0,
+    asset_id BLOB    NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    url      TEXT    NOT NULL,
+    -- 原始 JSON payload。用于以后重新解析而不必重新请求网络。
+    payload  TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (site, post, page)
+) WITHOUT ROWID;
+
+CREATE INDEX external_ref_asset ON external_ref(asset_id);
+
+/**
+ * 重复导入时**更新而不是新增**（data-model.md §3）。
+ *
+ * 用 REPLACE：external_ref 没有东西引用它，cascade 无副作用。
+ */
+upsertExternalRef:
+INSERT OR REPLACE INTO external_ref(site, post, page, asset_id, url, payload, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectExternalRef:
+SELECT * FROM external_ref WHERE site = ? AND post = ? AND page = ?;
+
+selectExternalRefsForAsset:
+SELECT * FROM external_ref WHERE asset_id = ? ORDER BY site, post, page;
+
+countExternalRefs:
+SELECT COUNT(*) FROM external_ref;

@@ -1,6 +1,7 @@
 package io.github.universalprogressions.nexus.database
 
 import io.github.universalprogressions.nexus.model.Id
+import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.Tag
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 
@@ -35,11 +36,21 @@ class TagRepository(private val db: NexusDb) {
     /**
      * 解析用户输入到标签实体：先当前名，再活跃别名。
      *
-     * 返回 `null` 表示「词表里没有这个标签」—— 调用方应该提示用户
+     * 输入会先**规范化**（`IdFactory.normalizeTagName`），因为：
+     * - nhentai 的标签用空格（`big breasts`），词表里是下划线（`big_breasts`）；
+     * - 用户手输时大小写不定。
+     *
+     * 返回 `null` 表示「词表里没有这个标签」—— 调用方应提示用户
      * 「未知标签」，而不是静默忽略（见 spec/search.md §2）。
      */
-    fun resolve(input: String): Tag? =
-        queries.resolveTagByNameOrAlias(input).executeAsList().firstOrNull()?.toModel()
+    fun resolve(input: String): Tag? {
+        val normalized = IdFactory.normalizeTagName(input)
+        if (normalized.isEmpty()) return null
+        return queries.resolveTagByNameOrAlias(normalized)
+            .executeAsList()
+            .firstOrNull()
+            ?.toModel()
+    }
 
     fun aliasesOf(tagId: Id): List<String> =
         queries.selectAliasesForTag(tagId.toBytes()).executeAsList()

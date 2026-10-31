@@ -25,6 +25,9 @@ class NexusDatabase(driver: SqlDriver) {
 
     val tags = TagRepository(db)
     val assets = AssetRepository(db)
+    val taggings = TaggingRepository(db)
+    val works = WorkRepository(db)
+    val externalRefs = ExternalRefRepository(db)
 
     /**
      * 执行一段写事务。
