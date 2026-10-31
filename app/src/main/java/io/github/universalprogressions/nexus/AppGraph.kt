@@ -62,6 +62,16 @@ object AppGraph {
                     }
                 }
 
+                val dbFile = File(app.filesDir, PresetDatabase.TARGET_NAME)
+
+                // schema 变过（加表/加列）就重建。
+                //
+                // 必须在 installIfNeeded **之前**判断：installIfNeeded 只在
+                // 文件不存在时拷贝，已存在就跳过，不会帮我们处理旧结构。
+                if (SchemaGuard.isStale(dbFile)) {
+                    PresetDatabase.delete(app.filesDir)
+                }
+
                 PresetDatabase.installIfNeeded(
                     assetOpener = { app.assets.open(PresetDatabase.ASSET_NAME) },
                     assetSize = assetSize,
@@ -71,8 +81,13 @@ object AppGraph {
                 val driver = AndroidSqliteDriver(
                     schema = NexusDb.Schema,
                     context = app,
-                    name = File(app.filesDir, PresetDatabase.TARGET_NAME).absolutePath,
+                    name = dbFile.absolutePath,
                 )
+
+                // 首次写入指纹。之后的启动就能靠它发现结构变化。
+                SchemaGuard.readStructureFingerprint(dbFile)?.let { fp ->
+                    SchemaGuard.stamp(dbFile, fp)
+                }
 
                 NexusDatabase(driver).also { database = it }
             }

@@ -11,12 +11,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
 import io.github.universalprogressions.nexus.library.LibraryScreen
 import io.github.universalprogressions.nexus.library.LibraryViewModel
+import io.github.universalprogressions.nexus.library.PageViewerScreen
 import io.github.universalprogressions.nexus.library.WorkDetailScreen
 import io.github.universalprogressions.nexus.selfcheck.AndroidSelfCheckDriver
 import io.github.universalprogressions.nexus.selfcheck.FirstLaunchStore
@@ -37,6 +39,7 @@ import io.github.universalprogressions.nexus.selfcheck.SelfCheckViewModel
 private sealed interface Route {
     data object Library : Route
     data class Detail(val workId: String) : Route
+    data class Viewer(val page: Int) : Route
     data object Import : Route
 }
 
@@ -64,6 +67,7 @@ fun NexusAppRoot() {
             save = { r ->
                 when (r) {
                     is Route.Detail -> "detail:${r.workId}"
+                    is Route.Viewer -> "viewer:${r.page}"
                     Route.Import -> "import"
                     Route.Library -> "library"
                 }
@@ -71,6 +75,8 @@ fun NexusAppRoot() {
             restore = { s ->
                 when {
                     s.startsWith("detail:") -> Route.Detail(s.removePrefix("detail:"))
+                    s.startsWith("viewer:") ->
+                        Route.Viewer(s.removePrefix("viewer:").toIntOrNull() ?: 0)
                     s == "import" -> Route.Import
                     else -> Route.Library
                 }
@@ -119,6 +125,20 @@ fun NexusAppRoot() {
             WorkDetailScreen(
                 vm = libraryVm,
                 onBack = { route = Route.Library },
+                onOpenPage = { index -> route = Route.Viewer(index) },
+            )
+        }
+
+        is Route.Viewer -> {
+            val detail by libraryVm.detail.collectAsStateWithLifecycle()
+            PageViewerScreen(
+                paths = detail.members.map { it.path },
+                initialIndex = current.page,
+                onBack = {
+                    // 回详情页，保留原来的作品
+                    detail.summary?.let { route = Route.Detail(it.id.asUuidString()) }
+                        ?: run { route = Route.Library }
+                },
             )
         }
     }

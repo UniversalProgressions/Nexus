@@ -78,18 +78,45 @@ SELECT
     w.title         AS title,
     w.work_kind     AS work_kind,
     w.created_at    AS created_at,
-    (SELECT COUNT(*) FROM work_asset AS wa WHERE wa.work_id = w.id) AS member_count,
-    (SELECT l.path
-       FROM work_asset AS wa
-       JOIN asset_location AS l ON l.asset_id = wa.asset_id AND l.is_primary = 1
-      WHERE wa.work_id = w.id
-      ORDER BY wa.role, wa.asset_id
-      LIMIT 1)      AS cover_path
+    COUNT(wa.asset_id) AS member_count,
+    -- 封面：第一个成员的 primary 路径。
+    -- 用 LEFT JOIN 而不是标量子查询 —— SQLDelight 对子查询列的可空性推断
+    -- 不准（会标成非空 String，运行时读到 NULL 直接 NPE）。
+    MIN(CASE WHEN l.is_primary = 1 THEN l.path END) AS cover_path,
+    -- 来源 gallery。external_ref 挂在第一张图上（page = 0）。
+    -- 用于「同一 gallery 被导入多次」的提示 —— 不做自动去重，
+    -- 但要让用户看得出这是同一本。
+    MIN(er.post) AS source_post,
+    MIN(er.site) AS source_site
 FROM work AS w
+LEFT JOIN work_asset AS wa ON wa.work_id = w.id
+LEFT JOIN asset_location AS l ON l.asset_id = wa.asset_id AND l.is_primary = 1
+LEFT JOIN external_ref AS er ON er.asset_id = wa.asset_id AND er.page = 0
+GROUP BY w.id
 ORDER BY w.created_at DESC, w.id DESC;
+
+/**
+ * 同一 (site, post) 被几个 work 引用。
+ *
+ * 单独一条查询，比塞进 summaries 简单得多 —— 后者要写自连接子查询，
+ * 既绕又难以让 SQLDelight 正确推断类型。
+ */
+countWorksBySource:
+SELECT COUNT(DISTINCT wa.work_id)
+FROM work_asset AS wa
+JOIN external_ref AS er ON er.asset_id = wa.asset_id AND er.page = 0
+WHERE er.site = ? AND er.post = ?;
 
 countAllWorks:
 SELECT COUNT(*) FROM work;
+
+/** work 上所有可搜索的标签，带分类。 */
+selectWorkTags:
+SELECT t.id, t.name, t.category, t.post_count
+FROM tagging AS tg
+JOIN tag AS t ON t.id = tg.tag_id
+WHERE tg.target_kind = 'work' AND tg.target_id = ? AND tg.review = 'accepted'
+ORDER BY t.category, t.name;
 
 /**
  * work 的成员，带展示用的路径。

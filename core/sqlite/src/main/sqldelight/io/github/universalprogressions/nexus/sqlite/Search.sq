@@ -53,3 +53,38 @@ WHERE NOT EXISTS (
 )
 ORDER BY indexed_at DESC, asset_id DESC
 LIMIT :limit;
+
+-- ------------------------------------------------------------------ work 搜索
+--
+-- 目前只做「单个标签筛选」与「名称包含」两种。多标签 AND 已经
+-- 在 asset 上验证过，但 UI 还没做到那一步。
+
+/** 带指定标签的 work。 */
+selectWorksWithTag:
+SELECT w.id, w.title, w.work_kind, w.created_at
+FROM work AS w
+JOIN tagging AS tg ON tg.target_kind = 'work' AND tg.target_id = w.id
+WHERE tg.tag_id = ? AND tg.review = 'accepted'
+ORDER BY w.created_at DESC, w.id DESC;
+
+/** 标题包含关键词的 work（简单 LIKE，不区分大小写靠 SQLite 默认）。 */
+selectWorksByTitle:
+SELECT w.id, w.title, w.work_kind, w.created_at
+FROM work AS w
+WHERE w.title LIKE '%' || :query || '%'
+ORDER BY w.created_at DESC, w.id DESC;
+
+/**
+ * 标签名称前缀补全，只返回**确实被用过**的标签。
+ *
+ * 直接用词表会给出几万个从没用过的标签，对筛选没帮助。
+ */
+selectUsedTagPrefix:
+SELECT DISTINCT t.id, t.name, t.category
+FROM tagging AS tg
+JOIN tag AS t ON t.id = tg.tag_id
+WHERE tg.target_kind = 'work'
+  AND tg.review = 'accepted'
+  AND t.name LIKE :prefix || '%'
+ORDER BY t.name
+LIMIT :limit;

@@ -17,6 +17,13 @@ import kotlinx.coroutines.withContext
 /** 库列表的状态。 */
 data class LibraryUiState(
     val loading: Boolean = true,
+    /** 全部 works（未筛选）。 */
+    val allWorks: List<WorkSummary> = emptyList(),
+    /** 当前筛选关键词；空串表示不筛。 */
+    val query: String = "",
+    /** 当前筛选的标签名；null 表示不按标签筛。 */
+    val tagFilter: String? = null,
+    /** 筛选后的结果，界面直接用它。 */
     val works: List<WorkSummary> = emptyList(),
     val error: String? = null,
 )
@@ -26,6 +33,8 @@ data class WorkDetailUiState(
     val loading: Boolean = true,
     val summary: WorkSummary? = null,
     val members: List<WorkMember> = emptyList(),
+    /** 标签名 → 分类名，已按分类排序。 */
+    val tags: List<Pair<String, String>> = emptyList(),
     val error: String? = null,
 )
 
@@ -65,17 +74,89 @@ class LibraryViewModel(
 
             outcome.fold(
                 onSuccess = { works ->
-                    _state.value = LibraryUiState(loading = false, works = works)
+                    _state.update { current ->
+                        current.copy(
+                            loading = false,
+                            allWorks = works,
+                            works = applyFilters(works, current.query, current.tagFilter),
+                            error = null,
+                        )
+                    }
                 },
                 onFailure = { e ->
-                    _state.value = LibraryUiState(
-                        loading = false,
-                        error = "读取库失败：${e.message}",
-                    )
+                    // message 对某些 SQLite 异常是 null，把类型也带上，
+                    // 否则用户（和我们）只能看到“读取库失败：null”。
+                    val detail = e.message?.takeIf { it.isNotBlank() }
+                        ?: e.cause?.message?.takeIf { it.isNotBlank() }
+                        ?: "（无详细信息）"
+                    _state.update {
+                        it.copy(
+                            loading = false,
+                            error = "读取库失败：${e.javaClass.simpleName}\n$detail",
+                        )
+                    }
                 },
             )
         }
     }
+
+    /** 按标题关键词筛选（本地筛，数据量小）。 */
+    fun onQueryChange(query: String) {
+        _state.update { current ->
+            current.copy(
+                query = query,
+                works = applyFilters(current.allWorks, query, current.tagFilter),
+            )
+        }
+    }
+
+    /** 按标签筛选；传 null 取消。 */
+    fun setTagFilter(tagName: String?) {
+        _state.update { current ->
+            current.copy(
+                tagFilter = tagName,
+                works = applyFilters(current.allWorks, current.query, tagName),
+            )
+        }
+    }
+
+    /**
+     * 应用筛选。
+     *
+     * 标题筛选在前端做 —— 库量小，没必要每次敲一个字都查库。
+     * 标签筛选交给数据库（点击触发，频率低）。
+     */
+    private fun applyFilters(
+        works: List<WorkSummary>,
+        query: String,
+        tagFilter: String?,
+    ): List<WorkSummary> {
+        var result = works
+
+        if (query.isNotBlank()) {
+            val q = query.trim()
+            result = result.filter { it.title.contains(q, ignoreCase = true) }
+        }
+
+        if (tagFilter != null) {
+            val ids = runCatching { database.works.idsWithTag(tagFilter) }
+                .getOrDefault(emptySet())
+            result = result.filter { it.id in ids }
+        }
+
+        return result
+    }
+
+    /** 标签前缀补全：只返回**确实被用过**的标签。 */
+    suspend fun suggestTags(prefix: String, limit: Long = 10): List<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                database.db.searchQueries
+                    .selectUsedTagPrefix(prefix, limit)
+                    .executeAsList()
+                    .map { it.name }
+            }.getOrDefault(emptyList())
+        }
 
     /** 打开一个 work 的详情。 */
     fun openWork(id: Id) {
@@ -86,23 +167,29 @@ class LibraryViewModel(
                 runCatching {
                     val summary = database.works.summaries().firstOrNull { it.id == id }
                     val members = database.works.members(id)
-                    summary to members
+                    val tags = database.works.tags(id)
+                        .map { (name, category) -> name to category.wireName }
+                    Triple(summary, members, tags)
                 }
             }
 
             outcome.fold(
-                onSuccess = { (summary, members) ->
+                onSuccess = { (summary, members, tags) ->
                     _detail.value = WorkDetailUiState(
                         loading = false,
                         summary = summary,
                         members = members,
+                        tags = tags,
                         error = if (summary == null) "这个作品已不存在" else null,
                     )
                 },
                 onFailure = { e ->
+                    val detail = e.message?.takeIf { it.isNotBlank() }
+                        ?: e.cause?.message?.takeIf { it.isNotBlank() }
+                        ?: "（无详细信息）"
                     _detail.value = WorkDetailUiState(
                         loading = false,
-                        error = "读取详情失败：${e.message}",
+                        error = "读取详情失败：${e.javaClass.simpleName}\n$detail",
                     )
                 },
             )

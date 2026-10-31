@@ -27,3 +27,4 @@
 | [core-storage.md](core-storage.md) | `core:storage` 的职责边界、`Storage` 接口、扫描流水线、根不存在的语义 | ✅ |
 | [core-database.md](core-database.md) | `core:sqlite` + `core:database` 的分层、driver 注入、词表导入 | ✅ |
 | [importer.md](importer.md) | 手动导入器：文件夹 + 旁车 → asset / work / tagging | ✅ |
+| [schema-migration.md](schema-migration.md) | schema 变更策略、SQLDelight 可空性陷阱 | ✅ |

@@ -1,5 +1,6 @@
 package io.github.universalprogressions.nexus.database
 
+import io.github.universalprogressions.nexus.common.tag.TagCategory
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.MediaKind
 import io.github.universalprogressions.nexus.model.Work
@@ -68,8 +69,9 @@ class WorkRepository(private val db: NexusDb) {
      * 封面是第一个成员的 primary 路径，可能为 null
      * （成员全部 missing，或 work 没有成员）。
      */
-    fun summaries(): List<WorkSummary> =
-        queries.selectWorkSummaries { workId, title, kind, createdAt, memberCount, coverPath ->
+    fun summaries(): List<WorkSummary> {
+        val rows = queries.selectWorkSummaries { workId, title, kind, createdAt, memberCount,
+            coverPath, sourcePost, sourceSite ->
             WorkSummary(
                 id = workId.toId(),
                 title = title,
@@ -77,8 +79,48 @@ class WorkRepository(private val db: NexusDb) {
                 createdAt = createdAt,
                 memberCount = memberCount,
                 coverPath = coverPath,
+                source = if (sourcePost != null && sourceSite != null) {
+                    WorkSource(site = sourceSite, post = sourcePost)
+                } else {
+                    null
+                },
             )
         }.executeAsList()
+
+        // 同一来源的副本数单独查。
+        //
+        // 不塞进 summaries 的 SQL：那需要自连接子查询，既绕又容易
+        // 让 SQLDelight 推断错类型（之前就因此 NPE 过）。
+        val counts = HashMap<Pair<String, String>, Long>()
+        return rows.map { summary ->
+            val source = summary.source ?: return@map summary
+            val key = source.site to source.post
+            val count = counts.getOrPut(key) {
+                db.workQueries.countWorksBySource(source.site, source.post).executeAsOne()
+            }
+            summary.copy(sameSourceCount = count)
+        }
+    }
+
+    /** work 的标签（已审核通过的）。 */
+    fun tags(workId: Id): List<Pair<String, TagCategory>> =
+        queries.selectWorkTags(workId.toBytes()).executeAsList().map { row ->
+            row.name to TagCategory.fromWireName(row.category)
+        }
+
+    /**
+     * 带指定标签的 work id。
+     *
+     * 标签不存在时返回空集 —— 调用方不需要先查词表。
+     */
+    fun idsWithTag(tagName: String): Set<Id> {
+        val tag = db.tagQueries.selectTagByName(tagName).executeAsOneOrNull()
+            ?: return emptySet()
+        return db.searchQueries.selectWorksWithTag(tag.id)
+            .executeAsList()
+            .map { it.id.toId() }
+            .toSet()
+    }
 
     /** work 的成员，带展示用路径。 */
     fun members(workId: Id): List<WorkMember> =
@@ -102,7 +144,28 @@ data class WorkSummary(
     val memberCount: Long,
     /** 封面图的路径；null 表示没有可用封面。 */
     val coverPath: String?,
-)
+    /** 来源 gallery；null 表示手动导入、无外部来源。 */
+    val source: WorkSource? = null,
+    /**
+     * 同一来源被导入了几次。`>1` 说明库里不止这一份。
+     *
+     * **不是自动去重的依据** —— 不同文件夹确实是不同副本，
+     * 是否清理交给用户判断（docs/spec/importer.md §3）。
+     */
+    val sameSourceCount: Long = 0,
+) {
+    /** 库里还有同一来源的其他副本。 */
+    val hasDuplicates: Boolean get() = sameSourceCount > 1
+}
+
+/** 一个 work 的来源。 */
+data class WorkSource(
+    val site: String,
+    val post: String,
+) {
+    /** 可读的展示文本，如 `nhentai · 691431`。 */
+    val label: String get() = "$site · $post"
+}
 
 /** work 详情里的一个成员。 */
 data class WorkMember(

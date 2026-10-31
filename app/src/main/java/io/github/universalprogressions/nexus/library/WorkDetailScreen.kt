@@ -1,5 +1,6 @@
 package io.github.universalprogressions.nexus.library
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,6 +44,8 @@ import io.github.universalprogressions.nexus.database.WorkMember
 fun WorkDetailScreen(
     vm: LibraryViewModel,
     onBack: () -> Unit,
+    /** 点击某一页：打开大图查看器，参数是该页在列表里的 0-based 索引。 */
+    onOpenPage: (Int) -> Unit = {},
 ) {
     val state by vm.detail.collectAsStateWithLifecycle()
 
@@ -96,11 +100,24 @@ fun WorkDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        // 标签占满整行，排在图片前面。
+                        // 一本漫画的标签描述整本（见 docs/spec/importer.md §2.1），
+                        // 所以放在顶部而不是逐页显示。
+                        if (state.tags.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                TagSection(state.tags)
+                            }
+                        }
+
                         itemsIndexed(
                             state.members,
                             key = { _, m -> m.assetId.asUuidString() },
                         ) { index, member ->
-                            PageCell(index + 1, member)
+                            PageCell(
+                                pageNumber = index + 1,
+                                member = member,
+                                onClick = { onOpenPage(index) },
+                            )
                         }
                     }
                 }
@@ -115,9 +132,59 @@ fun WorkDetailScreen(
  * 页码用**宫格内的位置**而不是数据库里的 role —— 因为 role 现在全是 `Page`，
  * 没有可读信息，而用户关心的是「这是第几页」。
  */
+/**
+ * 标签区。
+ *
+ * 只展示，暂不可点击 —— 点标签跳转到「按标签筛选」需要
+ * 把导航状态传回库列表，那是下一步的事。
+ */
 @Composable
-private fun PageCell(pageNumber: Int, member: WorkMember) {
-    Column {
+private fun TagSection(tags: List<Pair<String, String>>) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Text(
+            text = "标签 · ${tags.size}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.foundation.layout.FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            tags.forEach { (name, category) ->
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = when (category) {
+                        "artist" -> MaterialTheme.colorScheme.secondaryContainer
+                        "copyright" -> MaterialTheme.colorScheme.tertiaryContainer
+                        "character" -> MaterialTheme.colorScheme.primaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                ) {
+                    Text(
+                        text = name,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageCell(
+    pageNumber: Int,
+    member: WorkMember,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier.clickable(
+            // 文件不在时点不进去 —— 开了也只是一片黑
+            enabled = member.path != null,
+            onClick = onClick,
+        ),
+    ) {
         CoverImage(
             path = member.path,
             contentDescription = "第 $pageNumber 页",
