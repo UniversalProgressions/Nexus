@@ -39,7 +39,11 @@ Nexus/                        ← Gradle 根（仓库根）
     go.mod
     cmd/nexus-bt/
     internal/torrent/
+  repos/                      ← vendored 上游源码（git subtree，只读参考，不参与构建）
+    gallery-dl/               ← 见 AGENTS.md「Vendored Repositories」
   docs/                       ← 设计文档
+  AGENTS.md                   ← 给编码 agent 的入口：约定 + vendored 仓库的使用方式
+  NOTICE                      ← 第三方代码署名（gallery-dl / GPL-2.0）
 ```
 
 > 备选（暂不采用）：若以后要加桌面端/服务端代码，再引入 `android/` 子目录把 Gradle 根下沉；

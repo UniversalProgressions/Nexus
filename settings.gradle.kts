@@ -24,4 +24,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "Nexus"
 include(":app")
- 
+
+// core:* —— 纯 Kotlin 优先，不依赖 feature
+include(":core:gallerydl")

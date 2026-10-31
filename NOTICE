@@ -1,0 +1,62 @@
+Nexus
+Copyright (C) 2026 UniversalProgressions
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along
+with this program; if not, write to the Free Software Foundation, Inc.,
+51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+
+================================================================================
+第三方式代码与来源声明 / Third-Party Attribution
+================================================================================
+
+--------------------------------------------------------------------------------
+1. gallery-dl —— 行为参考与 Kotlin 复刻
+--------------------------------------------------------------------------------
+
+  项目：gallery-dl
+  作者：Mike Fährmann (mikf)
+  上游：https://github.com/mikf/gallery-dl
+  许可证：GNU General Public License v2.0
+  锁定提交：811d917b（以 git subtree 方式 vendored 于 repos/gallery-dl/）
+
+  Nexus 的 `core/gallerydl` 模块是 gallery-dl 部分功能的 **Kotlin 复刻版
+  （Kotlin reimplementation / port）**，不是上游的官方 Android 版本，也未获上游背书。
+
+  当前实现范围（按需实现，非全量）：
+
+    - Danbooru 单帖（single post）解析
+    - 图片文件下载
+    - 元数据 JSON（旁车文件）下载
+
+  明确**未**实现：标签搜索、列表分页、Pixiv / E-Hentai / Twitter 等其他站点、
+  配置系统、后处理器、认证体系等上游其余全部功能。
+
+  关于代码来源：
+
+    `repos/gallery-dl/` 中的 Python 源码仅作为**只读行为参考**被 vendor 进本仓库，
+    不参与构建、不打包进 APK、不被 Kotlin 代码 import。
+
+    `core/gallerydl` 中的 Kotlin 代码为独立编写。我们参考上游的行为契约
+    （URL 规则、API 字段语义、错误处理策略），但不逐行翻译或复制上游代码。
+    在必要处以注释标注「行为依据：repos/gallery-dl/...」以便追溯。
+
+  由于本项目的 GPL-2.0-or-later 许可证与上游的 GPL-2.0 兼容，且
+  `repos/gallery-dl/` 保留了上游完整的 LICENSE 与版权声明，分发本仓库时
+  一并分发即满足 GPL-2.0 的源码提供义务。
+
+  上游完整许可证文本：repos/gallery-dl/LICENSE
+
+--------------------------------------------------------------------------------
+许可证总览：本项目中所有由本项目编写的代码均为 GPL-2.0-or-later。
+            所有 vendored 代码保留其原始许可证。
+--------------------------------------------------------------------------------

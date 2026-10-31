@@ -112,6 +112,34 @@ interface SourceAdapter {
 - 429/404；
 - 旁车导入幂等。
 
-## 11. 署名
+## 11. 署名与上游参考
 
-这是对 [gallery-dl](https://github.com/mikf/gallery-dl)（GPL-2.0）部分行为的 Kotlin 重写；README 要注明来源与许可，不复制原项目代码。
+这是对 [gallery-dl](https://github.com/mikf/gallery-dl)（GPL-2.0）部分行为的 **Kotlin 复刻版**（reimplementation / port），
+不是上游官方 Android 版本，也未获上游背书。完整声明见仓库根目录 [`NOTICE`](../../NOTICE)。
+
+### 上游源码的位置
+
+上游 Python 源码以 **git subtree** vendored 在 [`repos/gallery-dl/`](../../repos/gallery-dl/)，锁定在提交 `811d917b`。
+
+- **只读参考**，不参与 Gradle 构建、不打包进 APK、不被 Kotlin 代码 import；
+- 写实现前先读它，而不是靠网络搜索或猜测：
+
+| 位置 | 用途 |
+|---|---|
+| `repos/gallery-dl/gallery_dl/extractor/danbooru.py` | 当前唯一实现站点的权威行为 |
+| `repos/gallery-dl/gallery_dl/extractor/common.py` | 提取器基类契约 |
+| `repos/gallery-dl/test/` | 上游行为测试，可当规格 |
+
+- 更新：`git subtree pull --prefix=repos/gallery-dl https://github.com/mikf/gallery-dl.git master --squash`
+
+### 代码来源原则
+
+参考上游的**行为**（URL 规则、API 字段语义、错误处理策略），用 Kotlin 的惯用写法重新表达；
+**不逐行翻译、不复制粘贴**。必要处以注释标注 `行为依据：repos/gallery-dl/...` 便于追溯。
+
+### 实现范围声明
+
+当前仅实现：**Danbooru 单帖 → 图片下载 → metadata JSON 旁车**。
+其余（标签搜索、列表分页、其他站点、配置系统、后处理器、ugoira 拆帧）**均未实现**，按需再加。
+
+Kotlin 模块：`core/gallerydl`。

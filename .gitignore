@@ -13,3 +13,17 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# 每个模块的 build 目录
+core/*/build/
+feature/*/build/
+service/build/
+
+# Go BT sidecar 的构建产物
+/bt/nexus-bt
+/bt/dist/
+
+# subtree 引入的 Go 仓库自带 .gitignore 不生效（它在子目录里对所有人生效但只匹配自身路径），
+# 这里兜底屏蔽 Python 缓存，避免 `git status` 被它们污染。
+repos/**/__pycache__/
+repos/**/*.pyc
