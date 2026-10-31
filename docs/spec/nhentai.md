@@ -124,7 +124,17 @@ nhentai 没有公开限流文档。默认 **1 req/s**（与 `core:gallerydl` 一
 
 ## 6. 旁车 JSON
 
-文件名：`<任意名>.nhentai.json`，与媒体文件同目录。
+文件名：**固定 `nhentai.json`**，与媒体文件同目录。
+
+### 6.1 为什么是固定名
+
+我们**用文件夹划分 gallery**：一个目录就是一本漫画的全部页面，
+不会把多本混在同一目录。因此目录内只会有一份旁车，固定名就够，
+导入器也不用扫文件名去找。
+
+> 与 `core:gallerydl` 的旁车语义**不同**：那边是「一个媒体文件一个同名 JSON」
+> （`abc.png` → `abc.json`），因为 Danbooru 的帖子就是单张图。
+> 两套规则不能互换。
 
 ```json
 {
@@ -150,7 +160,7 @@ nhentai 没有公开限流文档。默认 **1 req/s**（与 `core:gallerydl` 一
 - `source_id` / `source_type` 保留溯源信息，便于以后重新映射；
 - **没有** `num_pages`、没有 `pages` 数组（见 §1.1）；
 - 新增字段必须有默认值，保证旧文件能读（`ignoreUnknownKeys` + 默认值）；
-- 后缀 `.nhentai.json` 与 Danbooru 的 `.json` 区分，同目录不会互相覆盖。
+- 固定名 `nhentai.json` 与 Danbooru 的 `abc.json` 命名空间不重叠，同目录不会冲突。
 
 ## 7. 完整流程
 
@@ -172,8 +182,8 @@ NhentaiGallery.toSidecar()     → NhentaiSidecar
 
 ## 8. 待定
 
-- 旁车文件名：用 gallery id（`123456.nhentai.json`）还是固定名（`nhentai.json`）？
-  一个文件夹对应一个 gallery 的话固定名更简单，但同一目录放多个 gallery 时不够。
 - 是否缓存 `NhentaiGallery`，避免重复请求 —— 取决于导入频率。
 - 标签导入到词表时，nhentai 的 tag 名与 Danbooru 的命名习惯不同（前者空格，后者下划线），
   需要规范化；具体规则待定。
+- 目录里已有 `nhentai.json` 时，重新拉取是**覆盖**还是拒绝？
+  （倾向覆盖，但要保留用户可能手改过的字段 —— 待定）

@@ -68,8 +68,21 @@ data class NhentaiSidecar(
     companion object {
         const val SITE = "nhentai"
 
-        /** 旁车文件名后缀。与媒体文件放在同一目录。 */
-        const val FILE_SUFFIX = ".nhentai.json"
+        /**
+         * 旁车的固定文件名。
+         *
+         * ## 为什么是固定名而不是 `<galleryId>.json`
+         *
+         * 我们用**文件夹**划分 gallery：一个目录就是一个 gallery 的所有页面，
+         * 不会把多本漫画混在同一目录里。因此目录内的旁车只有一个，固定名就够。
+         *
+         * 这也让导入器无需扫描文件名就能找到旁车。
+         *
+         * 注：与 `core:gallerydl` 的旁车语义**不同** —— 那边是
+         * “一个媒体文件一个同名 JSON”（`abc.png` → `abc.json`），
+         * 因为 Danbooru 的帖子是单张图。两者不能混用规则。
+         */
+        const val FILE_NAME = "nhentai.json"
 
         private val json = Json {
             prettyPrint = true

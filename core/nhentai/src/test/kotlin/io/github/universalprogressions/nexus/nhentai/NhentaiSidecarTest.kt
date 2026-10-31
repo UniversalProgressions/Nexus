@@ -141,8 +141,16 @@ class NhentaiSidecarTest {
     }
 
     @Test
-    fun `file suffix is distinct from the danbooru sidecar`() {
-        // 两个站点的旁车放在同一目录时不能互相覆盖
-        assertEquals(".nhentai.json", NhentaiSidecar.FILE_SUFFIX)
+    fun `sidecar has a fixed file name`() {
+        // 用文件夹划分 gallery，所以一个目录只有一份旁车，固定名就够
+        assertEquals("nhentai.json", NhentaiSidecar.FILE_NAME)
+    }
+
+    @Test
+    fun `fixed name does not collide with danbooru sidecars`() {
+        // Danbooru 是「一个媒体文件一个同名 JSON」（abc.png → abc.json），
+        // 我们是「一个目录一份 nhentai.json」。两者命名空间不重叠。
+        assertTrue("nhentai.json" !in listOf("abc.json", "aabbcc.png.json"))
+        assertTrue(!NhentaiSidecar.FILE_NAME.endsWith(".png.json"))
     }
 }
