@@ -1,0 +1,55 @@
+-- 搜索相关视图与查询。
+--
+-- 语义见 docs/spec/search.md。行为由 :core:database 的单测覆盖。
+
+-- 可展示的 asset + 它的 primary 路径。
+-- 同时排除墓碑与已遗忘的。
+CREATE VIEW asset_with_primary_path AS
+SELECT
+    a.id           AS asset_id,
+    a.content_hash AS content_hash,
+    a.indexed_at   AS indexed_at,
+    a.media_kind   AS media_kind,
+    l.path         AS primary_path
+FROM asset AS a
+LEFT JOIN asset_location AS l
+    ON l.asset_id = a.id AND l.is_primary = 1 AND l.is_missing = 0
+WHERE a.forgotten_at IS NULL;
+
+-- accepted 断言摊平成方便 join 的形状。
+CREATE VIEW accepted_tagging AS
+SELECT target_kind, target_id, tag_id, source
+FROM tagging
+WHERE review = 'accepted';
+
+-- 游标分页：同一 indexed_at 用 id 兜底，保证全序稳定不重不漏。
+selectAssetsPage:
+SELECT asset_id, indexed_at, primary_path
+FROM asset_with_primary_path
+WHERE indexed_at < :cursorAt
+   OR (indexed_at = :cursorAt AND asset_id < :cursorId)
+ORDER BY indexed_at DESC, asset_id DESC
+LIMIT :limit;
+
+-- 多标签 AND：目标必须**同时**命中所有给定 tag。
+-- SQLDelight 不支持动态 IN，所以由调用方按标签数量选择固定 arity 的查询；
+-- 这里给出常用的 2 标签版本，其余按需添加。
+selectAssetsWithAllTwoTags:
+SELECT t.target_id
+FROM accepted_tagging AS t
+WHERE t.target_kind = 'asset' AND t.tag_id IN (:tagA, :tagB)
+GROUP BY t.target_id
+HAVING COUNT(DISTINCT t.tag_id) = 2;
+
+-- exclude：带黑名单标签的目标不返回。
+selectAssetsExcludingTag:
+SELECT asset_id, primary_path
+FROM asset_with_primary_path
+WHERE NOT EXISTS (
+    SELECT 1 FROM accepted_tagging AS t
+    WHERE t.target_kind = 'asset'
+      AND t.target_id = asset_with_primary_path.asset_id
+      AND t.tag_id = :excludedTagId
+)
+ORDER BY indexed_at DESC, asset_id DESC
+LIMIT :limit;

@@ -1,0 +1,110 @@
+-- 一份内容 + 它在各处的位置。
+--
+-- 身份是 content_hash，不是路径（docs/spec/data-model.md §1）。
+-- ID 用 BLOB（不能写 BLOB(16)，见 ADR-AND-021 的 spike 结果）。
+
+CREATE TABLE asset (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    content_hash  BLOB    NOT NULL,
+    indexed_at    INTEGER NOT NULL,
+    forgotten_at  INTEGER,
+    byte_size     INTEGER NOT NULL DEFAULT 0,
+    media_kind    TEXT    NOT NULL DEFAULT 'image'
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX asset_hash ON asset(content_hash);
+
+-- 部分索引：只给未遗忘的 asset 建排序索引，搜索默认不返回墓碑
+CREATE INDEX asset_indexed_at ON asset(indexed_at DESC) WHERE forgotten_at IS NULL;
+
+CREATE TABLE asset_location (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    asset_id      BLOB    NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    device_id     TEXT    NOT NULL,
+    path          TEXT    NOT NULL,
+    root_id       TEXT    NOT NULL,
+    kind          TEXT    NOT NULL DEFAULT 'original',
+    is_primary    INTEGER NOT NULL DEFAULT 0,
+    is_missing    INTEGER NOT NULL DEFAULT 0,
+    size          INTEGER NOT NULL,
+    mtime_sec     INTEGER NOT NULL,
+    last_seen_run INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+-- (device, path) 唯一：同一设备上同一路径只能对应一个 asset
+CREATE UNIQUE INDEX location_device_path ON asset_location(device_id, path);
+CREATE INDEX location_asset ON asset_location(asset_id);
+
+-- 部分唯一索引：每个 asset 最多一个 primary（验证过，见 ADR-AND-021）
+CREATE UNIQUE INDEX location_one_primary
+    ON asset_location(asset_id) WHERE is_primary = 1;
+
+-- 扫描结束后清扫没被本次 run 看到的 location
+CREATE INDEX location_stale ON asset_location(root_id, last_seen_run);
+
+-- ------------------------------------------------------------------ queries
+
+insertAsset:
+INSERT INTO asset(id, content_hash, indexed_at, byte_size, media_kind)
+VALUES (?, ?, ?, ?, ?);
+
+insertAssetIfAbsent:
+INSERT OR IGNORE INTO asset(id, content_hash, indexed_at, byte_size, media_kind)
+VALUES (?, ?, ?, ?, ?);
+
+selectAssetById:
+SELECT * FROM asset WHERE id = ?;
+
+selectAssetByHash:
+SELECT * FROM asset WHERE content_hash = ?;
+
+/** 搜索/列表用：排除墓碑，按入库时间倒序。 */
+countVisibleAssets:
+SELECT COUNT(*) FROM asset WHERE forgotten_at IS NULL;
+
+/** 遗忘（写墓碑），不删行。 */
+forgetAsset:
+UPDATE asset SET forgotten_at = ? WHERE id = ?;
+
+/** 取消遗忘。 */
+unforgetAsset:
+UPDATE asset SET forgotten_at = NULL WHERE id = ?;
+
+deleteAsset:
+DELETE FROM asset WHERE id = ?;
+
+-- ------------------------------------------------------------------ locations
+
+insertLocation:
+INSERT INTO asset_location(
+    id, asset_id, device_id, path, root_id, kind,
+    is_primary, is_missing, size, mtime_sec, last_seen_run
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectLocationsByAsset:
+SELECT * FROM asset_location WHERE asset_id = ? ORDER BY is_primary DESC, path;
+
+selectLocationByDevicePath:
+SELECT * FROM asset_location WHERE device_id = ? AND path = ?;
+
+/** 触摸：本次扫描看到了它，更新 run 与文件属性。 */
+touchLocation:
+UPDATE asset_location
+SET last_seen_run = ?, is_missing = 0, size = ?, mtime_sec = ?
+WHERE id = ?;
+
+/** 清扫：完整扫描走完后，把本 root 下没被看到的位置标 missing。 */
+markStaleLocationsMissing:
+UPDATE asset_location
+SET is_missing = 1
+WHERE root_id = ? AND last_seen_run < ? AND is_missing = 0;
+
+/** 任选一个未缺失的 location 提升为 primary（部分唯一索引要求先降级旧的）。 */
+clearPrimaryForAsset:
+UPDATE asset_location SET is_primary = 0 WHERE asset_id = ?;
+
+setPrimary:
+UPDATE asset_location SET is_primary = 1 WHERE id = ?;
+
+deleteLocation:
+DELETE FROM asset_location WHERE id = ?;

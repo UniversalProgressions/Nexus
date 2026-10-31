@@ -50,6 +50,8 @@ include(":app")
 // 依赖方向：core:common ← core:* ← feature:* ← app
 include(":core:common")
 include(":core:model")
+include(":core:sqlite")
+include(":core:database")
 include(":core:storage")
 include(":core:gallerydl")
 

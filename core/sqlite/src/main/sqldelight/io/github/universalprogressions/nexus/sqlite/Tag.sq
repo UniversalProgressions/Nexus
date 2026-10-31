@@ -1,0 +1,129 @@
+-- 词表实体与断言。
+--
+-- 重要区分（docs/spec/tag-vocabulary.md §5）：
+--   tag / tag_alias  = 词表：世界上有哪些标签（从内置 CSV 导入）
+--   tagging          = 断言：某张图/某个作品上有这个标签（会丢，ADR-017）
+
+CREATE TABLE tag (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    name          TEXT    NOT NULL,
+    category      TEXT    NOT NULL DEFAULT 'general',
+    post_count    INTEGER NOT NULL DEFAULT 0,
+    is_deprecated INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX tag_name ON tag(name);
+
+-- 前缀补全按名字扫描，需要名字上的索引（tag_name 已提供）
+
+CREATE TABLE tag_alias (
+    alias   TEXT NOT NULL PRIMARY KEY,
+    tag_id  BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+CREATE INDEX tag_alias_tag ON tag_alias(tag_id);
+
+-- 多态断言。target_id 指向 asset 或 work，由 target_kind 区分。
+-- 多态表无法建指向两张表的外键，完整性靠应用层 + Doctor（data-model.md §9）。
+CREATE TABLE tagging (
+    target_kind TEXT    NOT NULL,
+    target_id   BLOB    NOT NULL,
+    tag_id      BLOB    NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+    source      TEXT    NOT NULL,
+    review      TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (target_kind, target_id, tag_id, source)
+) WITHOUT ROWID;
+
+-- 部分索引：搜索只认 accepted
+CREATE INDEX tagging_accepted ON tagging(tag_id, target_kind, target_id)
+    WHERE review = 'accepted';
+
+CREATE INDEX tagging_target ON tagging(target_kind, target_id);
+
+-- ------------------------------------------------------------------ 词表
+-- 注意：这里不用 ON CONFLICT ... DO UPDATE。
+-- 它在 SQLDelight 2.4.1 里能被解析，但生成的 Kotlin 方法名与 INSERT OR REPLACE
+-- 冲突（都叫 insertXxx），所以统一用 INSERT OR REPLACE 表达 upsert。
+-- 代价：REPLACE 会先 DELETE 再 INSERT，外键 ON DELETE CASCADE 会连带删掉
+-- 引用该 tag 的 tagging 行 —— 导入词表时这不可接受。
+-- 因此词表导入用两个显式语句：insertTagIfAbsent + updateTagStats，见下。
+
+insertTagIfAbsent:
+INSERT OR IGNORE INTO tag(id, name, category, post_count, is_deprecated)
+VALUES (?, ?, ?, ?, ?);
+
+/**
+ * 上一条语句影响的行数。
+ *
+ * 配合 INSERT OR IGNORE 用：1 表示真的插入了，0 表示名字冲突被忽略。
+ * 这比「先 SELECT 再决定 INSERT」快，因为省了一次查询。
+ */
+lastChangeCount:
+SELECT changes();
+
+/** 只更新统计字段，不动 id —— 重导时保留已有实体与它的 tagging 引用。 */
+updateTagStats:
+UPDATE tag SET category = ?, post_count = ? WHERE name = ?;
+
+/**
+ * 别名导入。故意用 INSERT OR REPLACE 而不是 upsert：
+ * 别名没有东西引用它，cascade 删掉自己无副作用。
+ */
+insertOrReplaceAlias:
+INSERT OR REPLACE INTO tag_alias(alias, tag_id) VALUES (?, ?);
+
+selectTagById:
+SELECT * FROM tag WHERE id = ?;
+
+selectTagByName:
+SELECT * FROM tag WHERE name = ?;
+
+countTags:
+SELECT COUNT(*) FROM tag;
+
+countAliases:
+SELECT COUNT(*) FROM tag_alias;
+
+/** 前缀补全：只给不废弃的 tag，按引用数排（热门的在前）。 */
+selectTagPrefix:
+SELECT * FROM tag
+WHERE name LIKE :prefix || '%' AND is_deprecated = 0
+ORDER BY post_count DESC, name
+LIMIT :limit;
+
+/** 当前名或别名解析到同一个 tag（改名后旧输入仍可用）。 */
+resolveTagByNameOrAlias:
+SELECT t.* FROM tag AS t WHERE t.name = :input
+UNION
+SELECT t.* FROM tag AS t
+JOIN tag_alias AS a ON a.tag_id = t.id
+WHERE a.alias = :input;
+
+selectAliasesForTag:
+SELECT alias FROM tag_alias WHERE tag_id = ? ORDER BY alias;
+
+-- ------------------------------------------------------------------ 断言
+
+/**
+ * 写断言。同一 (target, tag, source) 已存在时只改 review。
+ *
+ * 不用 ON CONFLICT ... DO UPDATE：SQLDelight 2.4.1 解析不了。
+ * 用 REPLACE 也不行 —— 它先 DELETE，会触发 cascade。
+ * 所以拆成两条语句，由 repository 在事务里依次调用。
+ */
+updateTaggingReview:
+UPDATE tagging SET review = ?
+WHERE target_kind = ? AND target_id = ? AND tag_id = ? AND source = ?;
+
+insertTagging:
+INSERT OR IGNORE INTO tagging(target_kind, target_id, tag_id, source, review, created_at)
+VALUES (?, ?, ?, ?, ?, ?);
+
+selectTaggingForTarget:
+SELECT * FROM tagging WHERE target_kind = ? AND target_id = ? ORDER BY created_at;
+
+/** 目标上所有可搜索的标签。 */
+selectAcceptedTagIdsForTarget:
+SELECT tag_id FROM tagging
+WHERE target_kind = ? AND target_id = ? AND review = 'accepted';

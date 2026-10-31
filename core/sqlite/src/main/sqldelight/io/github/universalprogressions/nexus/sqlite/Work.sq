@@ -1,0 +1,65 @@
+-- 作品、成员、DAG 边、集合。
+
+CREATE TABLE work (
+    id          BLOB    NOT NULL PRIMARY KEY,
+    title       TEXT    NOT NULL,
+    work_kind   TEXT    NOT NULL DEFAULT 'standalone',
+    created_at  INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- DAG 边。复合主键防止重复边；WITHOUT ROWID 让边表更紧凑。
+CREATE TABLE work_edge (
+    parent_id     BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    child_id      BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    position_hint INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (parent_id, child_id)
+) WITHOUT ROWID;
+
+CREATE INDEX work_edge_child ON work_edge(child_id);
+
+CREATE TABLE work_asset (
+    work_id  BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    asset_id BLOB NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    role     TEXT NOT NULL DEFAULT 'page',
+    PRIMARY KEY (work_id, asset_id, role)
+) WITHOUT ROWID;
+
+CREATE INDEX work_asset_asset ON work_asset(asset_id);
+
+CREATE TABLE collection (
+    id             BLOB    NOT NULL PRIMARY KEY,
+    name           TEXT    NOT NULL,
+    cover_asset_id BLOB    REFERENCES asset(id) ON DELETE SET NULL,
+    created_at     INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE collection_member (
+    collection_id BLOB    NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+    member_kind   TEXT    NOT NULL,
+    member_id     BLOB    NOT NULL,
+    added_at      INTEGER NOT NULL,
+    PRIMARY KEY (collection_id, member_kind, member_id)
+) WITHOUT ROWID;
+
+CREATE INDEX collection_member_target ON collection_member(member_kind, member_id);
+
+-- ------------------------------------------------------------------ queries
+
+insertWork:
+INSERT INTO work(id, title, work_kind, created_at) VALUES (?, ?, ?, ?);
+
+selectWorkById:
+SELECT * FROM work WHERE id = ?;
+
+countWorks:
+SELECT COUNT(*) FROM work;
+
+insertWorkAsset:
+INSERT OR IGNORE INTO work_asset(work_id, asset_id, role) VALUES (?, ?, ?);
+
+selectAssetsForWork:
+SELECT * FROM work_asset WHERE work_id = ? ORDER BY role;
+
+/** asset 属于哪些 work —— 搜索结果归并成 work 卡片时用。 */
+selectWorksForAsset:
+SELECT DISTINCT work_id FROM work_asset WHERE asset_id = ?;

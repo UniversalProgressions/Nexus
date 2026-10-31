@@ -1,0 +1,21 @@
+-- 数据库自身的元信息。
+--
+-- 用来记录「内置词表导入到哪一版」，避免每次启动都重导 12.7 万行。
+--
+-- 列名不用 key/value —— 它们是 SQLite 关键字，SQLDelight 解析不了。
+-- 语句不用 ON CONFLICT ... DO UPDATE —— SQLDelight 2.4.1 的语法不支持，
+-- 用 INSERT OR REPLACE 代替（meta 表没有东西引用它，cascade 无副作用）。
+
+CREATE TABLE meta (
+    meta_key   TEXT NOT NULL PRIMARY KEY,
+    meta_value TEXT NOT NULL
+) WITHOUT ROWID;
+
+selectMeta:
+SELECT meta_value FROM meta WHERE meta_key = ?;
+
+upsertMeta:
+INSERT OR REPLACE INTO meta(meta_key, meta_value) VALUES (?, ?);
+
+deleteMeta:
+DELETE FROM meta WHERE meta_key = ?;
