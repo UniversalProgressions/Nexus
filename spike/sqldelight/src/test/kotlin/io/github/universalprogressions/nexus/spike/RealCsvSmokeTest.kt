@@ -22,10 +22,13 @@ class RealCsvSmokeTest {
      * 所以向上找几层而不是写死相对路径。
      */
     private val csv: File = run {
+        // CSV 不再打包进 APK，只作为构建期输入放在仓库根。
+        // 测试工作目录可能是模块目录或仓库根，所以向上找几层。
         val candidates = listOf(
-            "app/src/main/assets/danbooru_tags.csv",
-            "../app/src/main/assets/danbooru_tags.csv",
-            "../../app/src/main/assets/danbooru_tags.csv",
+            "danbooru-2026-10-22.csv",
+            "../danbooru-2026-10-22.csv",
+            "../../danbooru-2026-10-22.csv",
+            "../../../danbooru-2026-10-22.csv",
         )
         candidates.map { File(it) }.firstOrNull { it.exists() }
             ?: File(candidates.first())

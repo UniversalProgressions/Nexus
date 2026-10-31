@@ -81,17 +81,24 @@ if (affected == 1L) inserted++ else { updateStats(...); updated++ }
 
 ## 5. 性能
 
-| 操作 | 耗时 |
-|---|---|
-| CSV 解析（12.7 万行） | ~100 ms |
-| 全量导入（解析 + 落库） | **~6.7 s** |
-| 导入后 DB 体积 | ~22 MB |
+### 5.1 真机实测（小米，MIUI）
 
-**6.7 秒是首次启动的一次性开销，必须放后台线程。**
-`TagVocabularyImporter.Result.elapsedMillis` 会上报实际耗时，便于观察。
+| 操作 | JVM | 真机 |
+|---|---|---|
+| CSV 解析 | 100 ms | 2.4 s |
+| 启动时全量导入 | 6.7 s | **44–66 s** |
+| **拷贝预编译库** | — | **25–80 ms** |
+| SHA-256 (64 MB) | — | 350–820 MB/s |
 
-仓库里有一条**回归测试**（`imports the shipped csv`），上限设 20 秒，
-只用于捕捉「从秒级裂变成分钟级」的回归。
+启动时导入的拆分（真机）：解析 14 s / SQL 24 s / 提交(含 fsync) 6 s。
+fsync 只占 13% —— 主因是 16 万条语句的逐条开销，不是手机存储慢。
+
+### 5.2 结论：预编译
+
+44 秒对首次启动不可接受，所以改为构建期生成预编译库，
+运行时只拷贝文件。**运行时不再保留 CSV 导入器**。
+
+详见 [tag-vocabulary.md §4](tag-vocabulary.md)。
 
 ## 6. 当前范围
 
@@ -101,7 +108,11 @@ if (affected == 1L) inserted++ else { updateStats(...); updated++ }
   work_edge / work_asset / collection / collection_member / meta / 视图
 - `TagRepository`：查重、前缀补全、按名字或别名解析
 - `AssetRepository`：按 hash 查、插入、墓碑、location 增删改、primary 提升
-- `TagVocabularyImporter`：内置 CSV → 词表
+- `PresetDatabase`：首次启动把预编译库从 assets 拷到私有目录
+
+已删除：
+
+- `TagVocabularyImporter` —— 词表在构建期预编译，运行时无需导入
 
 **未实现**（后续按需）：
 

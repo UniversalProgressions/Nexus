@@ -79,37 +79,69 @@ Danbooru 官方每日导出，Hugging Face 上有镜像。文件无表头，每�
 
 ### 4.1 打包
 
-原样放 `app/src/main/assets/danbooru_tags.csv`（3.4 MB，不压缩）。
+**CSV 不随 APK 发布**，只作为**构建期输入**放在仓库根（如 `danbooru-2026-10-22.csv`）。
 
-**为什么不压缩**：解析只要 100 ms，gzip 能省 2 MB 但要加解压逻辑和 CPU；
-APK 本身已经压缩，assets 的额外收益有限。
+随 APK 发布的是构建期生成好的 **预编译 SQLite 库**
+`app/src/main/assets/nexus-preset.db`（13 MB，**不压缩**）。
 
-### 4.2 为什么必须打包
+> `noCompress += "db"` 是必需的：被压缩的 asset 无法 `openFd()`
+> （实测报 `FileNotFoundException: ... it is probably compressed`），
+> 而且解压 13 MB 纯属浪费 CPU。
+
+更新词表：拿新 CSV 替换仓库根的文件，重新构建即可（任务会检测输入变化）。
+
+### 4.2 为什么预编译而不是启动时导入
+
+启动时导入 12.7 万 tag 的真机实测数据：
+
+| 阶段 | 耗时 |
+|---|---|
+| CSV 解析 | 2.4 s |
+| 生成 ID（旧实现）| 14 s |
+| SQL 写入 | 24 s |
+| 提交（含 fsync） | 6 s |
+| **合计** | **44–66 s** |
+
+预编译后首次启动只需把文件从 assets 拷到私有目录：**实测 25–80 ms**。
+
+500 倍以上的差距，所以运行时**不再保留 CSV 导入器** ——
+`TagVocabularyImporter` 已删除，词表变更完全在构建期完成。
+
+### 4.3 为什么必须内置
 
 DB 损坏时 ADR-AND-017 要求「重建」：重扫文件能恢复 asset/location，
-但恢复不了 **tag 词表**——而词表是搜索的基础。没有内置 CSV，
+但恢复不了 **tag 词表**——而词表是搜索的基础。没有内置的预编译库，
 重建后用户只能看到空标签列表。
 
 同理，离线首次安装也必须能工作。
 
-### 4.3 导入时机
+### 4.4 安装时机
 
-- **首次启动**：`meta.tag_vocabulary_version` 与 CSV 版本不一致 → 导入；
-- **升级**：CSV 随 APK 更新，版本标记（CSV 文件名里的日期）变了就重导；
-- 导入在**单个事务**里跑，失败整体回滚；
-- **必须在后台线程执行**（实测 6.7 s），UI 提供进度提示；
-- 实测数据：见上表。16 万条语句，不再优化 —— 这是一次性开销。
+- **首次启动**：`nexus.db` 不存在 → 从 assets 拷贝预编译库；
+- **已存在** → **什么都不做**。用户库里已经有自己的 asset / tagging 数据，
+  **绝不能因为 APK 升级就覆盖它**；
+- 拷贝写 `.part` 再改名，中途被杀不会留下半个库；
+- 实现见 `core:database` 的 `PresetDatabase`。
 
-### 4.4 幂等
+### 4.5 构建期生成器
 
-- tag 导入用 `INSERT OR IGNORE` + `UPDATE` 两步，**不能用 `INSERT OR REPLACE`** ——
-  后者先 DELETE 再 INSERT，外键 cascade 会把引用该 tag 的 `tagging` 行一起删掉；
-- 别名可以直接 REPLACE（别名没有东西引用它）；
-- 已存在的 tag 只更新 `post_count` 与 `category`，**ID 不变**；
-- 重复导入同一版不产生重复行。
+`./gradlew :core:sqlite:generateVocabularyDb`
 
-> SQLDelight 2.4.1 **不支持 `ON CONFLICT ... DO UPDATE`** 语法（同 `BLOB(16)` 一样
-> 会在生成阶段报语法错）。所以 upsert 必须拆成两条语句。
+- 输入：仓库根的 CSV + `src/main/sqldelight/**/*.sq`；
+- 输出：`app/src/main/assets/nexus-preset.db`；
+- 由 `:app` 的 `preBuild` 自动触发（不能挂在 `classes` 上 —— JavaExec 需要
+  `runtimeClasspath`，而它来自 `classes`，会形成循环依赖）；
+- 实测：12.7 万 tag + 3.5 万别名，**6.7 秒**，13 MB；
+- 产物包含完整 schema、填满的 `tag` / `tag_alias`、`meta.tag_vocabulary_version`，
+  **不含任何 `asset` / `tagging`**（那是用户数据）。
+
+### 4.6 预编译库内的 upsert 规则（构建期）
+
+- tag 用 `INSERT OR IGNORE`，**不能用 `INSERT OR REPLACE`** ——
+  后者先 DELETE 再 INSERT，外键 cascade 会连带删掉引用该 tag 的 `tagging` 行；
+- 别名可以直接 REPLACE（没有东西引用它）；
+- SQLDelight 2.4.1 **不支持 `ON CONFLICT ... DO UPDATE`**（与 `BLOB(16)` 一样是
+  生成期语法错），upsert 必须拆成两条语句。
 
 ## 5. 与 `tagging` 的关系
 

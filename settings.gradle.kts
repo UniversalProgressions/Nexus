@@ -53,6 +53,7 @@ include(":core:model")
 include(":core:sqlite")
 include(":core:database")
 include(":core:storage")
+include(":core:hashing")
 include(":core:gallerydl")
 
 // spike —— 临时验证模块，确认 core:database 的 schema 落地后删除

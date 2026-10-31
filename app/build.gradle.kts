@@ -42,9 +42,33 @@ android {
             isIncludeAndroidResources = true
         }
     }
+    androidResources {
+        // SQLite 文件不能被 APK 压缩：
+        // 1. 压缩后 `assets.openFd()` 拿不到文件描述符（已实测报 FileNotFoundException）；
+        // 2. 即使能读也要先解压，13 MB 的库纯属浪费 CPU。
+        // 这个文件已经是紧凑的二进制，ZIP 对它的压缩收益也不大。
+        noCompress += "db"
+    }
+}
+
+// 构建前确保预编译词表库是最新的。
+//
+// 不能挂在 :core:sqlite 的 classes 上（JavaExec 需要 runtimeClasspath，
+// 而 runtimeClasspath 依赖 classes，会形成循环）。所以从消费端（:app）反向依赖它。
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(":core:sqlite:generateVocabularyDb")
 }
 
 dependencies {
+    // core:* —— 领域逻辑，纯 Kotlin
+    implementation(project(":core:common"))
+    implementation(project(":core:model"))
+    implementation(project(":core:hashing"))
+    implementation(project(":core:sqlite"))
+    implementation(project(":core:database"))
+    // Android driver：只在 app 层引入，core:database 保持 driver 无关
+    implementation(libs.sqldelight.ad)
+
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
@@ -53,6 +77,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

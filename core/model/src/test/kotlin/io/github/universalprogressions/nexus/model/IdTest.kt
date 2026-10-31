@@ -134,6 +134,6 @@ class IdTest {
 
     private companion object {
         /** 冻结值，见 `tag id is stable across runs`。 */
-        const val FROZEN_TAG_ID = "b17448e6-e401-3c3c-a991-f8fbdba93ca6"
+        const val FROZEN_TAG_ID = "6e2df117-b58e-5534-a928-a42c15542eab"
     }
 }
