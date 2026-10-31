@@ -1,0 +1,139 @@
+# Android 决策日志（ADR）
+
+> 只记「决定 / 理由 / 状态」。跨端决策（Go 仓库时期）已随旧仓库归档，不再引用；本文件是唯一权威的决策来源。
+> 已被取代的决策保留条目但标注 **废弃**，不要删除 —— 保留「为什么推翻」比保留「推翻了什么」更有用。
+
+## ADR-AND-001 只做 Android（AOSP）
+
+- 决定：Android 为唯一主平台；iOS/macOS 不做；HarmonyOS NEXT 不支持；Windows/Linux 暂缓。
+- 理由：只有 Android 提供全文件访问；手机是实际的存储/浏览设备。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-002 手机是完整节点
+
+- 决定：库、扫描、打标、搜索、下载、做种全部在手机上；不做 hub/client，不做多端同步。
+- 理由：用户实际只在手机上消费；避免同步与两套库。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-003 Kotlin 核心 + Go BT sidecar
+
+- 决定：UI 与业务核心都用 Kotlin（多模块）；Go 只做 BitTorrent sidecar，Kotlin 前台服务托管，HTTP/JSON 通信。
+- 理由：纯原生开发，业务用 Kotlin 最直接；BT 继续用已验证的 anacrolix + 零拷贝；避免 gomobile/NDK 和 Flutter 双栈。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-004 全文件访问 + 共享存储
+
+- 决定：`MANAGE_EXTERNAL_STORAGE` 为硬前提；库放共享存储、就地索引；DB 放 app 目录；**不做自动 DB 快照**，损坏时提供重建。
+- 理由：就地索引、用户可见、卸载不丢文件；快照策略被明确放弃（见 ADR-AND-017）。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-005 minSdk 30
+
+- 决定：minSdk 30（Android 11）；target/compile 最新。
+- 理由：`MANAGE_EXTERNAL_STORAGE` 从 30 开始；避免 Android 10 及以下的 legacy 存储分支。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-006 包名
+
+- 决定：`io.github.universalprogressions.nexus`（2026-10-31 修订：早先写作 `com.universalprogressions.nexus`，与已建的 Android 工程不一致，以工程为准）。
+- 理由：`io.github.<org>` 不依赖拥有域名即可反查归属，适合不发布到 Play 的侧载项目；短、可读；发布后不改。
+- 约束：一旦发出首个 Release，`applicationId` 不得再改（F-Droid 元数据、升级路径都依赖它）。
+- 状态：已定（2026-10-31，已修订）
+
+## ADR-AND-007 哈希在 Go，不用 SIMD 手写
+
+> ⚠️ **已废弃** —— 被 ADR-AND-011 / ADR-AND-014 取代。
+> 核心改为 Kotlin 后哈希不再经过 Go，本条的「由 Go 实现」不再成立；
+> 但「不手写 SIMD」这一结论被 ADR-AND-014 原样继承，仍然有效。
+
+- ~~决定：SHA-256 由 Go 的硬件指令实现 + 多文件并行；Kotlin/Dart 不参与媒体哈希。~~
+- 理由（当时）：Go 已用 SHA-NI/Armv8 SHA2；通用 SIMD 不如专用 SHA 指令；并行收益更大。
+- 状态：**废弃**（2026-10-31 记录；结论部分由 ADR-AND-014 继承）
+
+## ADR-AND-008 crash-only + 幂等恢复
+
+- 决定：任务队列落 SQLite，租约 + 心跳；启动时回收过期任务；所有任务幂等。
+- 理由：Android 不保证进程存活；只能做可恢复，不能做永驻。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-009 分发走侧载/F-Droid
+
+- 决定：不上 Google Play；侧载 APK 和 F-Droid 为渠道。
+- 理由：全文件权限在 Play 审核受限；F-Droid 接受 GPL；侧载不受 Play 政策影响。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-010 备份内容寻址
+
+- 决定：备份 = `objects/<sha256>` + manifest；DB 是否随备份、协议如何，放到备份阶段再定；默认归档，不镜像删除。
+- 理由：内容去重、增量、恢复不依赖路径；防误删。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-011 核心用 Kotlin 重写
+
+- 决定：SQLite、扫描、哈希、打标、搜索、作品/集合、gallerydl、导入全部用 Kotlin 重写；旧 Go `core` 只作迁移参考。
+- 理由：纯原生开发、单一业务语言、UI 直接调用；避免 Kotlin↔Go 的核心边界。
+- 代价：约 3.2k 行核心 + 1.1k 行测试要重写，2–4 个月；SQL/扫描/打标语义要重新验证。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-012 Android 用 Gradle multi-module
+
+- 决定：`android/` 下用多模块：`app`、`core:*`、`feature:*`、`service`、`core:bt`。
+- 理由：对应 Go workspace 的边界；feature 隔离、构建增量、依赖方向明确。
+- 约束：feature 不互相依赖；core 不依赖 feature；先 8–10 个模块，不做过早拆分。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-013 Go BT 用 sidecar，不用 JNI
+
+- 决定：Go 编成纯 Go 二进制，放 `jniLibs`，前台服务 exec；Kotlin 通过 HTTP 调用。
+- 理由：零拷贝原型已验证；不需要 NDK/cgo；崩溃隔离；BT 边界小。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-014 哈希用 SHA-256
+
+- 决定：Kotlin `MessageDigest` 的 SHA-256 + 1 MiB 缓冲 + 协程并行；不引入 BLAKE3 native。
+- 理由：Android 走 ARMv8 SHA2 硬件指令；32 字节；无额外 native 依赖；瓶颈通常是 FUSE I/O。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-015 长期做种，优先 specialUse
+
+- 决定：做种默认长期；前台服务用 `specialUse`（侧载/F-Droid），Wi-Fi + 充电，上传限速。
+- 理由：`dataSync` 在 Android 15 有 6h/24h 上限；`specialUse` 不受该上限，但仍受 Doze/OEM/系统回收影响。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-016 就地索引，不复制，移动整个 Work 文件夹
+
+- 决定：默认不把文件复制进库；用户移动的是整个 Work 文件夹；App 只更新 location。跨卷时复制 + 校验 + 删源。
+- 理由：避免双份存储、保留目录语义；逐文件复制会破坏 Work 结构。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-017 DB 不做自动快照，提供重建
+
+- 决定：不做自动 DB 快照；DB 损坏时提供「重建」：重扫文件、重建 asset/location。
+- 理由：用户明确不需要快照；文件本身在本地，gallery-dl 旁车保留了来源元数据。
+- 代价：手动标签、作品、集合只存在 DB 里，重建会丢；是否做轻量 JSON 导出见 open-questions 13。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-018 缩略图先用系统 API
+
+- 决定：优先 `ThumbnailUtils` / `ContentResolver.loadThumbnail`，自己缓存到 app 目录；不引入 ffmpeg。
+- 理由：minSdk 30 可用；系统解码覆盖常见格式；省一个 native worker。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-019 不做应用内 WebView
+
+- 决定：至少现在不做应用内 WebView 浏览；URL 入口用 Share sheet / ACTION_VIEW。
+- 理由：原生 Compose 已够；WebView 没有复用价值，且增加安全面。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-020 分发以 GitHub Releases 为主
+
+- 决定：GitHub Releases 为主；F-Droid 可选；不上 Play。
+- 理由：全文件权限在 Play 受限；F-Droid 审核和构建要求可能不值得。
+- 状态：已定（2026-10-31）
+
+## ADR-AND-021 数据库用 SQLDelight
+
+- 决定：Android 端用 SQLDelight；`.sq` 为权威 schema，Room 不用。
+- 理由：schema 依赖 `WITHOUT ROWID`、部分索引、视图、复杂搜索 SQL；Room 的实体模型表达不了，只能 callback 绕过，迁移/校验会变脆。
+- 风险：先在 spike 里验证 SQLDelight 对这三类 DDL 的支持。
+- 状态：已定（2026-10-31）

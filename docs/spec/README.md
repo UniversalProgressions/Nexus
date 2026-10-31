@@ -1,0 +1,17 @@
+# Android 规格（宏观）
+
+> 这里只写**行为与边界**，不写具体表结构/DDL。
+> 表设计在实现阶段按 SQLDelight 写；本节负责「模型应该是什么、为什么」。
+
+| 文档 | 内容 | 状态 |
+|---|---|---|
+| [data-model.md](data-model.md) | 实体、关系、身份、生命周期、删除、排序、边界 | ✅ |
+| [tagging.md](tagging.md) | 打标、词表、审核、别名/合并 | ✅ |
+| [search.md](search.md) | AND/NOT、accepted、成员归并 | ✅ |
+| [ingest.md](ingest.md) | 扫描/导入/sidecar/external_ref/写入顺序 | ✅ |
+| [works.md](works.md) | work 判据、四种结构、roles、集合 | ✅ |
+| [bittorrent.md](bittorrent.md) | BT 元数据、目录模型、零拷贝、做种 | ✅ |
+| [gallerydl.md](gallerydl.md) | Kotlin 版 Danbooru 规格 | ✅ |
+| [backup.md](backup.md) | manifest/objects、恢复、DB 重建 | ✅ |
+| [security.md](security.md) | 本地 token、LAN 配对、权限 | ✅ |
+| [audit-doctor.md](audit-doctor.md) | 审计、孤儿、完整性 | ✅ |
