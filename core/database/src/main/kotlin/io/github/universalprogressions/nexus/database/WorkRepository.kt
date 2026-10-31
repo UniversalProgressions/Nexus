@@ -1,6 +1,7 @@
 package io.github.universalprogressions.nexus.database
 
 import io.github.universalprogressions.nexus.model.Id
+import io.github.universalprogressions.nexus.model.MediaKind
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkAssetRole
 import io.github.universalprogressions.nexus.model.WorkKind
@@ -58,4 +59,57 @@ class WorkRepository(private val db: NexusDb) {
         queries.selectWorksForAsset(assetId.toBytes())
             .executeAsList()
             .map { it.toId() }
+
+    // ------------------------------------------------------------ 库列表
+
+    /**
+     * 库列表：每个 work 一行，带封面路径与成员数。
+     *
+     * 封面是第一个成员的 primary 路径，可能为 null
+     * （成员全部 missing，或 work 没有成员）。
+     */
+    fun summaries(): List<WorkSummary> =
+        queries.selectWorkSummaries { workId, title, kind, createdAt, memberCount, coverPath ->
+            WorkSummary(
+                id = workId.toId(),
+                title = title,
+                kind = WorkKind.fromWireName(kind),
+                createdAt = createdAt,
+                memberCount = memberCount,
+                coverPath = coverPath,
+            )
+        }.executeAsList()
+
+    /** work 的成员，带展示用路径。 */
+    fun members(workId: Id): List<WorkMember> =
+        queries.selectWorkMembers(workId.toBytes()) { assetId, role, byteSize, mediaKind, path ->
+            WorkMember(
+                assetId = assetId.toId(),
+                role = WorkAssetRole.fromWireName(role),
+                byteSize = byteSize,
+                mediaKind = MediaKind.fromWireName(mediaKind),
+                path = path,
+            )
+        }.executeAsList()
 }
+
+/** 库列表里的一行。 */
+data class WorkSummary(
+    val id: Id,
+    val title: String,
+    val kind: WorkKind,
+    val createdAt: Long,
+    val memberCount: Long,
+    /** 封面图的路径；null 表示没有可用封面。 */
+    val coverPath: String?,
+)
+
+/** work 详情里的一个成员。 */
+data class WorkMember(
+    val assetId: Id,
+    val role: WorkAssetRole,
+    val byteSize: Long,
+    val mediaKind: MediaKind,
+    /** 展示路径；null 表示文件不可用。 */
+    val path: String?,
+)

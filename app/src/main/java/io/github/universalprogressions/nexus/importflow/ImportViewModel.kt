@@ -145,6 +145,49 @@ class ImportViewModel(
         openDirectory(parent)
     }
 
+    /**
+     * 处理系统返回键。
+     *
+     * ## 为什么需要
+     *
+     * 不拦截时，用户在 URL 页按返回会直接弹回目录页，
+     * **已经选好的文件夹和粘好的链接全丢**。这里按阶段回退：
+     *
+     * - `EnterUrl` → 回目录选择（保留浏览位置）
+     * - `Confirm` → 回 URL 输入（保留已拉到的元数据，可以不重拉）
+     * - 其他阶段 → 交给调用方（通常是退出导入）
+     *
+     * @return true 表示已消费这个返回事件。
+     */
+    fun onBack(): Boolean {
+        val current = _state.value
+        return when (current.step) {
+            ImportStep.EnterUrl -> {
+                _state.update {
+                    it.copy(
+                        step = ImportStep.ChooseFolder,
+                        selectedFolder = null,
+                        selectedImageCount = 0,
+                        error = null,
+                    )
+                }
+                true
+            }
+
+            ImportStep.Confirm -> {
+                _state.update {
+                    it.copy(step = ImportStep.EnterUrl, error = null)
+                }
+                true
+            }
+
+            // 导入中不许退 —— 半途退会留下已经写了一半的旁车
+            ImportStep.Importing -> true
+
+            else -> false
+        }
+    }
+
     /** 选定当前目录。 */
     fun selectCurrentFolder() {
         val dir = _state.value.browse?.currentDir ?: return

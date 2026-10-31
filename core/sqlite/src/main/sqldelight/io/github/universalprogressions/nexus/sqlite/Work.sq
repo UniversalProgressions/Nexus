@@ -63,3 +63,54 @@ SELECT * FROM work_asset WHERE work_id = ? ORDER BY role;
 /** asset 属于哪些 work —— 搜索结果归并成 work 卡片时用。 */
 selectWorksForAsset:
 SELECT DISTINCT work_id FROM work_asset WHERE asset_id = ?;
+
+-- ---------------------------------------------------------------- 库列表
+
+/**
+ * 库列表：每个 work 一行，带封面路径和成员数。
+ *
+ * 封面 = 第一个成员的 primary 路径。用子查询而不是 join +
+ * GROUP BY，因为 SQLite 对“每组取一行”支持得不好（无窗口函数时）。
+ */
+selectWorkSummaries:
+SELECT
+    w.id            AS work_id,
+    w.title         AS title,
+    w.work_kind     AS work_kind,
+    w.created_at    AS created_at,
+    (SELECT COUNT(*) FROM work_asset AS wa WHERE wa.work_id = w.id) AS member_count,
+    (SELECT l.path
+       FROM work_asset AS wa
+       JOIN asset_location AS l ON l.asset_id = wa.asset_id AND l.is_primary = 1
+      WHERE wa.work_id = w.id
+      ORDER BY wa.role, wa.asset_id
+      LIMIT 1)      AS cover_path
+FROM work AS w
+ORDER BY w.created_at DESC, w.id DESC;
+
+countAllWorks:
+SELECT COUNT(*) FROM work;
+
+/**
+ * work 的成员，带展示用的路径。
+ *
+ * 按优先取 primary 路径；一个 asset 可能没有 primary（全部 missing），
+ * 此时退回任意一个未缺失的 location。两者都没有则为 NULL，
+ * 界面显示“文件不可用”。
+ */
+selectWorkMembers:
+SELECT
+    wa.asset_id AS asset_id,
+    wa.role     AS role,
+    a.byte_size AS byte_size,
+    a.media_kind AS media_kind,
+    COALESCE(
+        (SELECT l.path FROM asset_location AS l
+          WHERE l.asset_id = a.id AND l.is_primary = 1 LIMIT 1),
+        (SELECT l.path FROM asset_location AS l
+          WHERE l.asset_id = a.id AND l.is_missing = 0 LIMIT 1)
+    ) AS path
+FROM work_asset AS wa
+JOIN asset AS a ON a.id = wa.asset_id
+WHERE wa.work_id = ?
+ORDER BY wa.role, wa.asset_id;

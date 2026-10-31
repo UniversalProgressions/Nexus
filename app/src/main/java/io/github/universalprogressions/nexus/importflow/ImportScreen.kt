@@ -51,9 +51,21 @@ import io.github.universalprogressions.nexus.permission.StoragePermission
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImportScreen(vm: ImportViewModel) {
+fun ImportScreen(
+    vm: ImportViewModel,
+    /** 导入完成后回库列表。 */
+    onFinished: () -> Unit = {},
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    // 拦截返回键：不拦的话在 URL 页按返回会直接弹回目录页，
+    // 已选文件夹和链接全丢。
+    androidx.activity.compose.BackHandler(enabled = true) {
+        if (!vm.onBack()) {
+            onFinished()
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -109,6 +121,7 @@ fun ImportScreen(vm: ImportViewModel) {
                 ImportStep.Done -> DoneStep(
                     state = state,
                     onStartOver = vm::startOver,
+                    onBackToLibrary = onFinished,
                 )
             }
         }
@@ -380,7 +393,11 @@ private fun ImportingStep(label: String?) {
 }
 
 @Composable
-private fun DoneStep(state: ImportUiState, onStartOver: () -> Unit) {
+private fun DoneStep(
+    state: ImportUiState,
+    onStartOver: () -> Unit,
+    onBackToLibrary: () -> Unit,
+) {
     val result = state.importResult
 
     Column(
@@ -449,7 +466,10 @@ private fun DoneStep(state: ImportUiState, onStartOver: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Button(onClick = onStartOver, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onBackToLibrary, modifier = Modifier.fillMaxWidth()) {
+            Text("去看库")
+        }
+        TextButton(onClick = onStartOver, modifier = Modifier.fillMaxWidth()) {
             Text("再导入一本")
         }
     }
