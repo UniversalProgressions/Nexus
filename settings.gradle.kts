@@ -49,6 +49,7 @@ include(":app")
 // core:* —— 纯 Kotlin 优先，不依赖 feature
 // 依赖方向：core:common ← core:* ← feature:* ← app
 include(":core:common")
+include(":core:model")
 include(":core:storage")
 include(":core:gallerydl")
 

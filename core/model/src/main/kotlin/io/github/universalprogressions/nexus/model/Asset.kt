@@ -1,0 +1,89 @@
+package io.github.universalprogressions.nexus.model
+
+/**
+ * 一份内容。
+ *
+ * 身份是 [contentHash] —— **路径不是身份，路径只是位置**（见 data-model.md §1）。
+ * 同一个文件出现在多个位置 → 一个 asset、多个 [AssetLocation]。
+ *
+ * @param id 实体 ID。
+ * @param contentHash SHA-256。
+ * @param indexedAt 首次入库时间（epoch ms），用于默认排序。
+ * @param forgottenAt 墓碑时间。非 null 表示用户主动「遗忘」了这份内容；
+ *   搜索默认不返回，导入也不复活（见 data-model.md §4）。
+ * @param byteSize 字节数。
+ * @param mediaKind 媒体类型。
+ */
+data class Asset(
+    val id: Id,
+    val contentHash: ContentHash,
+    val indexedAt: Long,
+    val byteSize: Long = 0L,
+    val mediaKind: MediaKind = MediaKind.Image,
+    val forgottenAt: Long? = null,
+) {
+    /** 是否已被遗忘（墓碑）。 */
+    val isForgotten: Boolean get() = forgottenAt != null
+}
+
+/** 媒体类型。决定 UI 展示方式与可用的元数据提取器。 */
+enum class MediaKind(val wireName: String) {
+    Image("image"),
+    Video("video"),
+    Audio("audio"),
+    Archive("archive"),
+    Other("other"),
+    ;
+
+    companion object {
+        fun fromWireName(name: String): MediaKind =
+            entries.firstOrNull { it.wireName == name } ?: Other
+    }
+}
+
+/**
+ * 内容在某个设备上的一个位置。
+ *
+ * `(deviceId, path)` 唯一（见 data-model.md §3）。
+ *
+ * @param kind 位置的性质。见 [LocationKind]。
+ * @param isPrimary 是否是展示/排序用的主位置。每个 asset **最多一个** primary，
+ *   但可以暂时没有（文件都 missing 时）。
+ * @param isMissing 本次完整扫描没看到这个文件。**注意**：卷未挂载不算 missing
+ *   （见 docs/spec/core-storage.md §5）。
+ * @param lastSeenRun 最后一次看到它的扫描 run id。用于扫描结束后清扫。
+ */
+data class AssetLocation(
+    val id: Id,
+    val assetId: Id,
+    val deviceId: String,
+    val path: String,
+    val rootId: String,
+    val size: Long,
+    val mtimeSeconds: Long,
+    val kind: LocationKind = LocationKind.Original,
+    val isPrimary: Boolean = false,
+    val isMissing: Boolean = false,
+    val lastSeenRun: Long = 0L,
+)
+
+/**
+ * 位置的来源性质。
+ *
+ * - [Original] —— 用户自己的文件，就地索引。**绝不能删**（data-model.md §4）。
+ * - [Managed] —— App 创建/托管的文件，允许「删文件」。
+ * - [Cache] —— 缩略图之类的缓存，随时可清。
+ * - [Torrent] —— BT 下载产生的位置。
+ */
+enum class LocationKind(val wireName: String) {
+    Original("original"),
+    Managed("managed"),
+    Cache("cache"),
+    Torrent("torrent"),
+    ;
+
+    companion object {
+        fun fromWireName(name: String): LocationKind =
+            entries.firstOrNull { it.wireName == name } ?: Original
+    }
+}
