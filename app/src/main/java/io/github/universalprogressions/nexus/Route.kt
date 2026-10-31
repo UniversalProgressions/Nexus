@@ -1,0 +1,120 @@
+package io.github.universalprogressions.nexus
+
+/**
+ * 一屏。
+ *
+ * ## 为什么用 sealed class + 手写序列化
+ *
+ * 屏幕只有四个，引入 Navigation 3 要处理 graph、序列化、deep link，
+ * 收益不足。手写序列化的代价是每个路由要一个编码和解析，
+ * 换来的是完全可控、易调试。
+ *
+ * ## 序列化的必要性
+ *
+ * `rememberSaveable` 只认 `Parcelable`/`Serializable`/`Bundle`。
+ * 不用 Parcelable（要多一个插件），所以路由编码成字符串。
+ * 格式：`<type>` 或 `<type>:<payload>`。
+ */
+sealed interface Route {
+
+    /**
+     * 库列表。
+     *
+     * @param tagFilter 从详情页点标签跳过来时带的筛选条件。
+     *   放在路由里而不是只存 ViewModel —— 否则进程回收后筛选会丢。
+     */
+    data class Library(val tagFilter: String? = null) : Route
+
+    data class Detail(val workId: String) : Route
+
+    data class Viewer(val page: Int) : Route
+
+    data object Import : Route
+
+    /** 编码成字符串，供 `rememberSaveable` 存。 */
+    fun encode(): String = when (this) {
+        is Library -> "library:${tagFilter.orEmpty()}"
+        is Detail -> "detail:$workId"
+        is Viewer -> "viewer:$page"
+        Import -> "import"
+    }
+
+    companion object {
+        /** 从字符串还原。无法识别时返回 null，调用方决定回退到哪。 */
+        fun decode(text: String): Route? = when {
+            text == "import" -> Import
+            text.startsWith("library:") ->
+                Library(text.removePrefix("library:").ifBlank { null })
+            text.startsWith("detail:") -> text.removePrefix("detail:")
+                .takeIf { it.isNotBlank() }
+                ?.let(::Detail)
+            text.startsWith("viewer:") -> text.removePrefix("viewer:")
+                .toIntOrNull()
+                ?.let(::Viewer)
+            else -> null
+        }
+    }
+}
+
+/**
+ * 路由栈。
+ *
+ * ## 为什么需要栈而不是单个路由
+ *
+ * 从详情页点标签跳到「筛选后的库列表」是**入栈**行为：用户期望返回能回到
+ * 刚才那本漫画，而不是退出应用。单路由表达不了这个。
+ *
+ * ## 序列化
+ *
+ * 整个栈编成一个字符串，用换行分隔。`rememberSaveable` 存一个 String
+ * 比存 `List<Parcelable>` 简单得多。
+ */
+data class RouteStack(val entries: List<Route>) {
+
+    init {
+        require(entries.isNotEmpty()) { "route stack must not be empty" }
+    }
+
+    val current: Route get() = entries.last()
+
+    /** 当前是否还能返回。只有一屏时，返回该退出应用。 */
+    val canGoBack: Boolean get() = entries.size > 1
+
+    /** 入栈。 */
+    fun push(route: Route): RouteStack = RouteStack(entries + route)
+
+    /**
+     * 出栈。
+     *
+     * 返回 `null` 表示已经在栈底 —— 调用方应该让系统处理（退出应用）。
+     */
+    fun pop(): RouteStack? =
+        if (entries.size <= 1) null else RouteStack(entries.dropLast(1))
+
+    /**
+     * 替换栈顶。
+     *
+     * 用于「在库里换筛选」这种横向移动 —— 不该在栈里多留一层，
+     * 否则用户要连按两次返回。
+     */
+    fun replaceTop(route: Route): RouteStack = RouteStack(entries.dropLast(1) + route)
+
+    /** 回到栈底。用于导入完成后清掉中间状态。 */
+    fun resetToRoot(): RouteStack = RouteStack(listOf(entries.first()))
+
+    fun encode(): String = entries.joinToString(SEPARATOR) { it.encode() }
+
+    companion object {
+        private const val SEPARATOR = "\n"
+
+        val ROOT = RouteStack(listOf(Route.Library()))
+
+        /** 从字符串还原。无法解析的条目丢弃；全空则回退到 [ROOT]。 */
+        fun decode(text: String): RouteStack {
+            if (text.isBlank()) return ROOT
+
+            val decoded = text.split(SEPARATOR).mapNotNull(Route::decode)
+            return if (decoded.isEmpty()) ROOT else RouteStack(decoded)
+        }
+    }
+}
