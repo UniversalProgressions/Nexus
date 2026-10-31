@@ -2,6 +2,7 @@ package io.github.universalprogressions.nexus
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +38,14 @@ import io.github.universalprogressions.nexus.selfcheck.SelfCheckViewModel
  * 等屏幕真的多起来（或需要 deep link）再换。
  */
 private sealed interface Route {
-    data object Library : Route
+    /**
+     * 库列表。
+     *
+     * @param tagFilter 从详情页点标签跳过来时带的筛选条件。
+     *   放在路由里而不是只存在 ViewModel —— 否则进程回收后筛选会丢。
+     */
+    data class Library(val tagFilter: String? = null) : Route
+
     data class Detail(val workId: String) : Route
     data class Viewer(val page: Int) : Route
     data object Import : Route
@@ -69,7 +77,7 @@ fun NexusAppRoot() {
                     is Route.Detail -> "detail:${r.workId}"
                     is Route.Viewer -> "viewer:${r.page}"
                     Route.Import -> "import"
-                    Route.Library -> "library"
+                    is Route.Library -> "library:${r.tagFilter.orEmpty()}"
                 }
             },
             restore = { s ->
@@ -78,11 +86,13 @@ fun NexusAppRoot() {
                     s.startsWith("viewer:") ->
                         Route.Viewer(s.removePrefix("viewer:").toIntOrNull() ?: 0)
                     s == "import" -> Route.Import
-                    else -> Route.Library
+                    s.startsWith("library:") ->
+                        Route.Library(s.removePrefix("library:").ifBlank { null })
+                    else -> Route.Library()
                 }
             },
         ),
-    ) { mutableStateOf<Route>(Route.Library) }
+    ) { mutableStateOf<Route>(Route.Library()) }
 
     val libraryVm: LibraryViewModel = viewModel {
         LibraryViewModel(
@@ -92,9 +102,16 @@ fun NexusAppRoot() {
     }
 
     when (val current = route) {
-        Route.Library -> {
+        is Route.Library -> {
             // 从导入页回来时刷新，否则新导入的书不会出现
             LaunchedRefresh(libraryVm)
+
+            // 路由里带了筛选条件就同步给 ViewModel。
+            // 这样从详情页点标签跳回来时，筛选能生效。
+            LaunchedEffect(current.tagFilter) {
+                libraryVm.setTagFilter(current.tagFilter)
+            }
+
             LibraryScreen(
                 vm = libraryVm,
                 onOpenWork = { work: WorkSummary ->
@@ -102,6 +119,11 @@ fun NexusAppRoot() {
                     route = Route.Detail(work.id.asUuidString())
                 },
                 onImport = { route = Route.Import },
+                // 用户主动取消筛选时，路由也要跟着清。
+                // 否则进程被回收后恢复，筛选会莫名回来。
+                onTagFilterCleared = {
+                    if (current.tagFilter != null) route = Route.Library()
+                },
             )
         }
 
@@ -118,7 +140,7 @@ fun NexusAppRoot() {
                 vm = importVm,
                 onFinished = {
                     libraryVm.reload()
-                    route = Route.Library
+                    route = Route.Library()
                 },
             )
         }
@@ -127,8 +149,9 @@ fun NexusAppRoot() {
             // 详情页的 ViewModel 由 openWork 填好，这里只需要展示
             WorkDetailScreen(
                 vm = libraryVm,
-                onBack = { route = Route.Library },
+                onBack = { route = Route.Library() },
                 onOpenPage = { index -> route = Route.Viewer(index) },
+                onOpenTag = { tag -> route = Route.Library(tagFilter = tag) },
             )
         }
 
@@ -140,7 +163,7 @@ fun NexusAppRoot() {
                 onBack = {
                     // 回详情页，保留原来的作品
                     detail.summary?.let { route = Route.Detail(it.id.asUuidString()) }
-                        ?: run { route = Route.Library }
+                        ?: run { route = Route.Library() }
                 },
             )
         }

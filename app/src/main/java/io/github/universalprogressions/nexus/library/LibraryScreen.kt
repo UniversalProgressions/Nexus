@@ -58,6 +58,8 @@ fun LibraryScreen(
     vm: LibraryViewModel,
     onOpenWork: (WorkSummary) -> Unit,
     onImport: () -> Unit,
+    /** 用户主动取消标签筛选。用于同步路由状态。 */
+    onTagFilterCleared: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -108,7 +110,10 @@ fun LibraryScreen(
                             query = state.query,
                             tagFilter = state.tagFilter,
                             onQueryChange = vm::onQueryChange,
-                            onClearTag = { vm.setTagFilter(null) },
+                            onClearTag = {
+                                vm.setTagFilter(null)
+                                onTagFilterCleared()
+                            },
                         )
 
                         if (state.works.isEmpty()) {

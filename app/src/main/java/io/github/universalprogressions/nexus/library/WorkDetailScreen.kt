@@ -50,6 +50,8 @@ fun WorkDetailScreen(
     onBack: () -> Unit,
     /** 点击某一页：打开大图查看器，参数是该页在列表里的 0-based 索引。 */
     onOpenPage: (Int) -> Unit = {},
+    /** 点击一个标签：回到库列表并按该标签筛选。 */
+    onOpenTag: (String) -> Unit = {},
 ) {
     val state by vm.detail.collectAsStateWithLifecycle()
 
@@ -142,7 +144,7 @@ fun WorkDetailScreen(
                         // 所以放在顶部而不是逐页显示。
                         if (state.tags.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                TagSection(state.tags)
+                                TagSection(state.tags, onTagClick = onOpenTag)
                             }
                         }
 
@@ -172,11 +174,13 @@ fun WorkDetailScreen(
 /**
  * 标签区。
  *
- * 只展示，暂不可点击 —— 点标签跳转到「按标签筛选」需要
- * 把导航状态传回库列表，那是下一步的事。
+ * 点一个标签 → 回到库列表并按它筛选。
  */
 @Composable
-private fun TagSection(tags: List<Pair<String, String>>) {
+private fun TagSection(
+    tags: List<Pair<String, String>>,
+    onTagClick: (String) -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
         Text(
             text = "标签 · ${tags.size}",
@@ -197,6 +201,7 @@ private fun TagSection(tags: List<Pair<String, String>>) {
                         "character" -> MaterialTheme.colorScheme.primaryContainer
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     },
+                    modifier = Modifier.clickable { onTagClick(name) },
                 ) {
                     Text(
                         text = name,
