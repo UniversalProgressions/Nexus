@@ -66,12 +66,16 @@ dependencies {
     implementation(project(":core:hashing"))
     implementation(project(":core:sqlite"))
     implementation(project(":core:database"))
+    implementation(project(":core:nhentai"))
     // Android driver：只在 app 层引入，core:database 保持 driver 无关
     implementation(libs.sqldelight.ad)
+    // OkHttp 客户端实例由 app 提供
+    implementation(libs.okhttp)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
