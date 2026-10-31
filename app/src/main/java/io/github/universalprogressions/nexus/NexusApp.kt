@@ -79,12 +79,20 @@ fun NexusAppRoot() {
                 stack = stack.push(Route.Detail(work.id.asUuidString()))
             },
             onImport = { stack = stack.push(Route.Import) },
-            onTagFilterCleared = {
+            onTagFiltersChanged = { tags ->
                 // 换筛选是横向移动，替换栈顶而不是入栈 ——
                 // 否则用户要连按两次返回。
-                if (current.tagFilter != null) {
-                    stack = stack.replaceTop(Route.Library())
+                stack = stack.replaceTop(Route.Library(tagFilters = tags))
+            },
+            onOpenTag = { tag ->
+                // 在库列表里点一个**已经筛选的**标签，把它从筛选里去掉
+                // （或加上）。这样多选不用另开界面。
+                val next = if (tag in current.tagFilters) {
+                    current.tagFilters - tag
+                } else {
+                    current.tagFilters + tag
                 }
+                stack = stack.replaceTop(Route.Library(tagFilters = next))
             },
         )
 
@@ -111,9 +119,9 @@ fun NexusAppRoot() {
             vm = libraryVm,
             onBack = { stack.pop()?.let { stack = it } },
             onOpenPage = { index -> stack = stack.push(Route.Viewer(index)) },
-            onOpenTag = { tag ->
-                // 入栈：返回时回到这本文档，而不是退出
-                stack = stack.push(Route.Library(tagFilter = tag))
+            onFilterByTags = { tags ->
+                // 入栈：返回时回到这个作品，而不是退出
+                stack = stack.push(Route.Library(tagFilters = tags))
             },
         )
 
@@ -140,19 +148,21 @@ private fun LibraryRoute(
     libraryVm: LibraryViewModel,
     onOpenWork: (WorkSummary) -> Unit,
     onImport: () -> Unit,
-    onTagFilterCleared: () -> Unit,
+    onTagFiltersChanged: (List<String>) -> Unit,
+    onOpenTag: (String) -> Unit,
 ) {
     // 从别的屏幕回来时刷新，否则新导入的书不会出现
     LaunchedEffect(Unit) { libraryVm.reload() }
 
-    // 路由带了筛选条件就同步给 ViewModel。
-    LaunchedEffect(route.tagFilter) { libraryVm.setTagFilter(route.tagFilter) }
+    // 路由带了筛选条件就同步给 ViewModel
+    LaunchedEffect(route.tagFilters) { libraryVm.setTagFilters(route.tagFilters) }
 
     LibraryScreen(
         vm = libraryVm,
         onOpenWork = onOpenWork,
         onImport = onImport,
-        onTagFilterCleared = onTagFilterCleared,
+        onTagFiltersChanged = onTagFiltersChanged,
+        onOpenTag = onOpenTag,
     )
 }
 

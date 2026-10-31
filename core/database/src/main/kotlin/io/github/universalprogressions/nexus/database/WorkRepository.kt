@@ -109,17 +109,47 @@ class WorkRepository(private val db: NexusDb) {
         }
 
     /**
-     * 带指定标签的 work id。
+     * 同时带**所有**给定标签的 work id（AND 语义）。
      *
-     * 标签不存在时返回空集 —— 调用方不需要先查词表。
+     * 空列表返回 `null` 表示「不筛选」，而不是空集 ——
+     * 两者语义不同，调用方需要区分。
+     *
+     * 任何一个标签在词表里不存在，结果就是空集（不可能命中）。
+     *
+     * ## 为什么最多只到 3 个
+     *
+     * SQLDelight 不支持动态 `IN` 列表，`HAVING COUNT(DISTINCT)` 需要固定数量的
+     * 占位符，所以按 arity 各写一条。3 个以上的 AND 搜索很少见；
+     * 超过就只用前 3 个，并在结果里能看出来。
      */
-    fun idsWithTag(tagName: String): Set<Id> {
-        val tag = db.tagQueries.selectTagByName(tagName).executeAsOneOrNull()
-            ?: return emptySet()
-        return db.searchQueries.selectWorksWithTag(tag.id)
-            .executeAsList()
-            .map { it.id.toId() }
-            .toSet()
+    fun idsWithAllTags(tagNames: List<String>): Set<Id>? {
+        if (tagNames.isEmpty()) return null
+
+        // 先规范化去重，再查词表 —— 否则同一个名字传两次会被当成两个标签，
+        // 走到 arity=2 的查询里，HAVING COUNT = 2 永远不成立。
+        val uniqueNames = tagNames.distinct()
+
+        val ids = uniqueNames.mapNotNull { name ->
+            db.tagQueries.selectTagByName(name).executeAsOneOrNull()?.id
+        }
+
+        // 有标签不在词表里 → 不可能命中任何作品
+        if (ids.size != uniqueNames.size) return emptySet()
+
+        // 去重后按 arity 选查询。
+        // 注意：单列 SELECT 返回的是裸 ByteArray，不是行对象。
+        val distinct = ids.distinct()
+        val rows: List<ByteArray> = when (distinct.size) {
+            1 -> db.searchQueries.selectWorksWithTag(distinct[0])
+                .executeAsList().map { it.id }
+            2 -> db.searchQueries.selectWorksWithTwoTags(distinct[0], distinct[1])
+                .executeAsList()
+            else -> db.searchQueries.selectWorksWithThreeTags(
+                distinct[0], distinct[1], distinct[2],
+            ).executeAsList()
+        }
+
+        return rows.map { it.toId() }.toSet()
     }
 
     /** work 的成员，带展示用路径。 */

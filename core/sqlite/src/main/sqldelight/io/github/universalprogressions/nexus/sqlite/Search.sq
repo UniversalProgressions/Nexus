@@ -67,6 +67,34 @@ JOIN tagging AS tg ON tg.target_kind = 'work' AND tg.target_id = w.id
 WHERE tg.tag_id = ? AND tg.review = 'accepted'
 ORDER BY w.created_at DESC, w.id DESC;
 
+/**
+ * 同时带**两个**标签的 work（AND 语义）。
+ *
+ * SQLDelight 不支持动态 IN 列表，而 `HAVING COUNT(DISTINCT tag_id) = N`
+ * 需要固定数量的占位符。所以按常用的 arity 各写一条，
+ * 调用方按标签数量选择。
+ *
+ * 三条足够覆盖绝大多数场景（超过 3 个标签的 AND 搜索很少见），
+ * 再多就降到最长的支持数量并提示。
+ */
+selectWorksWithTwoTags:
+SELECT tg.target_id
+FROM tagging AS tg
+WHERE tg.target_kind = 'work'
+  AND tg.tag_id IN (?, ?)
+  AND tg.review = 'accepted'
+GROUP BY tg.target_id
+HAVING COUNT(DISTINCT tg.tag_id) = 2;
+
+selectWorksWithThreeTags:
+SELECT tg.target_id
+FROM tagging AS tg
+WHERE tg.target_kind = 'work'
+  AND tg.tag_id IN (?, ?, ?)
+  AND tg.review = 'accepted'
+GROUP BY tg.target_id
+HAVING COUNT(DISTINCT tg.tag_id) = 3;
+
 /** 标题包含关键词的 work（简单 LIKE，不区分大小写靠 SQLite 默认）。 */
 selectWorksByTitle:
 SELECT w.id, w.title, w.work_kind, w.created_at

@@ -20,10 +20,10 @@ sealed interface Route {
     /**
      * 库列表。
      *
-     * @param tagFilter 从详情页点标签跳过来时带的筛选条件。
+     * @param tagFilters 从详情页带过来的标签筛选（AND 语义，空列表 = 不筛）。
      *   放在路由里而不是只存 ViewModel —— 否则进程回收后筛选会丢。
      */
-    data class Library(val tagFilter: String? = null) : Route
+    data class Library(val tagFilters: List<String> = emptyList()) : Route
 
     data class Detail(val workId: String) : Route
 
@@ -33,18 +33,30 @@ sealed interface Route {
 
     /** 编码成字符串，供 `rememberSaveable` 存。 */
     fun encode(): String = when (this) {
-        is Library -> "library:${tagFilter.orEmpty()}"
+        is Library -> "library:${tagFilters.joinToString(TAG_SEPARATOR)}"
         is Detail -> "detail:$workId"
         is Viewer -> "viewer:$page"
         Import -> "import"
     }
 
     companion object {
+        /**
+         * 多标签之间的分隔符。
+         *
+         * 用 `\u0001` 而不是逗号 —— 标签名里可能出现逗号
+         * （比如从 nhentai 来的 `:}`、`don't_say_"lazy"`），
+         * 用可打印字符做分隔符会有歧义。
+         */
+        internal const val TAG_SEPARATOR = "\u0001"
+
         /** 从字符串还原。无法识别时返回 null，调用方决定回退到哪。 */
         fun decode(text: String): Route? = when {
             text == "import" -> Import
-            text.startsWith("library:") ->
-                Library(text.removePrefix("library:").ifBlank { null })
+            text.startsWith("library:") -> Library(
+                text.removePrefix("library:")
+                    .split(TAG_SEPARATOR)
+                    .filter { it.isNotBlank() },
+            )
             text.startsWith("detail:") -> text.removePrefix("detail:")
                 .takeIf { it.isNotBlank() }
                 ?.let(::Detail)

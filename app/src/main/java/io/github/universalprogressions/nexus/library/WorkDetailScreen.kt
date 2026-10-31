@@ -50,8 +50,8 @@ fun WorkDetailScreen(
     onBack: () -> Unit,
     /** 点击某一页：打开大图查看器，参数是该页在列表里的 0-based 索引。 */
     onOpenPage: (Int) -> Unit = {},
-    /** 点击一个标签：回到库列表并按该标签筛选。 */
-    onOpenTag: (String) -> Unit = {},
+    /** 按选中的标签筛选：回到库列表并按这些标签（AND）筛选。 */
+    onFilterByTags: (List<String>) -> Unit = {},
 ) {
     val state by vm.detail.collectAsStateWithLifecycle()
 
@@ -144,7 +144,7 @@ fun WorkDetailScreen(
                         // 所以放在顶部而不是逐页显示。
                         if (state.tags.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                TagSection(state.tags, onTagClick = onOpenTag)
+                                TagSection(state.tags, onFilter = onFilterByTags)
                             }
                         }
 
@@ -171,49 +171,6 @@ fun WorkDetailScreen(
  * 页码用**宫格内的位置**而不是数据库里的 role —— 因为 role 现在全是 `Page`，
  * 没有可读信息，而用户关心的是「这是第几页」。
  */
-/**
- * 标签区。
- *
- * 点一个标签 → 回到库列表并按它筛选。
- */
-@Composable
-private fun TagSection(
-    tags: List<Pair<String, String>>,
-    onTagClick: (String) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Text(
-            text = "标签 · ${tags.size}",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        androidx.compose.foundation.layout.FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            tags.forEach { (name, category) ->
-                androidx.compose.material3.Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = when (category) {
-                        "artist" -> MaterialTheme.colorScheme.secondaryContainer
-                        "copyright" -> MaterialTheme.colorScheme.tertiaryContainer
-                        "character" -> MaterialTheme.colorScheme.primaryContainer
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    modifier = Modifier.clickable { onTagClick(name) },
-                ) {
-                    Text(
-                        text = name,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun PageCell(
     pageNumber: Int,

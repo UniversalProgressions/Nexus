@@ -37,7 +37,7 @@ class RouteStackTest {
     fun `pop returns to the previous screen`() {
         val stack = RouteStack.ROOT
             .push(Route.Detail("abc"))
-            .push(Route.Library(tagFilter = "1girl"))
+            .push(Route.Library(tagFilters = listOf("1girl")))
 
         val popped = stack.pop()!!
 
@@ -50,7 +50,7 @@ class RouteStackTest {
         // 栈：[库, 详情, 筛选后的库]
         val stack = RouteStack.ROOT
             .push(Route.Detail("abc"))
-            .push(Route.Library(tagFilter = "1girl"))
+            .push(Route.Library(tagFilters = listOf("1girl")))
 
         val replaced = stack.replaceTop(Route.Library())
 
@@ -88,7 +88,7 @@ class RouteStackTest {
                 Route.Library(),
                 Route.Detail("0a65f8f3-3000-4201-8994-dd48a19b6f46"),
                 Route.Viewer(3),
-                Route.Library(tagFilter = "big breasts"),
+                Route.Library(tagFilters = listOf("big breasts")),
                 Route.Import,
             ),
         )
@@ -98,21 +98,45 @@ class RouteStackTest {
 
     @Test
     fun `filter with spaces survives encoding`() {
-        val stack = RouteStack(listOf(Route.Library(tagFilter = "big breasts")))
+        val stack = RouteStack(listOf(Route.Library(tagFilters = listOf("big breasts"))))
 
         assertEquals(
-            "big breasts",
-            (RouteStack.decode(stack.encode()).current as Route.Library).tagFilter,
+            listOf("big breasts"),
+            (RouteStack.decode(stack.encode()).current as Route.Library).tagFilters,
         )
     }
 
     @Test
-    fun `empty filter decodes as null not empty string`() {
-        val stack = RouteStack(listOf(Route.Library(tagFilter = null)))
+    fun `multiple filters survive encoding in order`() {
+        val tags = listOf("big breasts", "sole female", "dark skin")
+        val stack = RouteStack(listOf(Route.Library(tagFilters = tags)))
+
+        assertEquals(
+            tags,
+            (RouteStack.decode(stack.encode()).current as Route.Library).tagFilters,
+        )
+    }
+
+    @Test
+    fun `tag names containing commas do not break encoding`() {
+        // nhentai 的标签里可能出现逗号、引号、颜文字 ——
+        // 所以分隔符不能用逗号
+        val tags = listOf("a,b", "c\"d", ":}")
+        val stack = RouteStack(listOf(Route.Library(tagFilters = tags)))
+
+        assertEquals(
+            tags,
+            (RouteStack.decode(stack.encode()).current as Route.Library).tagFilters,
+        )
+    }
+
+    @Test
+    fun `empty filter decodes as empty list`() {
+        val stack = RouteStack(listOf(Route.Library(tagFilters = emptyList())))
 
         val restored = RouteStack.decode(stack.encode()).current as Route.Library
 
-        assertNull("null and empty filter must be the same thing", restored.tagFilter)
+        assertTrue("no filter must decode as an empty list", restored.tagFilters.isEmpty())
     }
 
     // ---------------------------------------------------------------- 容错
@@ -157,7 +181,7 @@ class RouteStackTest {
     fun `tag navigation returns to the work it came from`() {
         // 详情 → 点标签 → 筛选后的库 → 返回 → 详情
         val atDetail = RouteStack.ROOT.push(Route.Detail("abc"))
-        val atFilteredLibrary = atDetail.push(Route.Library(tagFilter = "1girl"))
+        val atFilteredLibrary = atDetail.push(Route.Library(tagFilters = listOf("1girl")))
 
         val back = atFilteredLibrary.pop()!!
 

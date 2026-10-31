@@ -58,8 +58,10 @@ fun LibraryScreen(
     vm: LibraryViewModel,
     onOpenWork: (WorkSummary) -> Unit,
     onImport: () -> Unit,
-    /** 用户主动取消标签筛选。用于同步路由状态。 */
-    onTagFilterCleared: () -> Unit = {},
+    /** 用户改了标签筛选（加/减/清空）。用于同步路由状态。 */
+    onTagFiltersChanged: (List<String>) -> Unit = {},
+    /** 点击一个筛选 chip：切换它在筛选里的存在。 */
+    onOpenTag: (String) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -100,7 +102,9 @@ fun LibraryScreen(
                     }
                 }
 
-                state.works.isEmpty() -> {
+                // 注意：这里**不能**用 `state.works.isEmpty()` 当作空库的判据。
+                // 有筛选时 works 也可能为空，那时应该显示“没有匹配”而不是“库还是空的”。
+                state.allWorks.isEmpty() -> {
                     EmptyLibrary(onImport)
                 }
 
@@ -108,11 +112,14 @@ fun LibraryScreen(
                     Column(Modifier.fillMaxSize()) {
                         SearchBar(
                             query = state.query,
-                            tagFilter = state.tagFilter,
+                            tagFilters = state.tagFilters,
                             onQueryChange = vm::onQueryChange,
-                            onClearTag = {
-                                vm.setTagFilter(null)
-                                onTagFilterCleared()
+                            onRemoveTag = { tag ->
+                                onOpenTag(tag)
+                            },
+                            onClearTags = {
+                                vm.setTagFilters(emptyList())
+                                onTagFiltersChanged(emptyList())
                             },
                         )
 
@@ -171,9 +178,10 @@ private fun EmptyLibrary(onImport: () -> Unit) {
 @Composable
 private fun SearchBar(
     query: String,
-    tagFilter: String?,
+    tagFilters: List<String>,
     onQueryChange: (String) -> Unit,
-    onClearTag: () -> Unit,
+    onRemoveTag: (String) -> Unit,
+    onClearTags: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         OutlinedTextField(
@@ -185,30 +193,39 @@ private fun SearchBar(
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "清空")
-                    }
+                        Icon(Icons.Default.Clear, contentDescription = "清空") }
                 }
             },
             singleLine = true,
         )
 
-        // 标签筛选是个 chip：显示当前筛选了什么，点 × 取消
-        if (tagFilter != null) {
-            Row(
-                modifier = Modifier.padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        // 多个标签是 AND：作品必须**同时**带所有这些标签。
+        if (tagFilters.isNotEmpty()) {
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                AssistChip(
-                    onClick = onClearTag,
-                    label = { Text(tagFilter) },
-                    trailingIcon = {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "取消筛选",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                )
+                tagFilters.forEach { tag ->
+                    AssistChip(
+                        onClick = { onRemoveTag(tag) },
+                        label = { Text(tag) },
+                        trailingIcon = {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "移除 $tag",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
+
+                // 多于 1 个时给一个“全部清掉”，否则要一个个点
+                if (tagFilters.size > 1) {
+                    androidx.compose.material3.TextButton(onClick = onClearTags) {
+                        Text("清空", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
     }

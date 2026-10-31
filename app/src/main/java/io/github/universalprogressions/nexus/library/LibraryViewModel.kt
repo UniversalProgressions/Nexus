@@ -21,8 +21,12 @@ data class LibraryUiState(
     val allWorks: List<WorkSummary> = emptyList(),
     /** 当前筛选关键词；空串表示不筛。 */
     val query: String = "",
-    /** 当前筛选的标签名；null 表示不按标签筛。 */
-    val tagFilter: String? = null,
+    /**
+     * 当前筛选的标签。**AND 语义**：作品必须同时带所有标签。
+     *
+     * 空列表 = 不按标签筛。
+     */
+    val tagFilters: List<String> = emptyList(),
     /** 筛选后的结果，界面直接用它。 */
     val works: List<WorkSummary> = emptyList(),
     val error: String? = null,
@@ -86,7 +90,7 @@ class LibraryViewModel(
                         current.copy(
                             loading = false,
                             allWorks = works,
-                            works = applyFilters(works, current.query, current.tagFilter),
+                            works = applyFilters(works, current.query, current.tagFilters),
                             error = null,
                         )
                     }
@@ -113,19 +117,27 @@ class LibraryViewModel(
         _state.update { current ->
             current.copy(
                 query = query,
-                works = applyFilters(current.allWorks, query, current.tagFilter),
+                works = applyFilters(current.allWorks, query, current.tagFilters),
             )
         }
     }
 
-    /** 按标签筛选；传 null 取消。 */
-    fun setTagFilter(tagName: String?) {
+    /** 设置标签筛选（AND）。传空列表取消。 */
+    fun setTagFilters(tagNames: List<String>) {
         _state.update { current ->
             current.copy(
-                tagFilter = tagName,
-                works = applyFilters(current.allWorks, current.query, tagName),
+                tagFilters = tagNames,
+                works = applyFilters(current.allWorks, current.query, tagNames),
             )
         }
+    }
+
+    /** 在筛选里加/去一个标签。 */
+    fun toggleTagFilter(tagName: String) {
+        val current = _state.value.tagFilters
+        setTagFilters(
+            if (tagName in current) current - tagName else current + tagName,
+        )
     }
 
     /**
@@ -137,7 +149,7 @@ class LibraryViewModel(
     private fun applyFilters(
         works: List<WorkSummary>,
         query: String,
-        tagFilter: String?,
+        tagFilters: List<String>,
     ): List<WorkSummary> {
         var result = works
 
@@ -146,9 +158,11 @@ class LibraryViewModel(
             result = result.filter { it.title.contains(q, ignoreCase = true) }
         }
 
-        if (tagFilter != null) {
-            val ids = runCatching { database.works.idsWithTag(tagFilter) }
-                .getOrDefault(emptySet())
+        if (tagFilters.isNotEmpty()) {
+            // idsWithAllTags 返回 null 表示不筛，这里已经排除了空列表，
+            // 所以 null 只可能是内部异常，保守当空集处理。
+            val ids = runCatching { database.works.idsWithAllTags(tagFilters) }
+                .getOrNull() ?: emptySet()
             result = result.filter { it.id in ids }
         }
 
