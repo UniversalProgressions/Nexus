@@ -58,11 +58,36 @@ dependencies {
  *
  * 手动运行：`./gradlew :core:sqlite:generateVocabularyDb`
  */
+/**
+ * 定位仓库根里的词表 CSV。
+ *
+ * 约定：文件名形如 `danbooru-YYYY-MM-DD.csv`，日期部分就是词表版本号。
+ * 换 CSV 时只需把新文件扔进仓库根，不用改代码。
+ *
+ * 多个文件时取**文件名里日期最大**的那个 —— 按字符串比较即可，
+ * 因为 ISO 日期是字典序可排的。
+ */
+fun latestVocabularyCsv(): File {
+    val root = rootProject.layout.projectDirectory.asFile
+    val csv = root.listFiles()
+        ?.filter { it.isFile && it.name.matches(Regex("danbooru-\\d{4}-\\d{2}-\\d{2}\\.csv")) }
+        ?.maxByOrNull { it.nameWithoutExtension.substringAfter("danbooru-") }
+
+    requireNotNull(csv) {
+        "No vocabulary CSV found in ${root.absolutePath}.\n" +
+            "Expected a file named like danbooru-2026-10-22.csv."
+    }
+    return csv
+}
+
 val generateVocabularyDb = tasks.register<JavaExec>("generateVocabularyDb") {
     group = "sqldelight"
     description = "Generate the preset SQLite database bundled in the APK"
 
-    val csvFile = rootProject.layout.projectDirectory.file("danbooru-2026-10-22.csv")
+    val csvFile = latestVocabularyCsv()
+    // 版本号来自文件名：danbooru-2026-10-22.csv → 2026-10-22
+    val csvVersion = csvFile.nameWithoutExtension.substringAfter("danbooru-")
+
     val outputFile = rootProject.layout.projectDirectory.file("app/src/main/assets/nexus-preset.db")
 
     inputs.file(csvFile)
@@ -74,8 +99,12 @@ val generateVocabularyDb = tasks.register<JavaExec>("generateVocabularyDb") {
     mainClass.set("io.github.universalprogressions.nexus.sqlite.tools.VocabularyDbGeneratorKt")
 
     args(
-        csvFile.asFile.absolutePath,
+        csvFile.absolutePath,
         outputFile.asFile.absolutePath,
-        "2026-10-22",
+        csvVersion,
     )
+
+    doFirst {
+        logger.lifecycle("generateVocabularyDb: using ${csvFile.name} (version $csvVersion)")
+    }
 }
