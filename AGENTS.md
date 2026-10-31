@@ -53,6 +53,7 @@ core/*               ← 纯 Kotlin 优先，可单测
 feature/*            ← UI 功能，互不依赖
 service/             ← 前台服务、WorkManager、BT 进程托管
 bt/                  ← Go BT sidecar（独立 module，不在 Gradle 里）
+spike/               ← 临时验证模块（当前：sqldelight），不发布
 repos/               ← vendored 参考源码，不参与构建
 docs/                ← 设计文档
 ```

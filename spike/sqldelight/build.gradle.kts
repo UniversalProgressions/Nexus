@@ -20,5 +20,7 @@ sqldelight {
 
 dependencies {
     implementation(libs.sqldelight.sqlite.driver)
+    // 真实 CSV 的解析验证要复用 core:common 里的解析器
+    testImplementation(project(":core:common"))
     testImplementation(libs.junit)
 }

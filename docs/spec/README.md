@@ -7,6 +7,7 @@
 |---|---|---|
 | [data-model.md](data-model.md) | 实体、关系、身份、生命周期、删除、排序、边界 | ✅ |
 | [tagging.md](tagging.md) | 打标、词表、审核、别名/合并 | ✅ |
+| [tag-vocabulary.md](tag-vocabulary.md) | Danbooru 词表 CSV 的实测数据、格式陷阱、导入策略 | ✅ |
 | [search.md](search.md) | AND/NOT、accepted、成员归并 | ✅ |
 | [ingest.md](ingest.md) | 扫描/导入/sidecar/external_ref/写入顺序 | ✅ |
 | [works.md](works.md) | work 判据、四种结构、roles、集合 | ✅ |

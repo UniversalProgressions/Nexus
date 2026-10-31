@@ -1,5 +1,12 @@
 pluginManagement {
     repositories {
+        // 阿里云镜像放前面：国内网络下显著更快。
+        // 顺序有意义 —— Gradle 按声明顺序解析，命中即停止。
+        maven("https://maven.aliyun.com/repository/gradle-plugin")
+        maven("https://maven.aliyun.com/repository/public")
+        maven("https://maven.aliyun.com/repository/google")
+
+        // 官方仓库保留作兜底：镜像同步有延迟，新版本可能还没上去。
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -27,6 +34,10 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        maven("https://maven.aliyun.com/repository/public")
+        maven("https://maven.aliyun.com/repository/google")
+
+        // 兜底：镜像可能滞后或缺失个别 artifact
         google()
         mavenCentral()
     }
@@ -41,5 +52,5 @@ include(":core:common")
 include(":core:storage")
 include(":core:gallerydl")
 
-// spike —— 临时验证模块，验证完删除
+// spike —— 临时验证模块，确认 core:database 的 schema 落地后删除
 include(":spike:sqldelight")
