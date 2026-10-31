@@ -183,45 +183,33 @@ class NhentaiClient(
  * 图片 URL 的构造规则来自 repos/nhentai/src/image.ts：
  *
  * ```
- * 页面：  {IMAGE_URL}/galleries/{mediaId}/{page}.{ext}
- * 封面：  {THUMBS_URL}/galleries/{mediaId}/cover.{ext}
- * 缩略图： {THUMBS_URL}/galleries/{mediaId}/thumb.{ext}
+ * 封面： {THUMBS_URL}/galleries/{mediaId}/cover.{ext}
  * ```
  *
  * 注意 `mediaId` **不是** `galleryId`，两者不同 —— 这是最容易踩的坑。
+ *
+ * ## 为什么不要 pages
+ *
+ * 用户手上的 gallery 文件夹不一定是从这里下载的。常见情况是从别处拿到
+ * **去广告的纯净版**，图片数量比 nhentai 上显示的少。
+ * 所以页数不参与任何逻辑，也就不进模型 —— 避免调用方误以为应当校验。
  */
 internal fun NhentaiGalleryDto.toDomain(): NhentaiGallery {
     val media = mediaId
 
-    val pageList = images.pages.mapIndexed { index, raw ->
-        val ext = extensionFor(raw.t)
-        val pageNumber = index + 1
-        NhentaiPage(
-            pageNumber = pageNumber,
-            image = NhentaiImage(
-                url = "${NhentaiUrl.IMAGE_HOST}/galleries/$media/$pageNumber.$ext",
-                extension = ext,
-                width = raw.w,
-                height = raw.h,
-            ),
+    // 只取封面。pages / thumbnail 我们不用，不做转换也就不需要它们的类型码合法。
+    val coverRaw = images.cover
+    val cover = if (coverRaw.t.isBlank()) {
+        NhentaiImage(url = "", extension = "", width = 0, height = 0)
+    } else {
+        val ext = extensionFor(coverRaw.t)
+        NhentaiImage(
+            url = "${NhentaiUrl.THUMBS_HOST}/galleries/$media/cover.$ext",
+            extension = ext,
+            width = coverRaw.w,
+            height = coverRaw.h,
         )
     }
-
-    val coverExt = extensionFor(images.cover.t)
-    val cover = NhentaiImage(
-        url = "${NhentaiUrl.THUMBS_HOST}/galleries/$media/cover.$coverExt",
-        extension = coverExt,
-        width = images.cover.w,
-        height = images.cover.h,
-    )
-
-    val thumbExt = extensionFor(images.thumbnail.t)
-    val thumbnail = NhentaiImage(
-        url = "${NhentaiUrl.THUMBS_HOST}/galleries/$media/thumb.$thumbExt",
-        extension = thumbExt,
-        width = images.thumbnail.w,
-        height = images.thumbnail.h,
-    )
 
     return NhentaiGallery(
         galleryId = id,
@@ -231,13 +219,7 @@ internal fun NhentaiGalleryDto.toDomain(): NhentaiGallery {
             japanese = title.japanese,
             pretty = title.pretty,
         ),
-        pages = pageList,
         cover = cover,
-        thumbnail = thumbnail,
-        scanlator = scanlator.ifBlank { null },
-        uploadDateEpochSeconds = uploadDate,
-        numPages = numPages,
-        numFavorites = numFavorites,
         tags = tags.map { raw ->
             NhentaiTag(
                 id = raw.id,

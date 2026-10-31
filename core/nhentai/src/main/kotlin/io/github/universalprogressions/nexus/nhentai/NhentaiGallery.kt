@@ -72,20 +72,15 @@ internal data class NhentaiTagDto(
  * `Asset` / `Work` / `Tagging`。
  *
  * @param mediaId **不是** gallery id！图片 URL 用的是这个。
- * @param pages 每一页的图片信息，按页序排列（0-based，与参考实现一致）。
+ * @param mediaId 图片服务器上的目录名。**不是 gallery id**。
+ *   仅用于构造封面 URL。
  * @param tags 全部标签，已按 [TagCategory] 分类。
  */
 data class NhentaiGallery(
     val galleryId: Long,
     val mediaId: String,
     val titles: NhentaiTitles,
-    val pages: List<NhentaiPage>,
     val cover: NhentaiImage,
-    val thumbnail: NhentaiImage,
-    val scanlator: String?,
-    val uploadDateEpochSeconds: Long,
-    val numPages: Int,
-    val numFavorites: Long,
     val tags: List<NhentaiTag>,
 ) {
     /** 规范页面地址。 */
@@ -103,18 +98,6 @@ data class NhentaiTitles(
     val english: String = "",
     val japanese: String = "",
     val pretty: String = "",
-)
-
-/**
- * 一页。
- *
- * @param pageNumber **1-based**，与 nhentai 的图片文件名一致
- *   （`{mediaId}/1.jpg`）。参考实现里 `pages` 数组是 0-based，
- *   构造 [NhentaiImage.url] 时用 `index + 1`；这里直接存 1-based，避免歧义。
- */
-data class NhentaiPage(
-    val pageNumber: Int,
-    val image: NhentaiImage,
 )
 
 /** 一张图的位置与尺寸。 */

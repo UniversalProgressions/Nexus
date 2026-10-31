@@ -47,11 +47,26 @@
 
 ## 1. 用途
 
-**手动导入**的第一环：用户在 nhentai 下载了 gallery 并解压到本地某目录后，
-粘贴 gallery URL 让程序拉取源数据，用于：
+> **nhentai 只是元数据来源，不是下载来源。**
 
-- 确认这个本地目录对应哪个 gallery；
-- 拿到标题、标签、页数，用于建 `Work` / `Asset` / `Tagging`。
+用户手上已有一个 gallery 文件夹，来源不限：
+
+- 可能来自 nhentai 官方下载；
+- 也可能是别处拿到的**去广告纯净版**（nhentai 上常夹带广告图，被剔除了）。
+
+所以我们**不做下载**，只做一件事：按用户粘的 URL 拉取元数据，
+**写成 JSON 旁车**放在文件夹旁边，供后续导入使用。
+
+### 1.1 为什么不记录页数
+
+去广告后图片数量比 nhentai 上显示的少，是**常态而不是异常**。
+页数因此不属于有效信息：
+
+- `NhentaiGallery` **没有** `pages` 属性（类型系统层面就禁止校验）；
+- `NhentaiSidecar` 不写 `num_pages`；
+- 封面 / 缩略图 URL 也不再构造（只有封面保留，以后做占位图可能用）。
+
+这样调用方不会误以为「应该核对数量」。
 
 ## 2. URL 解析
 
@@ -70,25 +85,21 @@ https://www.nhentai.net/g/{id}          www 主机
 
 **返回 `null` 是正常分支** —— 用户可能粘贴了不支持的链接。
 
-## 3. 图片 URL —— 最容易错的地方
+## 3. 封面 URL —— 最容易错的地方
 
 > **`media_id` ≠ `gallery_id`。**
 
 API 响应里两个都有，图片路径用的是 **`media_id`**：
 
 ```
-页面：   {IMAGE_URL}/galleries/{media_id}/{page}.{ext}
-封面：   {THUMBS_URL}/galleries/{media_id}/cover.{ext}
-缩略图： {THUMBS_URL}/galleries/{media_id}/thumb.{ext}
+封面： {THUMBS_URL}/galleries/{media_id}/cover.{ext}
 ```
 
-`IMAGE_URL = https://i.nhentai.net`，`THUMBS_URL = https://t.nhentai.net`。
+`THUMBS_URL = https://t.nhentai.net`。
 
-**页号是 1-based** —— 上游 `doujin.ts` 里 `pages` 数组是 0-based，
-构造 URL 时用 `index + 1`。我们的 `NhentaiPage.pageNumber` 直接存 1-based，
-避免调用方再算一次。
+页面图片（`i.nhentai.net/.../{page}.{ext}`）**不构造** —— 我们不下载。
 
-测试 `page urls use media id not gallery id` 专门钉住这一点。
+测试 `cover url uses media id not gallery id` 专门钉住这一点。
 
 ## 4. 错误分类
 
@@ -111,25 +122,58 @@ API 响应里两个都有，图片路径用的是 **`media_id`**：
 
 nhentai 没有公开限流文档。默认 **1 req/s**（与 `core:gallerydl` 一致），保守选择。
 
-## 6. 与手动导入流程的关系
+## 6. 旁车 JSON
+
+文件名：`<任意名>.nhentai.json`，与媒体文件同目录。
+
+```json
+{
+  "site": "nhentai",
+  "id": 123456,
+  "url": "https://nhentai.net/g/123456",
+  "titles": {
+    "english": "English Title",
+    "japanese": "日本語タイトル",
+    "pretty": "Pretty Title"
+  },
+  "cover": "https://t.nhentai.net/galleries/987654/cover.jpg",
+  "tags": [
+    {"name": "ahegao", "category": "general", "source_id": 1, "source_type": "tag"},
+    {"name": "some_artist", "category": "artist", "source_id": 2, "source_type": "artist"}
+  ]
+}
+```
+
+设计要点：
+
+- `category` 用**我们的**分类名，不用 nhentai 的原始类型（后者在 `source_type`）；
+- `source_id` / `source_type` 保留溯源信息，便于以后重新映射；
+- **没有** `num_pages`、没有 `pages` 数组（见 §1.1）；
+- 新增字段必须有默认值，保证旧文件能读（`ignoreUnknownKeys` + 默认值）；
+- 后缀 `.nhentai.json` 与 Danbooru 的 `.json` 区分，同目录不会互相覆盖。
+
+## 7. 完整流程
 
 ```
-用户：解压目录 + 粘贴 gallery URL
+用户：指向 gallery 文件夹 + 粘贴 gallery URL
         ↓
 NhentaiUrl.parse(url)          → galleryId
         ↓
-NhentaiClient.fetchGallery()   → NhentaiGallery（标题/标签/页列表）
+NhentaiClient.fetchGallery()   → NhentaiGallery（标题 / 标签 / 封面）
         ↓
-用户确认「这个目录就是这个 gallery」
+NhentaiGallery.toSidecar()     → NhentaiSidecar
         ↓
-导入器：目录里的文件 → Asset/Location；NhentaiGallery → Work + Tagging
+写入 <文件夹>/*.nhentai.json
+        ↓
+（后续）导入器消费旁车 → Tagging / external_ref
 ```
 
-**导入器尚未实现。** 本模块只负责取源数据那一步。
+**导入器尚未实现。** 本模块只负责前四步。
 
-## 7. 待定
+## 8. 待定
 
-- 本地目录与 gallery 页数的**校验**：目录里 20 个文件但 gallery 有 24 页时，
-  拒绝导入还是只导入匹配的部分？（倾向提示用户，不静默）
-- 文件排序：nhentai 的页序由文件名数字决定，但用户解压出来的命名可能不统一。
-- 是否缓存 `NhentaiGallery`（避免重复请求）—— 取决于导入频率。
+- 旁车文件名：用 gallery id（`123456.nhentai.json`）还是固定名（`nhentai.json`）？
+  一个文件夹对应一个 gallery 的话固定名更简单，但同一目录放多个 gallery 时不够。
+- 是否缓存 `NhentaiGallery`，避免重复请求 —— 取决于导入频率。
+- 标签导入到词表时，nhentai 的 tag 名与 Danbooru 的命名习惯不同（前者空格，后者下划线），
+  需要规范化；具体规则待定。
