@@ -23,9 +23,9 @@ data class SidecarJson(
     companion object {
         const val SITE_DANBOORU = "danbooru"
 
-        /** 从 API 响应构造旁车内容。 */
+        /** 从 API 响应构造旁车内容。相对 `file_url` 会按 [DanbooruPostRef.siteRoot] 解析成绝对地址。 */
         fun from(dto: DanbooruPostDto, ref: DanbooruPostRef): SidecarJson {
-            val url = dto.downloadUrl()
+            val url = dto.resolveUrl(ref.siteRoot)
             val name = dto.fileName()
             return SidecarJson(
                 site = SITE_DANBOORU,

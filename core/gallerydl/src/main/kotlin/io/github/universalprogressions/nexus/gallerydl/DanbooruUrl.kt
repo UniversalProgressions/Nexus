@@ -5,20 +5,26 @@ package io.github.universalprogressions.nexus.gallerydl
  *
  * 行为依据：repos/gallery-dl/gallery_dl/extractor/danbooru.py
  *
- * @param host 规范化后的主机名（小写），用于拼 API 地址。
+ * @param host 规范化后的主机名（小写）。可能带端口（仅测试用 MockWebServer 时会带）。
  * @param postId 帖子 id。
  * @param originalUrl 用户传入的原始 URL，原样保留用于旁车 JSON。
+ * @param scheme 用户传入 URL 的 scheme，`https` 或 `http`。保留它而不是写死 `https`，
+ *   是因为两处需要：本地镜像可能只有 http；单测要能用明文 MockWebServer。
  */
 data class DanbooruPostRef(
     val host: String,
     val postId: Long,
     val originalUrl: String,
+    val scheme: String = "https",
 ) {
+    /** 站点根，用于把 API 返回的相对 `file_url` 解析成绝对地址。 */
+    val siteRoot: String get() = "$scheme://$host"
+
     /** 该帖的规范页面地址，写进旁车 JSON 的 `url` 字段。 */
-    val canonicalUrl: String get() = "https://$host/posts/$postId"
+    val canonicalUrl: String get() = "$siteRoot/posts/$postId"
 
     /** 元数据接口地址。 */
-    val apiUrl: String get() = "https://$host/posts/$postId.json"
+    val apiUrl: String get() = "$siteRoot/posts/$postId.json"
 }
 
 /**
@@ -53,7 +59,8 @@ object DanbooruUrl {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return null
 
-        val hostAndPath = stripScheme(trimmed) ?: return null
+        val (scheme, hostAndPath) = stripScheme(trimmed) ?: return null
+        if (hostAndPath.isEmpty()) return null
         val slash = hostAndPath.indexOf('/')
         if (slash <= 0) return null
 
@@ -70,16 +77,19 @@ object DanbooruUrl {
 
         if (postId <= 0L) return null
 
-        return DanbooruPostRef(host = host, postId = postId, originalUrl = trimmed)
+        return DanbooruPostRef(
+            host = host,
+            postId = postId,
+            originalUrl = trimmed,
+            scheme = scheme,
+        )
     }
 
-    private fun stripScheme(url: String): String? {
-        val withoutScheme = when {
-            url.startsWith("https://", ignoreCase = true) -> url.substring(8)
-            url.startsWith("http://", ignoreCase = true) -> url.substring(7)
-            else -> return null // 只接受带 scheme 的绝对 URL
-        }
-        return withoutScheme.ifEmpty { null }
+    /** 剥掉 scheme，返回 (scheme, 剩余部分)。 */
+    private fun stripScheme(url: String): Pair<String, String>? = when {
+        url.startsWith("https://", ignoreCase = true) -> "https" to url.substring(8)
+        url.startsWith("http://", ignoreCase = true) -> "http" to url.substring(7)
+        else -> null // 只接受带 scheme 的绝对 URL
     }
 
     private fun stripQueryAndFragment(path: String): String {

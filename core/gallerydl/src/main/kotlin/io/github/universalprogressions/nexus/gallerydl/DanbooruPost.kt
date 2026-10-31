@@ -32,15 +32,43 @@ data class DanbooruPostDto(
      * - `file_url` 为 null 表示没有可见文件（可能是受限帖，需要登录）；
      * - `file_ext == "zip"` 是 ugoira 动图，上游要拆帧，我们**不拆**，退回 `large_file_url`（webm）。
      *
-     * 行为依据：repos/gallery-dl/gallery_dl/extractor/danbooru.py 的 ugoira 处理。
+     * 返回值**不保证是绝对 URL**：API 可能给相对路径，调用方应走 [resolveUrl] 或直接用
+     * [downloadUrlFor]。
+     *
+     * 行为依据：repos/gallery-dl/gallery_dl/extractor/danbooru.py 的 ugoira 处理（`items_posts`）。
      */
     fun downloadUrl(): String? =
         if (fileExt == "zip") largeFileUrl ?: fileUrl
         else fileUrl ?: largeFileUrl
 
-    /** 下载后落盘用的文件名：CDN basename。 */
+    /**
+     * 把 [downloadUrl] 解析成可直接请求的绝对 URL。
+     *
+     * 上游 `danbooru.py` 的三条分支：
+     *  - `//cdn.donmai.us/...`（协议相对）→ 补 `https:`
+     *  - `/data/original/...`（站内相对）→ 拼站点根 `https://{host}`
+     *  - 已是绝对 URL → 原样返回
+     *
+     * @param siteRoot 站点根，形如 `https://danbooru.donmai.us`（由 [DanbooruPostRef.canonicalUrl] 同源推导）。
+     *
+     * 行为依据：repos/gallery-dl/gallery_dl/extractor/danbooru.py 的 `items_posts()`（url[0] == "/" 分支）。
+     */
+    fun resolveUrl(siteRoot: String): String? {
+        val raw = downloadUrl() ?: return null
+        return when {
+            raw.startsWith("//") -> "https:$raw"
+            raw.startsWith("/") -> siteRoot.trimEnd('/') + raw
+            else -> raw
+        }
+    }
+
+    /** 下载后落盘用的文件名：CDN basename（query/fragment 已剔除）。 */
     fun fileName(): String? =
-        downloadUrl()?.substringAfterLast('/')?.substringBefore('?')?.ifEmpty { null }
+        downloadUrl()
+            ?.substringAfterLast('/')
+            ?.substringBefore('?')
+            ?.substringBefore('#')
+            ?.ifEmpty { null }
 
     /** 按分类拆好的标签，去重保序。`tag_string`（并集）不用，靠分类字段拆。 */
     fun tags(): List<SourceTag> = buildList {
