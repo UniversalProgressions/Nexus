@@ -1,80 +1,78 @@
 # Schema 变更与迁移
 
-> 状态：v1 · 2026-10-31 · 开发阶段的策略
+> 状态：v2 · 2026-10-31 · 迁移机制已建立
 > 相关：[database.md](../database.md) · [decisions.md](../decisions.md)
 
-## 1. 问题
+## 1. 规则
 
-SQLDelight 的 `schema.version` 在**没有 `.sqm` 迁移文件时恒为 1**。
-而项目一直在改 `.sq`（加表、加列），生成的建库 SQL 变了，库里的结构却没跟着变。
+**所有 schema 变更都写 `.sqm` 迁移，不重建库。**
 
-实测踩过两次：
+```
+core/sqlite/src/main/sqldelight/.../migrations/<起始版本>.sqm
+```
 
-| 现象 | 原因 |
+- `1.sqm` 把 schema 从 1 变成 2，`2.sqm` 从 2 变成 3，依此类推；
+- 每个文件**只写增量**，不重复 `.sq` 里已有的建表语句；
+- `sqldelight { verifyMigrations = true }` 已在 `build.gradle.kts` 里开启，
+  迁移写错会在构建期报错；
+- **当前 schema 是 version 1**，还没有任何 `.sqm` 文件。
+
+AndroidSqliteDriver 会自动执行 `migrate()`：库的 `user_version` 低于
+`schema.version` 时执行对应的 `.sqm`，不需要手写迁移调度。
+
+## 2. 写迁移的注意事项
+
+- **不要删表重建**。用户数据（asset / work / tagging）会丢。
+- SQLite 的 `ALTER TABLE` 只支持 `ADD COLUMN` / `RENAME` / `DROP COLUMN`。
+  改类型或加约束需要四步：建新表 → 拷数据 → 删旧表 → 改名。
+- 加 `NOT NULL` 列必须给 `DEFAULT`，否则已有行插入失败。
+- 预编译词表库 `nexus-preset.db` 也要跟着重新生成（它的 schema 会变）。
+  构建时会自动跑 `:core:sqlite:generateVocabularyDb`。
+
+## 3. `SchemaGuard` 只做一件事：兼容开发期遗留库
+
+引入 `.sqm` 之前，schema 是直接改 `.sq` 的，`schema.version` 恒为 1。
+那些库的 `user_version` 是 1，但结构可能是**任何**一个历史版本 ——
+SQLDelight 会认为「version 1 已是最新」而不迁移，接着查询就 `no such column`。
+
+所以 `SchemaGuard.needsRebuild` 的判断是：
+
+| 库的 `user_version` | 处理 |
 |---|---|
-| `no such column` | 加了新列但旧库没有 |
-| `NullPointerException`（无消息） | 子查询列被推断成非空，运行时读到 NULL |
+| 文件不存在 / 空 | 不重建（交给 `installIfNeeded`） |
+| 0（从没设置过） | 不重建（全新库或首次建库中途失败） |
+| 等于当前 schema 版本 | 不重建 |
+| **低于**当前版本 | **不重建** —— SQLDelight 会跑迁移 |
+| **高于**当前版本 | **重建** —— 降级安装，无法回退 |
+| 读不出来 | 重建（视为损坏） |
 
-第一条是结构不同步，第二条见 §3。
+判断逻辑在 `SchemaDecision` 里，纯函数，有 JVM 单测。
 
-## 2. 当前策略：指纹 + 重建
+## 4. ⚠️ 踩过的坑：JDBC 在 Android 上不存在
 
-`app/SchemaGuard.kt`：
+第一版用 `java.sql.DriverManager` + `jdbc:sqlite:` 读 `user_version`。
+那套 API **在 Android 上根本不存在**（是 JVM 的驱动），
+`runCatching` 吞掉了 `ClassNotFoundException`，读到的版本永远是 `null`。
 
-1. 打开库后，把 `sqlite_master` 里的**实际结构**算一个 SHA-256 指纹；
-2. 存进 `meta.schema_fingerprint`；
-3. 下次启动时对比 —— 不一致就删库重建。
+后果：`needsRebuild` 保守返回 `true`，**每次启动都删库重建**。
+实测发现时，`nexus.db` 的修改时间每次启动都在变。
 
-**为什么读 `sqlite_master` 而不是生成的建库 SQL**：SQLDelight 没把那段 SQL 暴露成公开 API，
-而 `sqlite_master` 反映的是**库里真实的形状**，比「代码以为的形状」更可靠。
+修法：用 `android.database.sqlite.SQLiteDatabase.openDatabase(..., OPEN_READONLY)`。
+它是 Android 自带的，在 SQLDelight driver 创建**之前**就能用 ——
+而 `needsRebuild` 恰恰需要在那之前判断。
 
-### 代价
+**教训**：`runCatching` 包住一个「在某个平台上根本不存在」的 API，
+会让失败表现得像「读到了空值」，而不是明确的错误。这类地方要么不用
+`runCatching`，要么在 catch 里区分「预期失败」和「不该发生」。
 
-重建会丢 `asset` / `work` / `tagging`。
-这与 ADR-AND-017「不做自动快照、损坏时重建」是同一个取舍，
-且**只在 schema 变了时发生**，也就是升级 App 版本时。
+## 5. 排查工具
 
-**发布前必须换成真正的 `.sqm` 迁移。** 现在没有真实用户，
-维护迁移脚本的成本高于重建。
+`SchemaGuard.structureFingerprint(dbFile)` 算 `sqlite_master` 的结构哈希
+（排除 `meta` 表）。**不参与重建判断**，只用于确认「两个库的结构是否一致」。
 
-## 3. SQLDelight 的可空性推断陷阱
+## 6. 已知不足
 
-**标量子查询的列可能被推断成非空。**
-
-```sql
--- 危险：source_post 被推成 String（非空），但运行时可能是 NULL
-(SELECT er.post FROM ... LIMIT 1) AS source_post
-```
-
-SQLDelight 生成了 `source_post: String`，读到 NULL 直接 `NullPointerException`，
-而且 **message 是 null** —— 界面上只显示「读取失败：null」，极难排查。
-
-### 解法：改用 LEFT JOIN + 聚合
-
-```sql
-SELECT
-    w.id,
-    MIN(er.post) AS source_post   -- LEFT JOIN 后 MIN 保留 NULL 语义
-FROM work AS w
-LEFT JOIN external_ref AS er ON er.asset_id = wa.asset_id
-GROUP BY w.id;
-```
-
-生成的是 `source_post: String?`，正确。
-
-**判断标准**：`core/sqlite/build/generated/**/WorkQueries.kt` 里 mapper 的参数类型。
-标量子查询出来的列要逐个检查。
-
-## 4. 换成正式迁移时要做什么
-
-1. 在 `core/sqlite/src/main/sqldelight/` 下加 `1.sqm`（从 version 1 到 2）；
-2. `sqldelight { verifyMigrations = true }` 已经在 `build.gradle.kts` 里开了；
-3. 预编译词表库 `nexus-preset.db` 也要跟着重新生成（它的 schema 会变）；
-4. 去掉 `SchemaGuard` 的重建分支，改成 SQLDelight 自动迁移。
-
-## 5. 已知不足
-
-- 指纹只看表和索引，**不看视图定义**。视图变了不会触发重建。
-  影响到的话把 `sqlite_master` 查询里的 `type` 条件加上 `'view'`。
-- 重建没有告知用户。正式版应该在重建发生前弹确认框，
-  或者至少重建后提示「库已重建，需要重新导入」。
+- 重建发生时**不告知用户**。正式版应该在重建前弹确认，或至少重建后提示。
+  目前只在开发期发生（遗留库），所以暂缓。
+- 迁移没有集成测试。`verifyMigrations` 只验证语法与 schema 一致性，
+  实际数据搬迁没测。有真实用户数据后应该补。

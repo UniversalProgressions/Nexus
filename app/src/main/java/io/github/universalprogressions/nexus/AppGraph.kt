@@ -65,11 +65,11 @@ object AppGraph {
 
                 val dbFile = File(app.filesDir, PresetDatabase.TARGET_NAME)
 
-                // schema 变过（加表/加列）就重建。
+                // 只在「降级安装」时重建；正常升级靠 SQLDelight 迁移。
                 //
                 // 必须在 installIfNeeded **之前**判断：installIfNeeded 只在
-                // 文件不存在时拷贝，已存在就跳过，不会帮我们处理旧结构。
-                if (SchemaGuard.isStale(dbFile)) {
+                // 文件不存在时拷贝，已存在就跳过。
+                if (SchemaGuard.needsRebuild(dbFile, NexusDb.Schema.version)) {
                     PresetDatabase.delete(app.filesDir)
                 }
 
@@ -79,16 +79,14 @@ object AppGraph {
                     targetDir = app.filesDir,
                 )
 
+                // AndroidSqliteDriver 会自动跑 SQLDelight 的 `migrate()`：
+                // 库的 user_version 低于 schema.version 时执行对应的 .sqm。
+                // `callbacks = AfterVersion()` 是默认行为，这里显式写出来只是提醒。
                 val driver = AndroidSqliteDriver(
                     schema = NexusDb.Schema,
                     context = app,
                     name = dbFile.absolutePath,
                 )
-
-                // 首次写入指纹。之后的启动就能靠它发现结构变化。
-                SchemaGuard.readStructureFingerprint(dbFile)?.let { fp ->
-                    SchemaGuard.stamp(dbFile, fp)
-                }
 
                 NexusDatabase(driver).also { database = it }
             }
