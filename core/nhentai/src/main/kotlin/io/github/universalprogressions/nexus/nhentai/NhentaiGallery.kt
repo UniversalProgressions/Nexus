@@ -5,22 +5,29 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * `GET /api/gallery/{id}` 的响应。
+ * `GET /api/v2/galleries/{id}` 的响应。
  *
- * 字段对应 repos/nhentai/src/apitypes.ts 的 `APIDoujin`；
- * 这里的 Kotlin 版本只声明我们实际消费的字段。
+ * ## 与 v1 的差异
+ *
+ * v1（repo 里参考的那版，已下线）把封面放在 `images.cover`，且只给类型码
+ * `t`（`j`/`p`/`w`/`g`），要自己拼扩展名。v2 直接给**相对路径**
+ * `cover.path`，不需要再拼。
+ *
+ * 见 docs/spec/nhentai.md §3。
  */
 @Serializable
 internal data class NhentaiGalleryDto(
     val id: Long,
-    @SerialName("media_id") val mediaId: String,
+    @SerialName("media_id") val mediaId: String = "",
     val title: NhentaiTitleDto = NhentaiTitleDto(),
-    val images: NhentaiImagesDto = NhentaiImagesDto(),
+    val cover: NhentaiImageDto = NhentaiImageDto(),
+    val thumbnail: NhentaiImageDto = NhentaiImageDto(),
     val scanlator: String = "",
     @SerialName("upload_date") val uploadDate: Long = 0L,
     val tags: List<NhentaiTagDto> = emptyList(),
     @SerialName("num_pages") val numPages: Int = 0,
     @SerialName("num_favorites") val numFavorites: Long = 0L,
+    val pages: List<NhentaiPageDto> = emptyList(),
 )
 
 @Serializable
@@ -30,36 +37,41 @@ internal data class NhentaiTitleDto(
     val pretty: String = "",
 )
 
-@Serializable
-internal data class NhentaiImagesDto(
-    val pages: List<NhentaiImageDto> = emptyList(),
-    val cover: NhentaiImageDto = NhentaiImageDto(),
-    val thumbnail: NhentaiImageDto = NhentaiImageDto(),
-)
-
 /**
- * 一张图的类型与尺寸。
+ * 一张图的位置与尺寸。
  *
- * `t` 是单字符类型码，映射规则见参考实现的 `image.ts/extensionConvert`：
- * `p`→png、`j`→jpg、`g`→gif、`w`→webp。
+ * v2 给的是**相对路径**（`galleries/{media_id}/xxx.webp`），
+ * 与 v1 的「类型码 + 自己拼」不同。
+ *
+ * 注意 nhentai 自己的路径可能带重复扩展名（`cover.webp.webp`），
+ * 原样使用即可 —— 不要试图“修正”它。
  */
 @Serializable
 internal data class NhentaiImageDto(
-    val t: String = "",
-    val w: Int = 0,
-    val h: Int = 0,
+    val path: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+@Serializable
+internal data class NhentaiPageDto(
+    val number: Int = 0,
+    val path: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 /**
  * 一个标签。
  *
- * `type` 对应参考实现的 `APITagType`，映射到我们的 [TagCategory]。
+ * v2 比 v1 多了 `slug` 与 `description`，我们**不用** —— 只取需要溯源的部分。
  */
 @Serializable
 internal data class NhentaiTagDto(
     val id: Long = 0L,
     val type: String = "",
     val name: String = "",
+    val slug: String = "",
     val count: Long = 0L,
 )
 
@@ -71,9 +83,14 @@ internal data class NhentaiTagDto(
  * 这是**来源数据**，不是我们的 asset —— 入库时由导入器转换成
  * `Asset` / `Work` / `Tagging`。
  *
- * @param mediaId **不是** gallery id！图片 URL 用的是这个。
+ * ## 为什么没有 pages
+ *
+ * 用户手上的 gallery 文件夹不一定是从这里下载的。常见情况是从别处拿到
+ * **去广告的纯净版**，图片数量比 nhentai 上显示的少。
+ * 所以页数不参与任何逻辑，也就不进模型 —— 避免调用方误以为应当校验。
+ *
  * @param mediaId 图片服务器上的目录名。**不是 gallery id**。
- *   仅用于构造封面 URL。
+ * @param cover 封面 URL（已拼好完整地址），可能为空串。
  * @param tags 全部标签，已按 [TagCategory] 分类。
  */
 data class NhentaiGallery(
@@ -93,20 +110,21 @@ data class NhentaiGallery(
         }
 }
 
-/** 三种标题。参考实现 `doujin.ts` 的 `titles`。 */
+/** 三种标题。 */
 data class NhentaiTitles(
     val english: String = "",
     val japanese: String = "",
     val pretty: String = "",
 )
 
-/** 一张图的位置与尺寸。 */
+/** 一张图的完整 URL 与尺寸。 */
 data class NhentaiImage(
     val url: String,
-    val extension: String,
     val width: Int,
     val height: Int,
-)
+) {
+    val isEmpty: Boolean get() = url.isBlank()
+}
 
 /** 一个标签，已映射到我们的分类体系。 */
 data class NhentaiTag(
@@ -122,8 +140,8 @@ data class NhentaiTag(
 /**
  * nhentai 的类型 → 我们的 [TagCategory]。
  *
- * 依据参考实现 `apitypes.ts` 的 `APITagType`：
- * `tag` | `group` | `language` | `artist` | `character` | `parody` | `category`
+ * v2 的 `type` 取值：`tag` | `group` | `language` | `artist` |
+ * `character` | `parody` | `category`。
  */
 internal fun mapTagCategory(rawType: String): TagCategory = when (rawType) {
     "artist" -> TagCategory.Artist
@@ -133,18 +151,4 @@ internal fun mapTagCategory(rawType: String): TagCategory = when (rawType) {
     // group / language / category 在我们的体系里没有专门分类，
     // 归到 general；原始类型保留在 NhentaiTag.rawType 里。
     else -> TagCategory.General
-}
-
-/**
- * 图片类型码 → 扩展名。
- *
- * 行为依据：repos/nhentai/src/image.ts 的 `extensionConvert`。
- * 未知类型抛出 —— 因为拼出来的 URL 一定是错的，静默返回更糟。
- */
-internal fun extensionFor(typeCode: String): String = when (typeCode) {
-    "p" -> "png"
-    "j" -> "jpg"
-    "g" -> "gif"
-    "w" -> "webp"
-    else -> throw IllegalArgumentException("unknown image type code: \"$typeCode\"")
 }

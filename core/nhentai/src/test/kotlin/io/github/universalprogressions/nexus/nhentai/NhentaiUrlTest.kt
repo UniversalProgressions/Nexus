@@ -80,6 +80,7 @@ class NhentaiUrlTest {
         val ref = NhentaiUrl.parse("https://www.nhentai.net/g/555/title/")!!
 
         assertEquals("https://nhentai.net/g/555", ref.canonicalUrl)
-        assertEquals("https://nhentai.net/api/gallery/555", ref.apiUrl)
+        // v2 且路径是复数的 /galleries/。v1 的 /api/gallery/{id} 已下线。
+        assertEquals("https://nhentai.net/api/v2/galleries/555", ref.apiUrl)
     }
 }

@@ -33,16 +33,26 @@ class NhentaiMappingTest {
         assertEquals("日本語タイトル", parse(FIXTURE_ONLY_JAPANESE).displayTitle)
     }
 
-    // ---------------------------------------------------------------- 封面 URL
+    // ---------------------------------------------------------------- 封面
     //
-    // media_id 不是 gallery_id —— 用错的话封面全是 404。
+    // v2 直接给相对路径，拼上 t.nhentai.net 即可。
 
     @Test
-    fun `cover url uses media id not gallery id`() {
+    fun `cover url is host plus the path from the api`() {
         val g = parse(FIXTURE)
 
-        assertEquals("https://t.nhentai.net/galleries/987654/cover.jpg", g.cover.url)
-        assertTrue("must not contain the gallery id", "123456" !in g.cover.url)
+        assertEquals(
+            "https://t.nhentai.net/galleries/987654/cover.webp.webp",
+            g.cover.url,
+        )
+    }
+
+    @Test
+    fun `doubled extension in the path is preserved verbatim`() {
+        // nhentai 自己返回过 `cover.webp.webp`，原样使用，不要“修正”
+        val g = parse(FIXTURE)
+
+        assertTrue("path must not be rewritten", g.cover.url.endsWith("cover.webp.webp"))
     }
 
     @Test
@@ -50,34 +60,21 @@ class NhentaiMappingTest {
         val g = parse(FIXTURE)
 
         assertEquals(350, g.cover.width)
-        assertEquals(500, g.cover.height)
+        assertEquals(496, g.cover.height)
     }
 
     @Test
-    fun `all four known type codes map correctly`() {
-        assertEquals("png", extensionFor("p"))
-        assertEquals("jpg", extensionFor("j"))
-        assertEquals("gif", extensionFor("g"))
-        assertEquals("webp", extensionFor("w"))
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun `unknown image type code fails loudly`() {
-        parse(FIXTURE_UNKNOWN_IMAGE_TYPE)
-    }
-
-    @Test
-    fun `missing cover type yields an empty url rather than throwing`() {
+    fun `missing cover yields an empty url`() {
         val g = parse(FIXTURE_NO_COVER)
 
         assertEquals("", g.cover.url)
+        assertTrue(g.cover.isEmpty)
     }
 
     // ---------------------------------------------------------------- 页数
     //
     // 页数刻意不建模：用户手上的文件夹常常是去广告的纯净版，数量本就对不上。
-    // 这一点由类型系统保证 —— NhentaiGallery 根本没有 pages 属性，
-    // 调用方想校验也做不到。没有运行时断言可写，也不需要。
+    // 由类型系统保证 —— NhentaiGallery 根本没有 pages 属性。
 
     // ---------------------------------------------------------------- 标签
 
@@ -112,7 +109,15 @@ class NhentaiMappingTest {
         assertEquals("https://nhentai.net/g/123456", parse(FIXTURE).canonicalUrl)
     }
 
+    @Test
+    fun `v2 extra fields are ignored`() {
+        // v2 的 tag 带 slug / description，页面带 thumbnail，都不影响解析
+        assertEquals(123456L, parse(FIXTURE).galleryId)
+    }
+
     // ---------------------------------------------------------------- fixtures
+    //
+    // 结构照抄 v2 真实响应（2026-10 抓取 691431 的字段名与层次）。
 
     private companion object {
         val FIXTURE = """
@@ -124,25 +129,25 @@ class NhentaiMappingTest {
             "japanese": "日本語タイトル",
             "pretty": "Pretty Title"
           },
-          "images": {
-            "pages": [
-              {"t": "j", "w": 1280, "h": 1815},
-              {"t": "p", "w": 800, "h": 1200}
-            ],
-            "cover": {"t": "j", "w": 350, "h": 500},
-            "thumbnail": {"t": "j", "w": 250, "h": 350}
-          },
+          "cover": {"path": "galleries/987654/cover.webp.webp", "width": 350, "height": 496},
+          "thumbnail": {"path": "galleries/987654/thumb.webp", "width": 250, "height": 354},
           "scanlator": "SomeScanlator",
           "upload_date": 1700000000,
           "tags": [
-            {"id": 1, "type": "tag", "name": "ahegao", "count": 5000},
-            {"id": 2, "type": "artist", "name": "some_artist", "count": 100},
-            {"id": 3, "type": "parody", "name": "some_parody", "count": 200},
-            {"id": 4, "type": "character", "name": "some_character", "count": 300},
-            {"id": 5, "type": "language", "name": "english", "count": 900000}
+            {"id": 1, "type": "tag", "name": "ahegao", "slug": "ahegao", "url": "/tag/ahegao/", "count": 5000},
+            {"id": 2, "type": "artist", "name": "some_artist", "slug": "some-artist", "url": "/artist/some-artist/", "count": 100},
+            {"id": 3, "type": "parody", "name": "some_parody", "slug": "some-parody", "url": "/parody/some-parody/", "count": 200},
+            {"id": 4, "type": "character", "name": "some_character", "slug": "some-character", "url": "/character/some-character/", "count": 300},
+            {"id": 5, "type": "language", "name": "english", "slug": "english", "url": "/language/english/", "count": 900000}
           ],
           "num_pages": 2,
-          "num_favorites": 1234
+          "num_favorites": 1234,
+          "pages": [
+            {"number": 1, "path": "galleries/987654/1.webp", "width": 1280, "height": 1813,
+             "thumbnail": "galleries/987654/1t.webp", "thumbnail_width": 200, "thumbnail_height": 284},
+            {"number": 2, "path": "galleries/987654/2.webp", "width": 1280, "height": 1812,
+             "thumbnail": "galleries/987654/2t.webp.webp", "thumbnail_width": 200, "thumbnail_height": 283}
+          ]
         }
         """.trimIndent()
 
@@ -150,7 +155,7 @@ class NhentaiMappingTest {
         {
           "id": 1, "media_id": "1",
           "title": {"english": "English Title", "japanese": "", "pretty": ""},
-          "images": {"pages": [], "cover": {"t":"j"}, "thumbnail": {"t":"j"}}
+          "cover": {"path": "galleries/1/cover.jpg", "width": 350, "height": 500}
         }
         """.trimIndent()
 
@@ -158,19 +163,12 @@ class NhentaiMappingTest {
         {
           "id": 1, "media_id": "1",
           "title": {"english": "", "japanese": "日本語タイトル", "pretty": ""},
-          "images": {"pages": [], "cover": {"t":"j"}, "thumbnail": {"t":"j"}}
+          "cover": {"path": "galleries/1/cover.jpg", "width": 350, "height": 500}
         }
         """.trimIndent()
 
         val FIXTURE_NO_COVER = """
-        {"id": 1, "media_id": "1", "images": {"pages": [], "cover": {}, "thumbnail": {}}}
-        """.trimIndent()
-
-        val FIXTURE_UNKNOWN_IMAGE_TYPE = """
-        {
-          "id": 1, "media_id": "1",
-          "images": {"pages": [], "cover": {"t": "z"}, "thumbnail": {"t": "j"}}
-        }
+        {"id": 1, "media_id": "1"}
         """.trimIndent()
     }
 }

@@ -3,7 +3,25 @@
 > 状态：v1 · 2026-10-31 · 按需实现，非全量移植
 > 相关：[data-model.md](data-model.md) · [tagging.md](tagging.md) · [gallerydl.md](gallerydl.md)
 
-## 0. 出处声明
+## 0. ⚠️ 上游用的是已下线的 v1 API
+
+**我们实现的是 v2，参考仓库用的是 v1。**
+
+实测（2026-10-31）：`GET https://nhentai.net/api/gallery/691431` 返回
+
+```
+HTTP/1.1 403 Forbidden
+Content-Type: text/plain
+
+Use new API https://nhentai.net/api/v2/docs
+```
+
+不是 Cloudflare 拦截，是 **v1 整个下线**（连站点根 `/` 也 403）。
+
+所以本模块的 URL、DTO 与封面处理都**与参考仓库不同**，详见 §2、§3。
+参考仓库至今仍用 v1，所以它的代码只能当**行为参考**，不能当接口契约。
+
+## 1. 出处声明
 
 本模块的行为参考 **DiamondMiner88/nhentai**，用 Kotlin 独立重写。
 
@@ -18,16 +36,17 @@
 > MIT 许可证要求保留版权与许可声明。完整声明见仓库根 [`NOTICE`](../../NOTICE)；
 > `repos/nhentai/LICENSE` 保留了上游原文。
 
-### 逐个功能的来源对照
+### 逐个功能的来源对照（仅限**概念层面**）
+
+> 字段名与路径以 v2 为准，下表只是说明「什么思路来自哪里」。
 
 | 本模块的能力 | 参考的上游文件 | 说明 |
 |---|---|---|
-| gallery 元数据 `GET /api/gallery/{id}` | `src/api.ts` 的 `fetchDoujin` | 路径与错误处理 |
+| gallery 元数据获取 | `src/api.ts` 的 `fetchDoujin` | 仅概念：我们用的是 v2 路径 |
 | API 根与主机常量 | `src/constants.ts` | `HOST_URL` / `IMAGE_URL` / `THUMBS_URL` / `API_URL` |
 | 响应字段与类型 | `src/apitypes.ts` 的 `APIDoujin` / `APITag` / `APIImage` | 只取我们消费的字段 |
 | 标题三态（english/japanese/pretty） | `src/doujin.ts` 的 `titles` | |
-| **图片 URL 构造** | `src/image.ts` 的构造函数 | 见 §3 |
-| 图片类型码 → 扩展名 | `src/image.ts` 的 `extensionConvert` | `p/j/g/w` → `png/jpg/gif/webp` |
+| 缓存主机常量 | `src/constants.ts` | `i.nhentai.net` / `t.nhentai.net` 仍然有效 |
 | gallery 页面 URL | `src/doujin.ts` 的 `url` | `{HOST}/g/{id}` |
 | scanlator 空串归一为 null | `src/doujin.ts` 构造函数 | |
 
@@ -85,21 +104,26 @@ https://www.nhentai.net/g/{id}          www 主机
 
 **返回 `null` 是正常分支** —— 用户可能粘贴了不支持的链接。
 
-## 3. 封面 URL —— 最容易错的地方
+## 3. 封面 URL
 
-> **`media_id` ≠ `gallery_id`。**
+v2 直接给**相对路径**，不需要我们拼：
 
-API 响应里两个都有，图片路径用的是 **`media_id`**：
-
-```
-封面： {THUMBS_URL}/galleries/{media_id}/cover.{ext}
+```json
+"cover": {"path": "galleries/4275174/cover.webp.webp", "width": 350, "height": 496}
 ```
 
-`THUMBS_URL = https://t.nhentai.net`。
+拼上 `https://t.nhentai.net/` 即可（实测 200）。
 
-页面图片（`i.nhentai.net/.../{page}.{ext}`）**不构造** —— 我们不下载。
+> **`media_id` ≠ `gallery_id`**：`galleryId=691431`、`mediaId=4275174`。
+> v2 的 `path` 里已经含了 `media_id`，所以这个坑对我们**实际上消失了** ——
+> 但用 `media_id` 拼 URL 的旧代码如果保留着，会造出错的地址。
 
-测试 `cover url uses media id not gallery id` 专门钉住这一点。
+### 3.1 `cover.webp.webp` 双扩展名
+
+nhentai 自己的数据就会返回重复扩展名（`cover.webp.webp`、`2t.webp.webp`）。
+**原样使用，不要“修正”** —— 我们试过猜测意图，但探测结果说明原样才对。
+
+有一个测试专门钉住这一点：`doubled extension in the path is preserved verbatim`。
 
 ## 4. 错误分类
 

@@ -16,10 +16,9 @@ class NhentaiSidecarTest {
             pretty = "Pretty Title",
         ),
         cover = NhentaiImage(
-            url = "https://t.nhentai.net/galleries/987654/cover.jpg",
-            extension = "jpg",
+            url = "https://t.nhentai.net/galleries/987654/cover.webp.webp",
             width = 350,
-            height = 500,
+            height = 496,
         ),
         tags = listOf(
             NhentaiTag(1, "ahegao", TagCategory.General, 5000, "tag"),
@@ -40,7 +39,10 @@ class NhentaiSidecarTest {
         assertEquals(123456L, sidecar.galleryId)
         assertEquals("https://nhentai.net/g/123456", sidecar.url)
         assertEquals("Pretty Title", sidecar.titles.pretty)
-        assertEquals("https://t.nhentai.net/galleries/987654/cover.jpg", sidecar.cover)
+        assertEquals(
+            "https://t.nhentai.net/galleries/987654/cover.webp.webp",
+            sidecar.cover,
+        )
         assertEquals(2, sidecar.tags.size)
     }
 

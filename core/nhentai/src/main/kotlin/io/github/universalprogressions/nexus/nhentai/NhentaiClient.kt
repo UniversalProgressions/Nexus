@@ -180,40 +180,37 @@ class NhentaiClient(
 /**
  * DTO → 领域模型。
  *
- * 图片 URL 的构造规则来自 repos/nhentai/src/image.ts：
+ * ## 封面 URL
+ *
+ * v2 直接给相对路径（`cover.path`），拼上 `THUMBS_HOST` 即可：
  *
  * ```
- * 封面： {THUMBS_URL}/galleries/{mediaId}/cover.{ext}
+ * https://t.nhentai.net/galleries/{media_id}/cover.webp.webp
  * ```
  *
- * 注意 `mediaId` **不是** `galleryId`，两者不同 —— 这是最容易踩的坑。
+ * 实测返回 200。注意 nhentai 自己的路径有时带重复扩展名，
+ * 原样使用——不要“修正”它。
  *
  * ## 为什么不要 pages
  *
  * 用户手上的 gallery 文件夹不一定是从这里下载的。常见情况是从别处拿到
  * **去广告的纯净版**，图片数量比 nhentai 上显示的少。
- * 所以页数不参与任何逻辑，也就不进模型 —— 避免调用方误以为应当校验。
+ * 所以页数不参与任何逻辑，也就不进模型——避免调用方误以为应当校验。
  */
 internal fun NhentaiGalleryDto.toDomain(): NhentaiGallery {
-    val media = mediaId
-
-    // 只取封面。pages / thumbnail 我们不用，不做转换也就不需要它们的类型码合法。
-    val coverRaw = images.cover
-    val cover = if (coverRaw.t.isBlank()) {
-        NhentaiImage(url = "", extension = "", width = 0, height = 0)
+    val cover = if (cover.path.isBlank()) {
+        NhentaiImage(url = "", width = 0, height = 0)
     } else {
-        val ext = extensionFor(coverRaw.t)
         NhentaiImage(
-            url = "${NhentaiUrl.THUMBS_HOST}/galleries/$media/cover.$ext",
-            extension = ext,
-            width = coverRaw.w,
-            height = coverRaw.h,
+            url = "${NhentaiUrl.THUMBS_HOST}/${cover.path}",
+            width = cover.width,
+            height = cover.height,
         )
     }
 
     return NhentaiGallery(
         galleryId = id,
-        mediaId = media,
+        mediaId = mediaId,
         titles = NhentaiTitles(
             english = title.english,
             japanese = title.japanese,

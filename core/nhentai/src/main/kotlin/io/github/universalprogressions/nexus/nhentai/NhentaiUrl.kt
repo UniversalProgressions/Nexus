@@ -14,8 +14,13 @@ data class NhentaiRef(
     /** 规范页面地址。 */
     val canonicalUrl: String get() = "https://nhentai.net/g/$galleryId"
 
-    /** 元数据接口地址。 */
-    val apiUrl: String get() = "${NhentaiUrl.API_ROOT}/gallery/$galleryId"
+    /**
+     * 元数据接口地址。
+     *
+     * 注意是 **v2** 且路径是 `/galleries/`（复数）。v1 的 `/api/gallery/{id}`
+     * 已经下线，访问会返回 403 加一句 `Use new API`。
+     */
+    val apiUrl: String get() = "${NhentaiUrl.API_ROOT}/galleries/$galleryId"
 }
 
 /**
@@ -36,14 +41,32 @@ object NhentaiUrl {
     /** 站点根。对应参考实现的 `HOST_URL`。 */
     const val HOST = "https://nhentai.net"
 
-    /** 图片服务器。对应 `IMAGE_URL`。 */
+    /**
+     * 页面图片服务器。
+     *
+     * v2 的 `pages[].path` 是相对路径（如 `galleries/4275174/1.webp`），
+     * 拼上这个前缀就是完整 URL。实测 200。
+     */
     const val IMAGE_HOST = "https://i.nhentai.net"
 
-    /** 缩略图服务器。对应 `THUMBS_URL`。 */
+    /**
+     * 封面 / 缩略图服务器。
+     *
+     * v2 的 `cover.path` 同样是相对路径（如 `galleries/4275174/cover.webp.webp`）。
+     * 实测拼上这个前缀返回 200。
+     */
     const val THUMBS_HOST = "https://t.nhentai.net"
 
-    /** API 根。对应 `API_URL = HOST + '/api'`。 */
-    const val API_ROOT = "$HOST/api"
+    /**
+     * API 根。
+     *
+     * **v2**：`https://nhentai.net/api/v2`。
+     *
+     * 参考仓库（repos/nhentai）用的是 v1 `https://nhentai.net/api`，
+     * 该版本已下线 —— 实测返回 `403 Forbidden`，响应体是
+     * `Use new API https://nhentai.net/api/v2/docs`。
+     */
+    const val API_ROOT = "$HOST/api/v2"
 
     /** 允许的主机。nhentai 没有官方镜像白名单，只接受自身域名。 */
     private val ALLOWED_HOSTS = setOf("nhentai.net", "www.nhentai.net")
