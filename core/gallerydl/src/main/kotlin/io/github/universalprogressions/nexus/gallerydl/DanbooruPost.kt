@@ -25,7 +25,32 @@ data class DanbooruPostDto(
     @SerialName("tag_string_copyright") val tagStringCopyright: String = "",
     @SerialName("tag_string_character") val tagStringCharacter: String = "",
     @SerialName("tag_string_meta") val tagStringMeta: String = "",
+
+    // ── 关系树（docs/spec/gallerydl.md §13）─────────────────────────
+
+    /**
+     * 父帖 id。`null` 表示这个 post 是树的根。
+     *
+     * 用于两种遍历：向上走到根、以及判断 siblings（同一 parent 下的其他 post）。
+     */
+    @SerialName("parent_id") val parentId: Long? = null,
+
+    /**
+     * 是否有子帖。
+     *
+     * **这个字段省很多 API 调用**：只有 `true` 时才需要发
+     * `GET /posts.json?tags=parent:{id}`。叶子节点占大多数，
+     * 没有它就得每个节点都请求一次。
+     */
+    @SerialName("has_children") val hasChildren: Boolean = false,
+
+    /** `active` / `deleted` / `banned` / `moderated` 等。删除的帖不应进树。 */
+    val status: String = "active",
 ) {
+    /** 是否应当被导入（删除/隐藏的帖跳过）。 */
+    val isUsable: Boolean
+        get() = status == "active" && fileUrl != null && fileExt.isNotBlank()
+
     /**
      * 挑出要下载的文件地址。
      *

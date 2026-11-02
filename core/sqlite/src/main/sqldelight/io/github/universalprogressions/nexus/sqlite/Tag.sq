@@ -1,45 +1,10 @@
--- 词表实体与断言。
+-- 词表与断言的查询。
+--
+-- 表结构在 migrations/1.sqm —— 本文件只放查询。
 --
 -- 重要区分（docs/spec/tag-vocabulary.md §5）：
 --   tag / tag_alias  = 词表：世界上有哪些标签（从内置 CSV 导入）
 --   tagging          = 断言：某张图/某个作品上有这个标签（会丢，ADR-017）
-
-CREATE TABLE tag (
-    id            BLOB    NOT NULL PRIMARY KEY,
-    name          TEXT    NOT NULL,
-    category      TEXT    NOT NULL DEFAULT 'general',
-    post_count    INTEGER NOT NULL DEFAULT 0,
-    is_deprecated INTEGER NOT NULL DEFAULT 0
-) WITHOUT ROWID;
-
-CREATE UNIQUE INDEX tag_name ON tag(name);
-
--- 前缀补全按名字扫描，需要名字上的索引（tag_name 已提供）
-
-CREATE TABLE tag_alias (
-    alias   TEXT NOT NULL PRIMARY KEY,
-    tag_id  BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE
-) WITHOUT ROWID;
-
-CREATE INDEX tag_alias_tag ON tag_alias(tag_id);
-
--- 多态断言。target_id 指向 asset 或 work，由 target_kind 区分。
--- 多态表无法建指向两张表的外键，完整性靠应用层 + Doctor（data-model.md §9）。
-CREATE TABLE tagging (
-    target_kind TEXT    NOT NULL,
-    target_id   BLOB    NOT NULL,
-    tag_id      BLOB    NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
-    source      TEXT    NOT NULL,
-    review      TEXT    NOT NULL,
-    created_at  INTEGER NOT NULL,
-    PRIMARY KEY (target_kind, target_id, tag_id, source)
-) WITHOUT ROWID;
-
--- 部分索引：搜索只认 accepted
-CREATE INDEX tagging_accepted ON tagging(tag_id, target_kind, target_id)
-    WHERE review = 'accepted';
-
-CREATE INDEX tagging_target ON tagging(target_kind, target_id);
 
 -- ------------------------------------------------------------------ 词表
 -- 注意：这里不用 ON CONFLICT ... DO UPDATE。

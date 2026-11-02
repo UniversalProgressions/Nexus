@@ -14,7 +14,7 @@
 |---|---|
 | 平台 | Android（AOSP）唯一目标；HarmonyOS NEXT 不支持；iOS/macOS 不做 |
 | 形态 | 手机完整节点；**不做 hub/client、不做多端同步** |
-| 存储 | 共享存储 + `MANAGE_EXTERNAL_STORAGE`；就地索引不复制；DB 放 app 目录，损坏时重建 |
+| 存储 | 共享存储真实路径 + `MANAGE_EXTERNAL_STORAGE`，库根默认 `Nexus/` + `.nomedia`；**路径只含 ID**、**路径 + sidecar 为权威，DB 为缓存**（ADR-AND-027 / 023） |
 | UI | **Kotlin + Compose**；不用 Flutter，不用 WebView 作为主 UI |
 | 核心 | **Kotlin 多模块**（SQLite/扫描/打标/搜索/下载/导入）；Go 只做 **BT sidecar** |
 | 后台 | 前台服务 + crash-only 任务队列 + 幂等恢复 |
@@ -33,7 +33,7 @@
 | [handoff.md](handoff.md) | 在别处开始：新工作区、bootstrap、里程碑、测试、风险 |
 | [requirements.md](requirements.md) | ⚠️ **历史文档**：英文需求清单 + Wails 可行性评估（Wails 未采用）。其中 M2「WebView UI」、M7「本地 HTTP API」**已被 ADR-AND-019 / ADR-AND-003 推翻**，仅 M1、M3–M6、M8–M12 的验收项仍有参考价值 |
 | [platform.md](platform.md) | 平台范围、鸿蒙、桌面角色、F-Droid |
-| [storage.md](storage.md) | 全文件访问、共享/专有目录、移动语义、卸载与重建 |
+| [storage.md](storage.md) | 全文件访问、共享/专有目录、移动语义、卸载与重建；**布局细则见 [spec/storage-layout.md](spec/storage-layout.md)** |
 | [runtime.md](runtime.md) | Kotlin 核心 + Go BT sidecar、前台服务、任务恢复、错误契约 |
 | [structure.md](structure.md) | Gradle multi-module 布局（**Gradle 根 = 仓库根**）、依赖方向、Go BT 打包 |
 | [database.md](database.md) | SQLDelight vs Room、schema 约定、迁移与测试 |

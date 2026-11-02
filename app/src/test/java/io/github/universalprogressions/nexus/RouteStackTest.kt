@@ -13,6 +13,53 @@ import org.junit.Test
  */
 class RouteStackTest {
 
+    // ---------------------------------------------------------------- Viewer 路由
+
+    @Test
+    fun `viewer route keeps work id and page`() {
+        val route = Route.Viewer("0a65f8f3-3000-4201-8994-dd48a19b6f46", 7)
+        assertEquals(route, Route.decode(route.encode()))
+    }
+
+    @Test
+    fun `viewer route parses uuid with dashes`() {
+        // workId 是 UUID 字符串（含连字符），page 是数字。
+        // 用 lastIndexOf(':') 切分，所以 workId 里出现别的字符也不会错。
+        assertEquals(
+            Route.Viewer("0a65f8f3-3000-4201-8994-dd48a19b6f46", 3),
+            Route.decode("viewer:0a65f8f3-3000-4201-8994-dd48a19b6f46:3"),
+        )
+    }
+
+    @Test
+    fun `malformed viewer route is null`() {
+        assertNull(Route.decode("viewer:no-page"))
+    }
+
+    // ---------------------------------------------------------------- Danbooru 导入路由
+
+    @Test
+    fun `danbooru import round trips with empty preset`() {
+        val route = Route.DanbooruImport()
+        assertEquals(route, Route.decode(route.encode()))
+    }
+
+    @Test
+    fun `danbooru import round trips with preset url`() {
+        // URL 里有冒号（https:），所以解析时必须取第一个冒号之后的全部内容
+        val url = "https://danbooru.donmai.us/posts/12177412?q=parent%3A12175617"
+        val route = Route.DanbooruImport(url)
+
+        assertEquals(route, Route.decode(route.encode()))
+        assertEquals(url, (Route.decode(route.encode()) as Route.DanbooruImport).presetUrl)
+    }
+
+    @Test
+    fun `danbooru import without colon after type is empty preset`() {
+        // 兼容旧格式（早期是 data object，编码为 "danbooru-import"）
+        assertEquals(Route.DanbooruImport(), Route.decode("danbooru-import"))
+    }
+
     // ---------------------------------------------------------------- 栈操作
 
     @Test
@@ -87,7 +134,7 @@ class RouteStackTest {
             listOf(
                 Route.Library(),
                 Route.Detail("0a65f8f3-3000-4201-8994-dd48a19b6f46"),
-                Route.Viewer(3),
+                Route.Viewer("0a65f8f3-3000-4201-8994-dd48a19b6f46", 3),
                 Route.Library(tagFilters = listOf("big breasts")),
                 Route.Import,
             ),
@@ -192,7 +239,7 @@ class RouteStackTest {
     fun `viewer returns to detail`() {
         val stack = RouteStack.ROOT
             .push(Route.Detail("abc"))
-            .push(Route.Viewer(0))
+            .push(Route.Viewer("abc", 0))
 
         assertEquals(Route.Detail("abc"), stack.pop()!!.current)
     }

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.WorkMember
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.importer.WorkDeleter
 import io.github.universalprogressions.nexus.model.Id
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +32,57 @@ data class LibraryUiState(
     val works: List<WorkSummary> = emptyList(),
     val error: String? = null,
 
+    // ── 多选 ───────────────────────────────────────────────
+    /**
+     * 是否处于多选模式。
+     *
+     * 用「模式」而不是「有选中项就算多选」：否则用户无法清空选择
+     * 回到普通浏览（清空了就退出模式，会让人感觉被弹出去）。
+     */
+    val selecting: Boolean = false,
+    /** 已选中的 work id。 */
+    val selected: Set<Id> = emptySet(),
+    /** 批量删除正在执行。 */
+    val deleting: Boolean = false,
+    /** 待确认的批量删除预演；非 null 时界面弹确认框。 */
+    val pendingBatchDelete: List<PreviewItem>? = null,
+    /** 批量删除结果；非 null 时界面弹汇总。 */
+    val deleteReport: BatchDeleteReport? = null,
+)
+
+/**
+ * 批量删除的结果汇总。
+ *
+ * 批量删时每个 work 都要单独算 plan（可能有 blockers），
+ * 所以结果不是单一的「成功/失败」，而是三档：删掉的、跳过的、出错的。
+ *
+ * @param deleted 成功删除的 work 数量。
+ * @param skipped 因为有 blocker 被跳过的，带原因。
+ * @param failed 执行时出错的，带原因。
+ * @param filesDeleted 实际删掉的文件/目录数。
+ */
+data class BatchDeleteReport(
+    val deleted: Int,
+    val skipped: List<SkippedWork>,
+    val failed: List<SkippedWork>,
+    val filesDeleted: Int,
+) {
+    data class SkippedWork(val title: String, val reason: String)
+
+    val hasProblems: Boolean get() = skipped.isNotEmpty() || failed.isNotEmpty()
+}
+
+/**
+ * 批量删除确认里的一行 —— **预演结果**，不是实际执行结果。
+ *
+ * @param willDelete 能不能删（没有 blocker）。
+ * @param detail 会删什么，或为什么不能删。
+ */
+data class PreviewItem(
+    val id: Id,
+    val title: String,
+    val willDelete: Boolean,
+    val detail: String,
 )
 
 /** work 详情的状态。 */
@@ -47,6 +99,10 @@ data class WorkDetailUiState(
     val refreshing: Boolean = false,
     /** 刷新结果摘要；null 表示没刷过。 */
     val refreshMessage: String? = null,
+
+    // 删除不在这里 —— 它已移到库列表的多选（见 LibraryUiState.deleteReport）。
+    // 详情页的删除入口已移除：删一个作品需要先看“会删什么”，
+    // 而那是批量操作更适合承担的事。
 )
 
 /**
@@ -63,6 +119,7 @@ data class WorkDetailUiState(
 class LibraryViewModel(
     private val database: NexusDatabase,
     private val refresher: WorkRefresher,
+    private val deleter: WorkDeleter,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -110,6 +167,207 @@ class LibraryViewModel(
                 },
             )
         }
+    }
+
+    // ------------------------------------------------------------------ 多选
+
+    /**
+     * 进入多选模式，并把 [first] 作为第一个选中项。
+     *
+     * 从长按触发：用户长按那一张，那一张就该被选中 —— Android 惯例。
+     */
+    fun startSelecting(first: Id) {
+        _state.update { it.copy(selecting = true, selected = setOf(first)) }
+    }
+
+    /** 退出多选，清空选择。 */
+    fun stopSelecting() {
+        _state.update { it.copy(selecting = false, selected = emptySet()) }
+    }
+
+    /**
+     * 切换某一项的选中状态。
+     *
+     * 只在多选模式下生效 —— 普通模式下点卡片是进详情，不是选中。
+     */
+    fun toggleSelected(id: Id) {
+        _state.update { current ->
+            if (!current.selecting) return@update current
+            val next = if (id in current.selected) {
+                current.selected - id
+            } else {
+                current.selected + id
+            }
+            current.copy(selected = next)
+        }
+    }
+
+    /** 全选当前**筛选后**的列表。 */
+    fun selectAll() {
+        _state.update { current ->
+            if (!current.selecting) return@update current
+            current.copy(selected = current.works.map { it.id }.toSet())
+        }
+    }
+
+    /** 取消全选（但留在多选模式）。 */
+    fun clearSelection() {
+        _state.update { it.copy(selected = emptySet()) }
+    }
+
+    /**
+     * 批量删除选中的 work。
+     *
+     * ## 为什么逐个 plan + 逐个执行
+     *
+     * `WorkDeleter.plan()` 是**单个 work** 的预演，而且可能返回 blockers
+     * （目录里有不属于这个 work 的文件）。批量时不能因为一个被阻止就全放弃 ——
+     * 那样用户得先手动清一个目录再来一次。
+     *
+     * 策略：能删的删；有 blocker 的**跳过并记录原因**；执行出错的也记录。
+     * 最后给一份汇总，用户自己判断要不要手动处理被跳过的。
+     */
+    fun deleteSelected() {
+        val state = _state.value
+        if (state.deleting || state.selected.isEmpty()) return
+
+        // ── 第一阶段：预演，弹确认框 ────────────────────────
+        //
+        // 删除不可逆，必须先让用户看到「会删什么」。
+        // 批量时更甚：用户可能没意识到某个目录里还放着别的东西。
+        viewModelScope.launch {
+            val ids = state.selected.toList()
+            val titles = state.works.associate { it.id to it.title }
+
+            val preview = withContext(Dispatchers.IO) {
+                ids.map { id ->
+                    val title = titles[id]?.ifBlank { "（无标题）" } ?: id.asUuidString()
+                    val plan = runCatching { deleter.plan(id) }.getOrNull()
+
+                    when {
+                        plan == null -> PreviewItem(
+                            id = id,
+                            title = title,
+                            willDelete = false,
+                            detail = "找不到这个作品",
+                        )
+
+                        !plan.canDelete -> PreviewItem(
+                            id = id,
+                            title = title,
+                            willDelete = false,
+                            detail = plan.blockers.joinToString("；") { it.describe() },
+                        )
+
+                        else -> PreviewItem(
+                            id = id,
+                            title = title,
+                            willDelete = true,
+                            detail = describePlan(plan),
+                        )
+                    }
+                }
+            }
+
+            _state.update { it.copy(pendingBatchDelete = preview) }
+        }
+    }
+
+    /** 用户取消批量删除。 */
+    fun cancelBatchDelete() {
+        _state.update { it.copy(pendingBatchDelete = null) }
+    }
+
+    /**
+     * 用户确认后真正执行。
+     *
+     * 预演到执行之间状态可能变化，所以这里**重新 plan** 一次，
+     * 不直接拿预演结果去执行。
+     */
+    fun confirmBatchDelete() {
+        val state = _state.value
+        if (state.deleting || state.selected.isEmpty()) return
+
+        viewModelScope.launch {
+            _state.update { it.copy(deleting = true, pendingBatchDelete = null) }
+
+            val ids = state.selected.toList()
+            val titles = state.works.associate { it.id to it.title }
+
+            var deleted = 0
+            var filesDeleted = 0
+            val skipped = mutableListOf<BatchDeleteReport.SkippedWork>()
+            val failed = mutableListOf<BatchDeleteReport.SkippedWork>()
+
+            withContext(Dispatchers.IO) {
+                ids.forEach { id ->
+                    val title = titles[id]?.ifBlank { "（无标题）" } ?: id.asUuidString()
+
+                    val plan = runCatching { deleter.plan(id) }.getOrNull()
+                    if (plan == null) {
+                        failed += BatchDeleteReport.SkippedWork(title, "找不到这个作品")
+                        return@forEach
+                    }
+
+                    if (!plan.canDelete) {
+                        val reason = plan.blockers.joinToString("；") { it.describe() }
+                        skipped += BatchDeleteReport.SkippedWork(title, reason)
+                        return@forEach
+                    }
+
+                    runCatching { deleter.execute(plan) }.fold(
+                        onSuccess = { r ->
+                            deleted++
+                            filesDeleted += r.deletedFolders + r.deletedFiles
+                            if (r.errors.isNotEmpty()) {
+                                failed += BatchDeleteReport.SkippedWork(
+                                    title,
+                                    r.errors.joinToString("；"),
+                                )
+                            }
+                        },
+                        onFailure = { e ->
+                            failed += BatchDeleteReport.SkippedWork(
+                                title,
+                                e.message ?: e.javaClass.simpleName,
+                            )
+                        },
+                    )
+                }
+            }
+
+            _state.update {
+                it.copy(
+                    deleting = false,
+                    selecting = false,
+                    selected = emptySet(),
+                    deleteReport = BatchDeleteReport(
+                        deleted = deleted,
+                        skipped = skipped,
+                        failed = failed,
+                        filesDeleted = filesDeleted,
+                    ),
+                )
+            }
+            reload()
+        }
+    }
+
+    /** 关闭批量删除结果。 */
+    fun dismissDeleteReport() {
+        _state.update { it.copy(deleteReport = null) }
+    }
+
+    /** 一句话说清一个删除计划会删什么。 */
+    private fun describePlan(plan: WorkDeleter.Plan): String = when {
+        plan.folders.isNotEmpty() ->
+            "删除整个目录（${plan.folders.size} 个）"
+
+        plan.files.isNotEmpty() ->
+            "删除 ${plan.files.size} 个文件，目录保留"
+
+        else ->
+            "只从库中移除（文件不动）"
     }
 
     /** 按标题关键词筛选（本地筛，数据量小）。 */
@@ -229,6 +487,13 @@ class LibraryViewModel(
         }
     }
 
+    // ------------------------------------------------------------------ 删除
+
+    // 单条删除的三个方法（requestDelete / cancelDelete / confirmDelete）已移除 ——
+    // 删除统一走库列表的多选（见 deleteSelected）。
+    //
+    // 保留 `deleter` 依赖：批量删除仍然用它。
+
     /** 关掉刷新结果提示。 */
     fun dismissRefreshMessage() {
         _detail.update { it.copy(refreshMessage = null) }
@@ -295,4 +560,27 @@ class LibraryViewModel(
     fun closeWork() {
         _detail.value = WorkDetailUiState()
     }
+
+    /**
+     * 按**库列表顺序**找当前 work 的相邻 work。
+     *
+     * 返回 `null` 表示已经是边界（到头了）——**不循环**。
+     *
+     * ## 为什么用 `state.works` 而不是重新查库
+     *
+     * `state.works` 是**当前筛选后的列表**，也是用户在屏幕上看到的顺序。
+     * 重新查全表会得到不同的顺序（忽略筛选），与用户看到的不一致。
+     *
+     * 实现见 [WorkNavigation.neighbour]（纯函数，可单测）。
+     */
+    fun neighbourWork(id: Id, step: Int): WorkSummary? =
+        WorkNavigation.neighbour(_state.value.works, id, step)
+
+    /**
+     * 当前 work 在库列表里的位置，展示为 `(第几个, 共几个)`（1-based）。
+     *
+     * 不在列表里（或被筛掉）时返回 null。
+     */
+    fun workPosition(id: Id): Pair<Int, Int>? =
+        WorkNavigation.position(_state.value.works, id)
 }

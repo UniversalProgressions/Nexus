@@ -22,7 +22,16 @@ sqldelight {
     databases {
         create("NexusDb") {
             packageName.set("io.github.universalprogressions.nexus.sqlite")
-            deriveSchemaFromMigrations.set(false)
+
+            // 建表的唯一权威是 migrations/*.sqm。
+            //
+            // `.sq` 里只放查询 —— 不然两边都写建表，改一处忘一处就会出现
+            // 「编译期能过、运行时缺列」这种最难查的 bug。
+            //
+            // 置 true 后，SQLDelight 会把迁移从空库开始依次应用、
+            // 得到「当前 schema」，再用它来解析 `.sq` 里的查询。
+            // 每个新版本只需追加一个 `.sqm`，不用回头改 `1.sqm`。
+            deriveSchemaFromMigrations.set(true)
             verifyMigrations.set(true)
         }
     }

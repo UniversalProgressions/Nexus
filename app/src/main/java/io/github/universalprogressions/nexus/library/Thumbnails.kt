@@ -16,10 +16,14 @@ import java.io.File
  * 按目标大小算采样率，再解码。这样内存占用与目标尺寸成正比，
  * 与源图尺寸无关。
  *
- * ADR-AND-018 说「缩略图先用系统 API」，但那指的是 `ThumbnailUtils` /
- * `ContentResolver.loadThumbnail` —— 那些面向 MediaStore 或 URI。
- * 我们这里是**真实路径的普通文件**，直接 `BitmapFactory` 更直接，
- * 也避开了 MediaStore 索引未更新的问题。
+ * ## 为什么不用系统 API（`ThumbnailUtils` / `ContentResolver.loadThumbnail`）
+ *
+ * 那两条路都是面向 `Uri` / MediaStore 的，而我们的图全是**真实路径**；
+ * 更关键的是库根有 `.nomedia`（storage-layout.md §2.3），
+ * 这些图**根本不在 MediaStore 里**，`loadThumbnail` 无条目可用。
+ *
+ * 直接读文件还少一趟 `ContentProvider` 的 IPC，对本机文件更快。
+ * 见 ADR-AND-018。
  */
 object Thumbnails {
 

@@ -2,4 +2,35 @@
 <resources>
 
     <style name="Theme.Nexus" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!--
+        剪贴板检查用的透明主题。
+
+        ## 为什么需要它
+
+        悬浮窗（TYPE_APPLICATION_OVERLAY）在 Android 10+ **读不到剪贴板** ——
+        系统只允许「有焦点的应用」读，而 overlay 窗口不算。
+
+        所以点悬浮球时启动一个 Activity，借它的前台身份读剪贴板。
+        这个主题让它**看起来不像切换了应用**：
+
+        - 背景透明 → 还能看见底下的浏览器
+        - 无标题栏、无动画 → 不会「闪一下」
+        - 不显示在最近任务 → 用户不会觉得是多开了一屏
+
+        ## `windowIsTranslucent` + `windowBackground=透明`
+
+        两个都要设。只设其中一个在某些 OEM 上仍会闪白屏。
+    -->
+    <style name="Theme.Nexus.Transparent" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

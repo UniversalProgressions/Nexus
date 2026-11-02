@@ -1,48 +1,7 @@
--- 一份内容 + 它在各处的位置。
+-- asset 与 location 的查询。
 --
+-- 表结构在 migrations/1.sqm —— 本文件只放查询。
 -- 身份是 content_hash，不是路径（docs/spec/data-model.md §1）。
--- ID 用 BLOB（不能写 BLOB(16)，见 ADR-AND-021 的 spike 结果）。
-
-CREATE TABLE asset (
-    id            BLOB    NOT NULL PRIMARY KEY,
-    content_hash  BLOB    NOT NULL,
-    indexed_at    INTEGER NOT NULL,
-    forgotten_at  INTEGER,
-    byte_size     INTEGER NOT NULL DEFAULT 0,
-    media_kind    TEXT    NOT NULL DEFAULT 'image'
-) WITHOUT ROWID;
-
-CREATE UNIQUE INDEX asset_hash ON asset(content_hash);
-
--- 部分索引：只给未遗忘的 asset 建排序索引，搜索默认不返回墓碑
-CREATE INDEX asset_indexed_at ON asset(indexed_at DESC) WHERE forgotten_at IS NULL;
-
-CREATE TABLE asset_location (
-    id            BLOB    NOT NULL PRIMARY KEY,
-    asset_id      BLOB    NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
-    device_id     TEXT    NOT NULL,
-    path          TEXT    NOT NULL,
-    root_id       TEXT    NOT NULL,
-    kind          TEXT    NOT NULL DEFAULT 'original',
-    is_primary    INTEGER NOT NULL DEFAULT 0,
-    is_missing    INTEGER NOT NULL DEFAULT 0,
-    size          INTEGER NOT NULL,
-    mtime_sec     INTEGER NOT NULL,
-    last_seen_run INTEGER NOT NULL DEFAULT 0
-) WITHOUT ROWID;
-
--- (device, path) 唯一：同一设备上同一路径只能对应一个 asset
-CREATE UNIQUE INDEX location_device_path ON asset_location(device_id, path);
-CREATE INDEX location_asset ON asset_location(asset_id);
-
--- 部分唯一索引：每个 asset 最多一个 primary（验证过，见 ADR-AND-021）
-CREATE UNIQUE INDEX location_one_primary
-    ON asset_location(asset_id) WHERE is_primary = 1;
-
--- 扫描结束后清扫没被本次 run 看到的 location
-CREATE INDEX location_stale ON asset_location(root_id, last_seen_run);
-
--- ------------------------------------------------------------------ queries
 
 insertAsset:
 INSERT INTO asset(id, content_hash, indexed_at, byte_size, media_kind)

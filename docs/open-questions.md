@@ -23,7 +23,42 @@
 14. **DB/导出加密**：是否需要（个人设备、本地存储）。
 15. **多用户/工作资料**：是否支持 Android 多用户或工作 profile。
 16. **播放器**：Media3 够不够（字幕/编码），要不要 mpv。
+   → 与 22 相关：音视频查看器会直接决定这个答案。
 17. ~~OEM 测试矩阵~~ **延后**：小米/华为/OPPO/vivo 的权限入口和杀后台策略，等有真机再测。
+
+18. ~~`core:storage` 的 SAF backend~~ **已定（消解）**：库根改为真实路径 + `MANAGE_EXTERNAL_STORAGE`（ADR-AND-027），不引入 `SafStorage`；[spec/core-storage.md](spec/core-storage.md) §2「只做 `FileStorage`」的结论**继续成立**，`Storage` 接口不需要改。
+19. ~~撞名回退的「内容不同」如何判定~~ **已定**：**比 sha256**。相同 → 幂等不写、只补 location；不同 → 回退 `{work_id}.{ext}`。撞名是异常路径，多一次全文件 hash 读取可接受（[spec/storage-layout.md](spec/storage-layout.md) §3.6）。
+20. ~~`.nomedia` 子树继承~~ **已验证**（2026-11-01 · Xiaomi 2312CRAD3C / Android 14）。
+    对照实验：同一个 jpg 放在 `/Download/nexuscontrol/`（无 `.nomedia`）会被索引，
+    放在 `/Nexus/nhentai/111111/`（祖父目录有 `.nomedia`）不会。
+    **结论：`.nomedia` 向子树继承，只在库根放一个就够。**
+    注：更低 Android 版本未测（同一套 MediaProvider 逻辑，风险低）。
+21. **作者合并后的展示归并**：磁盘不搬文件（[spec/storage-layout.md](spec/storage-layout.md) §4.6），靠 sidecar 的 `artist.aliased_to` 在展示层归并 —— 归并后搜索/筛选的 UI 细节未定。
+
+22. **其它媒体类型的查看器**（已定方向，未实现）。见 [ui.md](ui.md) 「查看器」一节：
+    - **文本查看器**：通用文本阅读，**不是字幕专用**。
+      前置缺口：`MediaKind` 没有 `Text`；`LibraryScanner` 不收文本扩展名。
+    - **视频 / 音频查看器**：预留位置，用 Media3。扫描与 `MediaKind` 已支持，
+      缺的是导入（只收图片）与查看器。
+    - **交互要统一**：单击中间切沉浸、返回退出 —— 这套习惯应该抽成共享组件，
+      而不是每个查看器各写一遍。
+
+    **实现顺序（2026-11-01 定）**：
+
+    ```
+    Danbooru 导入  ← 下一步
+       ↓
+    遇到视频 post（MediaKind.Video 已预留）
+       ↓
+    实现视频查看器（Media3）
+    ```
+
+    **为什么先做 Danbooru 导入再做视频查看器**：需要真实数据才能确定设计。
+    Danbooru 的 post 结构会回答几个直接影响查看器接口的问题：
+    视频是独立 post 还是与图片同 post？`file_ext` 是 `mp4` 还是 `webm`？
+    有没有 `ugoira`（帧序列转视频）？这些搞清楚之前写查看器是拍脑袋。
+
+    音频与文本查看器暂无明确的数据源驱动，等真需要时再说。
 
 ## 关于「Share/Intent 冷启动」
 

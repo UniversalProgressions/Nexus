@@ -1,0 +1,249 @@
+-- 1 → 2：把 work 的「归属」从「形态」里拆出来。
+--
+-- ## 为什么这个文件是「完整 schema」
+--
+-- SQLDelight 的 `.sqm` 是**从空库开始顺序应用**的：迁移校验器建一个空库，
+-- 依次跑 1.sqm、2.sqm…… 最后与期望结构比对。
+-- 所以第一个迁移必须把表都建出来，后续迁移才能写增量。
+--
+-- 这也是官方推荐的结构：**`.sqm` 是建表与演进的唯一权威，`.sq` 只放查询**。
+--
+-- ## 为什么开头要 DROP
+--
+-- 这个文件同时承担两个角色：
+-- 1. **全新库**：从空库建出 v2 —— DROP 都变成 no-op；
+-- 2. **遗留库**（v1，用旧的 `.sq` 建过）：此时表已经存在，
+--    直接 CREATE 会报 `table meta already exists`（真机跮过）。
+--
+-- 先 DROP 让两条路径都能成功。**这会把 v1 库的用户数据清掉** ——
+-- 当前没有真实用户，所以可接受；真实发版前必须改成增量迁移，
+-- 见 docs/spec/schema-migration.md §6。
+--
+-- ## 这次变更在做什么
+--
+-- 旧模型用一个 `layout` 列同时表达两件事（ADR-AND-025）：
+--   folder_per_work   → 目录 + 可删（nhentai）
+--   flat_with_sidecar → 平铺 + 可删（danbooru/pixiv 单图）
+--   indexed_only      → 平铺 + 不可删（用户手动）
+--
+-- 新模型是两个正交维度（ADR-AND-027 / ADR-AND-029）：
+--   ownership = original | managed     ← 能不能删文件
+--   layout    = flat     | folder      ← 文件怎么摆
+
+-- 先清空旧结构（全新库时这些都是 no-op）。
+-- 顺序：先删引用方，再删被引用方。
+DROP VIEW IF EXISTS accepted_tagging;
+DROP VIEW IF EXISTS asset_with_primary_path;
+DROP TABLE IF EXISTS collection_member;
+DROP TABLE IF EXISTS collection;
+DROP TABLE IF EXISTS work_asset;
+DROP TABLE IF EXISTS work_edge;
+DROP TABLE IF EXISTS external_ref;
+DROP TABLE IF EXISTS work;
+DROP TABLE IF EXISTS tagging;
+DROP TABLE IF EXISTS tag_alias;
+DROP TABLE IF EXISTS tag;
+DROP TABLE IF EXISTS asset_location;
+DROP TABLE IF EXISTS asset;
+DROP TABLE IF EXISTS meta;
+
+-- ------------------------------------------------------------------ meta
+
+-- 数据库自身的元信息。
+-- 用来记录「内置词表导入到哪一版」，避免每次启动都重导 12.7 万行。
+--
+-- 列名不用 key/value —— 它们是 SQLite 关键字，SQLDelight 解析不了。
+CREATE TABLE meta (
+    meta_key   TEXT NOT NULL PRIMARY KEY,
+    meta_value TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- ------------------------------------------------------------------ asset
+
+-- 一份内容 + 它在各处的位置。
+-- 身份是 content_hash，不是路径（docs/spec/data-model.md §1）。
+CREATE TABLE asset (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    content_hash  BLOB    NOT NULL,
+    indexed_at    INTEGER NOT NULL,
+    forgotten_at  INTEGER,
+    byte_size     INTEGER NOT NULL DEFAULT 0,
+    media_kind    TEXT    NOT NULL DEFAULT 'image'
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX asset_hash ON asset(content_hash);
+
+-- 部分索引：只给未遗忘的 asset 建排序索引，搜索默认不返回墓碑
+CREATE INDEX asset_indexed_at ON asset(indexed_at DESC) WHERE forgotten_at IS NULL;
+
+CREATE TABLE asset_location (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    asset_id      BLOB    NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    device_id     TEXT    NOT NULL,
+    path          TEXT    NOT NULL,
+    root_id       TEXT    NOT NULL,
+    kind          TEXT    NOT NULL DEFAULT 'original',
+    is_primary    INTEGER NOT NULL DEFAULT 0,
+    is_missing    INTEGER NOT NULL DEFAULT 0,
+    size          INTEGER NOT NULL,
+    mtime_sec     INTEGER NOT NULL,
+    last_seen_run INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+-- (device, path) 唯一：同一设备上同一路径只能对应一个 asset
+CREATE UNIQUE INDEX location_device_path ON asset_location(device_id, path);
+CREATE INDEX location_asset ON asset_location(asset_id);
+
+-- 部分唯一索引：每个 asset 最多一个 primary
+CREATE UNIQUE INDEX location_one_primary
+    ON asset_location(asset_id) WHERE is_primary = 1;
+
+-- 扫描结束后清扫没被本次 run 看到的 location
+CREATE INDEX location_stale ON asset_location(root_id, last_seen_run);
+
+-- ------------------------------------------------------------------ tag
+
+-- 词表实体与断言。
+--
+-- 重要区分（docs/spec/tag-vocabulary.md §5）：
+--   tag / tag_alias  = 词表：世界上有哪些标签（从内置 CSV 导入）
+--   tagging          = 断言：某张图/某个作品上有这个标签（会丢，ADR-017）
+CREATE TABLE tag (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    name          TEXT    NOT NULL,
+    category      TEXT    NOT NULL DEFAULT 'general',
+    post_count    INTEGER NOT NULL DEFAULT 0,
+    is_deprecated INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX tag_name ON tag(name);
+
+CREATE TABLE tag_alias (
+    alias   TEXT NOT NULL PRIMARY KEY,
+    tag_id  BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+CREATE INDEX tag_alias_tag ON tag_alias(tag_id);
+
+-- 多态断言。target_id 指向 asset 或 work，由 target_kind 区分。
+-- 多态表无法建指向两张表的外键，完整性靠应用层 + Doctor。
+CREATE TABLE tagging (
+    target_kind TEXT    NOT NULL,
+    target_id   BLOB    NOT NULL,
+    tag_id      BLOB    NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+    source      TEXT    NOT NULL,
+    review      TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (target_kind, target_id, tag_id, source)
+) WITHOUT ROWID;
+
+-- 部分索引：搜索只认 accepted
+CREATE INDEX tagging_accepted ON tagging(tag_id, target_kind, target_id)
+    WHERE review = 'accepted';
+
+CREATE INDEX tagging_target ON tagging(target_kind, target_id);
+
+-- ------------------------------------------------------------------ work
+
+-- 作品、成员、DAG 边、集合。
+--
+-- **两个独立的维度**（见 core:model 的 Ownership / WorkLayout，
+-- 以及 docs/spec/storage-layout.md §1）：
+--
+--   ownership  = original | managed       ← 能不能删文件
+--   layout     = flat | folder            ← 文件怎么摆
+--
+-- 以前把它们塞进一个 `layout` 列（folder_per_work / flat_with_sidecar /
+-- indexed_only），导致同一个值同时表示两个意思。
+CREATE TABLE work (
+    id           BLOB    NOT NULL PRIMARY KEY,
+    title        TEXT    NOT NULL,
+    work_kind    TEXT    NOT NULL DEFAULT 'standalone',
+    created_at   INTEGER NOT NULL,
+    source_site  TEXT,
+    source_post  TEXT,
+    ownership    TEXT    NOT NULL DEFAULT 'original',
+    layout       TEXT    NOT NULL DEFAULT 'flat',
+    folder_path  TEXT,
+    sidecar_path TEXT
+) WITHOUT ROWID;
+
+-- 同一来源在库里只能有一个 Work。
+-- 部分索引：手动导入的 Work 没有来源，不受这条约束。
+CREATE UNIQUE INDEX work_source ON work(source_site, source_post)
+    WHERE source_site IS NOT NULL AND source_post IS NOT NULL;
+
+-- DAG 边。复合主键防止重复边。
+CREATE TABLE work_edge (
+    parent_id     BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    child_id      BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    position_hint INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (parent_id, child_id)
+) WITHOUT ROWID;
+
+CREATE INDEX work_edge_child ON work_edge(child_id);
+
+CREATE TABLE work_asset (
+    work_id  BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    asset_id BLOB NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    role     TEXT NOT NULL DEFAULT 'page',
+    PRIMARY KEY (work_id, asset_id, role)
+) WITHOUT ROWID;
+
+CREATE INDEX work_asset_asset ON work_asset(asset_id);
+
+CREATE TABLE collection (
+    id             BLOB    NOT NULL PRIMARY KEY,
+    name           TEXT    NOT NULL,
+    cover_asset_id BLOB    REFERENCES asset(id) ON DELETE SET NULL,
+    created_at     INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE collection_member (
+    collection_id BLOB    NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+    member_kind   TEXT    NOT NULL,
+    member_id     BLOB    NOT NULL,
+    added_at      INTEGER NOT NULL,
+    PRIMARY KEY (collection_id, member_kind, member_id)
+) WITHOUT ROWID;
+
+CREATE INDEX collection_member_target ON collection_member(member_kind, member_id);
+
+-- ------------------------------------------------------------------ external_ref
+
+-- 来源记录：这个 asset 来自哪个站点的哪个帖子。
+-- 一个 asset 可以有多条 ref（同一张图同时出现在两个站点），但 (site, post, page) 唯一。
+CREATE TABLE external_ref (
+    site     TEXT    NOT NULL,
+    post     TEXT    NOT NULL,
+    page     INTEGER NOT NULL DEFAULT 0,
+    asset_id BLOB    NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    url      TEXT    NOT NULL,
+    -- 原始 JSON payload。用于以后重新解析而不必重新请求网络。
+    payload  TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (site, post, page)
+) WITHOUT ROWID;
+
+CREATE INDEX external_ref_asset ON external_ref(asset_id);
+
+-- ------------------------------------------------------------------ 视图
+
+-- 可展示的 asset + 它的 primary 路径。同时排除墓碑与已遗忘的。
+CREATE VIEW asset_with_primary_path AS
+SELECT
+    a.id           AS asset_id,
+    a.content_hash AS content_hash,
+    a.indexed_at   AS indexed_at,
+    a.media_kind   AS media_kind,
+    l.path         AS primary_path
+FROM asset AS a
+LEFT JOIN asset_location AS l
+    ON l.asset_id = a.id AND l.is_primary = 1 AND l.is_missing = 0
+WHERE a.forgotten_at IS NULL;
+
+-- accepted 断言摊平成方便 join 的形状。
+CREATE VIEW accepted_tagging AS
+SELECT target_kind, target_id, tag_id, source
+FROM tagging
+WHERE review = 'accepted';

@@ -29,3 +29,4 @@
 | [importer.md](importer.md) | 手动导入器：文件夹 + 旁车 → asset / work / tagging | ✅ |
 | [schema-migration.md](schema-migration.md) | schema 变更策略、SQLDelight 可空性陷阱 | ✅ |
 | [scanning.md](scanning.md) | 为什么不做全盘扫描；「刷新这个作品」的实现 | ✅ |
+| [storage-layout.md](storage-layout.md) | **库布局与 sidecar**：SAF 根、托管/就地、目录规则、sidecar 字段、整理流程、重建与冲突裁决 | ✅ |

@@ -1,14 +1,24 @@
 package io.github.universalprogressions.nexus
 
 import android.content.Context
+import android.os.Environment
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import io.github.universalprogressions.nexus.browse.DirectoryBrowser
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.PresetDatabase
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
+import io.github.universalprogressions.nexus.gallerydl.DanbooruClient
+import io.github.universalprogressions.nexus.gallerydl.DanbooruTreeFetcher
 import io.github.universalprogressions.nexus.importer.GalleryImporter
+import io.github.universalprogressions.nexus.importer.WorkDeleter
+import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
+import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
+import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
+import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
 import io.github.universalprogressions.nexus.library.WorkRefresher
 import io.github.universalprogressions.nexus.sqlite.NexusDb
+import io.github.universalprogressions.nexus.storage.DoctorChecker
+import okhttp3.OkHttpClient
 import java.io.File
 
 /**
@@ -65,11 +75,12 @@ object AppGraph {
 
                 val dbFile = File(app.filesDir, PresetDatabase.TARGET_NAME)
 
-                // 只在「降级安装」时重建；正常升级靠 SQLDelight 迁移。
+                // 只有**降级安装**（库比代码新）才重建。
+                // 正常的 schema 变更交给 SQLDelight 的 `.sqm` 迁移，
+                // 用户数据不会丢。见 docs/spec/schema-migration.md。
                 //
-                // 必须在 installIfNeeded **之前**判断：installIfNeeded 只在
-                // 文件不存在时拷贝，已存在就跳过。
-                if (SchemaGuard.needsRebuild(dbFile, NexusDb.Schema.version)) {
+                // 必须在 installIfNeeded **之前**判断：它只在文件不存在时拷贝。
+                if (SchemaGuard.isStale(dbFile, NexusDb.Schema.version)) {
                     PresetDatabase.delete(app.filesDir)
                 }
 
@@ -79,9 +90,8 @@ object AppGraph {
                     targetDir = app.filesDir,
                 )
 
-                // AndroidSqliteDriver 会自动跑 SQLDelight 的 `migrate()`：
-                // 库的 user_version 低于 schema.version 时执行对应的 .sqm。
-                // `callbacks = AfterVersion()` 是默认行为，这里显式写出来只是提醒。
+                // driver 会自动根据 user_version 跑 `.sqm` 迁移，
+                // 不需要我们手动调度，也不需要再记录什么指纹。
                 val driver = AndroidSqliteDriver(
                     schema = NexusDb.Schema,
                     context = app,
@@ -129,9 +139,118 @@ object AppGraph {
         }
     }
 
+    @Volatile
+    private var deleter: WorkDeleter? = null
+
+    /**
+     * 删除 Work 的执行器。
+     *
+     * 删什么由 Work 的 `layout` 决定，不由全局开关决定：
+     * nhentai（folder_per_work）删目录，danbooru（flat）删文件，
+     * 用户手动（indexed_only）只删 DB。
+     */
+    fun workDeleter(context: Context): WorkDeleter {
+        deleter?.let { return it }
+
+        return synchronized(this) {
+            deleter ?: WorkDeleter(database(context)).also { deleter = it }
+        }
+    }
+
+    @Volatile
+    private var organizer: LibraryOrganizer? = null
+
+    /**
+     * 「整理」执行器：把就地 work 托管到 Nexus 布局。
+     *
+     * 规则见 `docs/spec/storage-layout.md` §6。注意它**默认不删源文件** ——
+     * 用户点整理是让我们纳管，不是让我们删他原来的东西。
+     */
+    fun libraryOrganizer(context: Context): LibraryOrganizer {
+        organizer?.let { return it }
+
+        return synchronized(this) {
+            organizer ?: LibraryOrganizer(
+                database = database(context),
+                writer = LibraryWriter(Sha256Hasher()),
+            ).also { organizer = it }
+        }
+    }
+
+    /**
+     * 默认库根：`{外部存储}/Nexus`。
+     *
+     * 走真实路径 + `MANAGE_EXTERNAL_STORAGE`（ADR-AND-027），
+     * 不需要用户选目录，可以直接创建。
+     */
+    fun libraryRoot(@Suppress("UNUSED_PARAMETER") context: Context): File =
+        LibraryRoot.defaultRoot(Environment.getExternalStorageDirectory())
+
+    @Volatile
+    private var recovery: LibraryRecovery? = null
+
+    /**
+     * 恢复执行器：从磁盘重建 DB。
+     *
+     * 用于「DB 损坏重建」与「重装后恢复」两个场景（storage-layout.md §7.1）。
+     * 它只读磁盘、只往 DB 里补，**不删任何东西**。
+     */
+    fun libraryRecovery(context: Context): LibraryRecovery {
+        recovery?.let { return it }
+
+        return synchronized(this) {
+            recovery ?: LibraryRecovery(
+                database = database(context),
+                hasher = Sha256Hasher(),
+                deviceId = DEVICE_ID,
+                rootId = ROOT_ID,
+            ).also { recovery = it }
+        }
+    }
+
+    /**
+     * Doctor：检查库的一致性（孤儿、丢失、悬空标签等）。
+     *
+     * 无状态，不缓存 —— 每次都要看最新快照。
+     */
+    fun doctorChecker(context: Context): DoctorChecker =
+        DoctorChecker(database(context))
+
+    /**
+     * Danbooru 关系树拉取器。
+     *
+     * 无状态，每次新建 —— 它只是包了一层 [DanbooruClient]。
+     */
+    fun danbooruTreeFetcher(): DanbooruTreeFetcher = DanbooruTreeFetcher(danbooruClient())
+
+    /**
+     * Danbooru API 客户端。
+     *
+     * 每次新建（共享 OkHttp 连接池）。限流靠它自己的 [Mutex]，
+     * 同一实例内串行；不同实例之间不共享节流。
+     */
+    fun danbooruClient(): DanbooruClient = DanbooruClient(
+        httpClient = SharedHttpClient.instance,
+    )
+
     fun browser(): DirectoryBrowser = DirectoryBrowser(DirectoryBrowser.sharedRoot())
 
     // 目前单设备单根。以后做多库根时这里要变成真正的标识。
     const val DEVICE_ID = "local"
     const val ROOT_ID = "shared"
+}
+
+/**
+ * 共享的 OkHttp 实例。
+ *
+ * 不要每次 `OkHttpClient()` —— 那会各自建连接池与线程池。
+ * 单例让它复用连接，尤其对 Danbooru 这种需要多次请求的场景。
+ */
+private object SharedHttpClient {
+    val instance: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
 }

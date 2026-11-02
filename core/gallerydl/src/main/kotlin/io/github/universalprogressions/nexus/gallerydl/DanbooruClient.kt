@@ -45,14 +45,74 @@ class DanbooruClient(
     private var lastRequestAt: Long = 0L
 
     /** 取单帖元数据。 */
-    suspend fun fetchPost(ref: DanbooruPostRef): DanbooruPostDto {
-        val body = get(ref.apiUrl)
-        return try {
-            json.decodeFromString<DanbooruPostDto>(body)
-        } catch (e: Exception) {
-            throw GalleryDlException.BadResponse("failed to parse post JSON", e)
+    suspend fun fetchPost(ref: DanbooruPostRef): DanbooruPostDto = decodePost(get(ref.apiUrl))
+
+    /** 按 id 取单个 post。关系树遍历时用（手里只有 id，没有 URL）。 */
+    suspend fun fetchPost(postId: Long, siteRoot: String = DEFAULT_SITE_ROOT): DanbooruPostDto =
+        decodePost(get("${siteRoot.trimEnd('/')}/posts/$postId.json"))
+
+    /**
+     * 取一个 post 的**全部直接子帖**，自动翻页。
+     *
+     * 用搜索接口：`GET /posts.json?tags=parent:{id}`。
+     *
+     * ## ⚠️ 接口会多返回自己
+     *
+     * 实测（2026-11-01）：`?tags=parent:12175617` 返回 4 条，
+     * **其中包含 `12175617` 自己**（它的 `parent_id` 是 null）。
+     * 这是 Danbooru 搜索索引的行为，不是我们的 bug。
+     *
+     * 所以这里**必须过滤** `parentId == postId` 的条目 ——
+     * 不过滤也能跑（上面有 `visited` 与 `LinkedHashMap` 两道保护），
+     * 但那是靠巧合，不是靠设计。
+     *
+     * ## 调用方务必先看 `hasChildren`
+     *
+     * 叶子节点占绝大多数。`hasChildren == false` 时直接跳过，
+     * 一个子帖也不必拉 —— 这能省掉大部分请求（§13.1）。
+     *
+     * @param limit 单页上限。Danbooru 匿名最多 200。
+     */
+    suspend fun fetchAllChildren(
+        postId: Long,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+        limit: Int = MAX_PAGE_SIZE,
+    ): List<DanbooruPostDto> {
+        val all = mutableListOf<DanbooruPostDto>()
+        var page = 1
+        while (true) {
+            val url = buildString {
+                append(siteRoot.trimEnd('/'))
+                append("/posts.json?tags=parent:").append(postId)
+                append("&limit=").append(limit)
+                append("&page=").append(page)
+            }
+            val batch = try {
+                json.decodeFromString<List<DanbooruPostDto>>(get(url))
+            } catch (e: Exception) {
+                throw GalleryDlException.BadResponse("failed to parse posts list JSON", e)
+            }
+            all += batch
+            // 拿到的不足一页 → 已经到底
+            if (batch.size < limit) break
+            page++
+            // 防御：服务端分页异常时不要无限循环
+            if (page > MAX_PAGES) break
         }
+
+        // 去掉接口多带出来的「自己」。
+        // 严格来说还应该校验 parentId == postId，但那会误删
+        // 数据不一致（parent 指向别的 id）的真实子帖；
+        // 只按 id 相等剔除最安全。
+        return all.filter { it.id != postId }
     }
+
+    private fun decodePost(body: String): DanbooruPostDto = try {
+        json.decodeFromString<DanbooruPostDto>(body)
+    } catch (e: Exception) {
+        throw GalleryDlException.BadResponse("failed to parse post JSON", e)
+    }
+
 
     /**
      * 打开文件下载流。调用方负责 close。
@@ -163,6 +223,20 @@ class DanbooruClient(
     companion object {
         /** 固定 UA（spec §4）。上游 gallery-dl 也固定 UA。 */
         const val USER_AGENT = "Nexus/0.1 (+https://github.com/UniversalProgressions/nexus)"
+
+        /** 默认站点根。只给“按 id 取帖”的便捷重载用。 */
+        const val DEFAULT_SITE_ROOT = "https://danbooru.donmai.us"
+
+        /** 单页上限。Danbooru 匿名最多 200。 */
+        const val MAX_PAGE_SIZE = 200
+
+        /**
+         * 翻页上限（防御用）。
+         *
+         * 200 × 50 = 10000 个子帖，远超任何真实案例。
+         * 真的到了这个量，说明服务端分页行为异常，应该停下来而不是无限循环。
+         */
+        const val MAX_PAGES = 50
 
         /**
          * 生成 Danbooru 需要的 HTTP Basic 头值。

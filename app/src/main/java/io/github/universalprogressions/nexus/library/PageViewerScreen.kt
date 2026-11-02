@@ -3,8 +3,8 @@ package io.github.universalprogressions.nexus.library
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,18 +23,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.universalprogressions.nexus.database.WorkMember
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import androidx.compose.foundation.Image
@@ -49,9 +59,27 @@ import androidx.compose.foundation.Image
  *
  * ## 交互
  *
+ * - **单击左/右边缘翻页**，单击中间切换沉浸模式（隐藏工具栏）；
  * - 左右滑翻页（`HorizontalPager`）；
- * - 双击缩放（1x ↔ 2.5x），双指缩放；
- * - 单击切换沉浸模式（隐藏工具栏）—— 给"我就想看图"的场景。
+ * - 双击缩放（1x ↔ 2.5x），双指缩放。
+ *
+ * ### 翻页区域的划分
+ *
+ * 按**宽度三等分**：
+ *
+ * ```
+ * ┌─────────┬─────────┬─────────┐
+ * │ 上一页 │ 工具栏 │ 下一页 │
+ * └─────────┴─────────┴─────────┘
+ * ```
+ *
+ * 左到右，不做 RTL —— 漫画本身的阅读方向由图片内容决定，
+ * 而翻页方向用“从左到右”最符合通用直觉。
+ *
+ * ### 缩放时不翻页
+ *
+ * 放大后单击**不**触发翻页 —— 那时用户多半是想平移看图，
+ * 手一抖翻页了会很恼人。只在 1x 时启用边缘翻页。
  */
 @Composable
 fun PageViewerScreen(
@@ -59,6 +87,21 @@ fun PageViewerScreen(
     paths: List<String?>,
     initialIndex: Int,
     onBack: () -> Unit,
+    /**
+     * 翻到末页继续向后 → 跳到库里的下一个 work。null 表示已经是最后一个。
+     *
+     * 顺序是**库列表顺序**（用户在屏幕上看到的那个），
+     * 到边界**停住不循环**（循环会让人永远出不去）。
+     */
+    onNextWork: (() -> Unit)? = null,
+    /** 在第 1 页继续向前 → 跳到上一个 work。null 表示已经是第一个。 */
+    onPreviousWork: (() -> Unit)? = null,
+    /**
+     * 当前 work 在库里的位置（第几个 / 共几个），显示在工具栏上。
+     *
+     * 有了它，用户能看出「翻到头了是因为到头了」而不是没反应。
+     */
+    workPosition: Pair<Int, Int>? = null,
 ) {
     val pagerState = rememberPagerState(
         initialPage = initialIndex.coerceIn(0, (paths.size - 1).coerceAtLeast(0)),
@@ -66,10 +109,123 @@ fun PageViewerScreen(
 
     var immersive by remember { mutableStateOf(false) }
 
+    // 用协程翻页：`animateScrollToPage` 是 suspend 的，而 onTap 不是。
+    val scope = rememberCoroutineScope()
+
+    /**
+     * 加载完成后跳到 `initialIndex` 指定的页。
+     *
+     * ## 为什么不能只靠 `rememberPagerState(initialPage = ...)`
+     *
+     * `initialPage` **只在第一次组合时生效**。而进入查看器时
+     * `detail` 通常还没加载完，`paths` 是空的：
+     *
+     * ```
+     * 1. 首次组合：paths = [] → initialPage = 0.coerceIn(0, 0) = 0
+     * 2. detail 加载完，paths = [60 项]
+     * 3. pagerState 已经记住 0，不会重新读 initialPage
+     * ```
+     *
+     * 结果就是「不管点第几页都打开第 1 页」。
+     * 所以在页列表真正就绪后显式跳一次。
+     */
+    LaunchedEffect(initialIndex, paths.size) {
+        val target = initialPageFor(initialIndex, paths.size) ?: return@LaunchedEffect
+        if (pagerState.currentPage != target) {
+            // 不用 animateScrollToPage：
+            // 首帧就位不要动画，否则会看到从第 1 页滑过去的错觉。
+            pagerState.scrollToPage(target)
+        }
+    }
+
+    /**
+     * 翻页。到边界时**跳到相邻的 work**（而不是停住不动）。
+     *
+     * 边界**不循环**：到头了就什么都不做，而不是绕回另一端。
+     *
+     * ## 空列表的陷阱
+     *
+     * `paths` 为空时（detail 还没加载完），`page >= paths.size` 恒为 true
+     * （`0 >= 0`），于是**任何翻页动作都会跳到下一个 work**。
+     * 用户刚进来时手一抖就跳到别的作品了。
+     *
+     * 所以在源头直接返回：没有页就没有「翻页」这回事。
+     * 这比靠调用方传 null 回调更可靠 —— 那需要调用方每次都记得判。
+     */
+    fun goTo(page: Int) {
+        if (paths.isEmpty()) return
+
+        when {
+            page < 0 -> onPreviousWork?.invoke()
+            page >= paths.size -> onNextWork?.invoke()
+            page == pagerState.currentPage -> Unit
+            else -> scope.launch { pagerState.animateScrollToPage(page) }
+        }
+    }
+
+    // ── 越界滑动跳转到相邻 work ──────────────────────────────────
+    //
+    // 痛点：`HorizontalPager` 到末页就滞不动了，滑动因此到不了下一个 work，
+    // 只能靠不停地点击边缘 —— 效率很低。
+    //
+    // 这里在 pager 外层挂一个 `nestedScroll` 拦截：
+    // 当 pager 已到边界、用户还在往同一方向滑时，累积位移超过阈值就触发跳转。
+    //
+    // 三个细节：
+    // 1. **方向必须对应边界**：末页只能往左滑（负位移），首页只能往右滑。
+    //    否则在末页往右滑（回看前面的页）会被误判成“去上一个 work”。
+    // 2. **阈值不能太小**：否则轻扫一下就跳走，用户没法“停在末页看看”。
+    // 3. **惯性不算**：只认 `UserInput`，否则到末页后的回弹会把我们带过去。
+    val density = LocalDensity.current
+    val jumpThresholdPx = remember(density) { with(density) { JUMP_THRESHOLD_DP.dp.toPx() } }
+
+    var overscroll by remember(paths.size) { mutableFloatStateOf(0f) }
+    var jumped by remember(paths.size) { mutableStateOf(false) }
+
+    val boundaryScroll = remember(pagerState, paths.size, onNextWork, onPreviousWork, jumpThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (paths.isEmpty()) return Offset.Zero
+
+                val atFirst = pagerState.currentPage == 0
+                val atLast = pagerState.currentPage == paths.size - 1
+                val goingBackwards = available.x > 0f
+
+                val target = when {
+                    atFirst && goingBackwards && onPreviousWork != null -> onPreviousWork
+                    atLast && !goingBackwards && onNextWork != null -> onNextWork
+                    else -> null
+                }
+
+                if (target == null) {
+                    overscroll = 0f
+                    return Offset.Zero
+                }
+
+                overscroll += available.x
+                if (!jumped && kotlin.math.abs(overscroll) >= jumpThresholdPx) {
+                    jumped = true
+                    target.invoke()
+                }
+                // 不消费：让 pager 自己处理（它会停在边界）
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                // 手指抬起：重置累积，下一次滑动重新计
+                overscroll = 0f
+                jumped = false
+                return Velocity.Zero
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .nestedScroll(boundaryScroll),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -78,7 +234,15 @@ fun PageViewerScreen(
             ZoomablePage(
                 path = paths.getOrNull(page),
                 pageNumber = page + 1,
-                onTap = { immersive = !immersive },
+                onTap = { fraction, zoomed ->
+                    when {
+                        // 放大时单击一律只切工具栏，不翻页（见类注释）
+                        zoomed -> immersive = !immersive
+                        fraction < TAP_PREVIOUS_ZONE -> goTo(page - 1)
+                        fraction > TAP_NEXT_ZONE -> goTo(page + 1)
+                        else -> immersive = !immersive
+                    }
+                },
                 prefetchPaths = listOfNotNull(
                     paths.getOrNull(page - 1),
                     paths.getOrNull(page + 1),
@@ -105,7 +269,14 @@ fun PageViewerScreen(
                 }
 
                 Text(
-                    text = "${pagerState.currentPage + 1} / ${paths.size}",
+                    text = buildString {
+                        append("${pagerState.currentPage + 1} / ${paths.size}")
+                        // 附加作品位置，让用户知道「翻到头」是到头了而不是没反应
+                        workPosition?.let { (index, total) ->
+                            append("　·　")
+                            append("$index / $total")
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp),
@@ -128,6 +299,16 @@ fun PageViewerScreen(
 }
 
 /**
+ * 单击分区的边界（屏幕宽度的比例）。
+ *
+ * 左右各 1/3 用于翻页，中间 1/3 切换工具栏。
+ * 中间区域留得够宽，因为「切工具栏」是高频操作，
+ * 而翻页本身也可以用滑动完成。
+ */
+private const val TAP_PREVIOUS_ZONE = 1f / 3f
+private const val TAP_NEXT_ZONE = 2f / 3f
+
+/**
  * 单页：解码 + 缩放。
  *
  * 缩放用 `graphicsLayer`，不重新解码 —— 放大后模糊是物理限制，
@@ -137,14 +318,30 @@ fun PageViewerScreen(
 private fun ZoomablePage(
     path: String?,
     pageNumber: Int,
-    onTap: () -> Unit,
+    /**
+     * 单击回调。
+     *
+     * @param xFraction 点击位置在屏幕宽度上的比例（0f = 最左，1f = 最右）。
+     *   调用方靠它判断“左上 1/3”与“右上 1/3”。
+     * @param zoomed 当前是否处于放大状态。放大时不该翻页。
+     */
+    onTap: (xFraction: Float, zoomed: Boolean) -> Unit,
     prefetchPaths: List<String>,
 ) {
     var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(path) { mutableStateOf(false) }
-    var scale by remember(path) { mutableFloatStateOf(1f) }
-    var offsetX by remember(path) { mutableFloatStateOf(0f) }
-    var offsetY by remember(path) { mutableFloatStateOf(0f) }
+
+    /**
+     * 缩放与平移**合成一块状态**。
+     *
+     * 以前是三个独立的 `mutableFloatStateOf`，一次手势回调要写三次，
+     * 且 `pointerInput` 的 key 是派生出来的布尔值 —— 缩放一变就重建检测器。
+     * 放大后拖动卡顿就是这么来的。
+     *
+     * 合成一块后，一帧只失效一次；而 `graphicsLayer` 的属性在**绘制阶段**应用，
+     * 不会因为状态变化触发重组与重新布局。
+     */
+    var transform by remember(path) { mutableStateOf(Transform()) }
 
     // 当前页全解
     LaunchedEffect(path) {
@@ -173,36 +370,86 @@ private fun ZoomablePage(
                     .fillMaxSize()
                     .pointerInput(Unit) {
                         detectTapGestures(
-                            onTap = { onTap() },
+                            onTap = { offset ->
+                                // size.width 是**这个 composable 的宽度**，
+                                // 而图片用 ContentScale.Fit 时两侧可能有黑边。
+                                // 这里刻意用整个 composable 的宽度：用户点黑边
+                                // 也应该算作“点左/右边缘”，那反而是最舒服的命中区。
+                                val fraction = if (size.width > 0) {
+                                    (offset.x / size.width).coerceIn(0f, 1f)
+                                } else {
+                                    0.5f
+                                }
+                                onTap(fraction, transform.scale > 1f)
+                            },
                             onDoubleTap = {
                                 // 双击在 1x 与 2.5x 之间切换
-                                if (scale > 1f) {
-                                    scale = 1f
-                                    offsetX = 0f
-                                    offsetY = 0f
+                                transform = if (transform.scale > 1f) {
+                                    Transform()
                                 } else {
-                                    scale = 2.5f
+                                    Transform(scale = DOUBLE_TAP_SCALE)
                                 }
                             },
                         )
                     }
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 4f)
-                            if (scale > 1f) {
-                                offsetX += pan.x
-                                offsetY += pan.y
-                            } else {
-                                offsetX = 0f
-                                offsetY = 0f
+                        // ## 为什么手写手势而不用 `detectTransformGestures`
+                        //
+                        // 两个痛点在真机上都踩到了：
+                        //
+                        // 1. `detectTransformGestures` 一旦挂上就消费**单指拖动**，
+                        //    于是 `HorizontalPager` 永远收不到横向滑动 —— 滑动不能翻页。
+                        // 2. 若为了避开 1 而只在已放大时才挂它，又导致
+                        //    **1x 时无法双指放大**（检测器根本没挂上）。
+                        //
+                        // 所以自己看事件流，按手指数量分流：
+                        // - **多指** → 缩放 + 平移，消费事件；
+                        // - **单指 + 已放大** → 平移，消费事件；
+                        // - **单指 + 1x** → **不消费**，让给 pager 翻页。
+                        awaitEachGesture {
+                            val tracker = ZoomTracker()
+                            // 图片在 Fit 之后的**实际显示尺寸**（屏幕像素）。
+                            //
+                            // 不能直接用 viewport：漫画是竖图，Fit 后上下留白很多，
+                            // 用 viewport 高去算 Y 边界会让可拖范围大得离谱 ——
+                            // 手感就是「拖了半天才到头」（真机反馈）。
+                            val fitted = fitSize(
+                                contentWidth = bmp.width,
+                                contentHeight = bmp.height,
+                                viewportWidth = size.width.toFloat(),
+                                viewportHeight = size.height.toFloat(),
+                            )
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) break
+
+                                val multiTouch = pressed.size > 1
+                                // 单指且未放大 → 交给 pager，不消费
+                                if (!multiTouch && transform.scale <= 1f) continue
+
+                                val delta = tracker.update(event.changes)
+                                if (delta != null) {
+                                    transform = transform.apply(
+                                        scaleFactor = delta.zoom,
+                                        pan = delta.pan,
+                                        contentWidth = fitted.width.toInt(),
+                                        contentHeight = fitted.height.toInt(),
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
                             }
                         }
                     }
                     .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offsetX,
-                        translationY = offsetY,
+                        scaleX = transform.scale,
+                        scaleY = transform.scale,
+                        translationX = transform.offsetX,
+                        translationY = transform.offsetY,
+                        // 以中心为缩放原点。配合下面的 offset 夹紧，
+                        // 放大后图会以中心扩散，而不是跑到某个角上。
+                        transformOrigin = TransformOrigin.Center,
                     ),
                 contentScale = ContentScale.Fit,
             )
@@ -240,3 +487,251 @@ private fun decodeFull(path: String): Bitmap? {
 }
 
 private const val MAX_DIMENSION = 2048
+
+/** 双击放大到的倍数。 */
+/** 双击放大到的倍数。 */
+private const val DOUBLE_TAP_SCALE = 2.5f
+
+/**
+ * 算出应该停在哪一页。
+ *
+ * @return 目标页；页列表还没就绪（或为空）时返回 `null`。
+ *
+ * ## 为什么单独抽成纯函数
+ *
+ * 「点第 3 页却打开第 1 页」这个 bug 的根因是
+ * `rememberPagerState(initialPage = ...)` **只在首次组合时生效**，
+ * 而首次组合时 `paths` 通常还是空的。这个函数把
+ * 「什么时候才应该跳」的判定固化下来，可以直接单测。
+ */
+internal fun initialPageFor(initialIndex: Int, pageCount: Int): Int? {
+    if (pageCount <= 0) return null
+    return initialIndex.coerceIn(0, pageCount - 1)
+}
+
+/**
+ * 越界滑动多少距离（dp）才跳到相邻 work。
+ *
+ * 太小 → 轻扫一下就跳走，用户没法“停在末页看看”；
+ * 太大 → 滑半天没反应，感觉像卡住了。
+ *
+ * 120dp 在 60fps 下约等于一次明确的“甩到底”的滑动。
+ */
+private const val JUMP_THRESHOLD_DP = 120f
+
+/** 缩放上限。再大就只剩马赛克了，而且平移会很累。 */
+private const val MAX_SCALE = 4f
+
+/**
+ * 放大后的拖动增益（每 1x 缩放增加多少）。
+ *
+ * 公式：`gain = 1 + (scale - 1) * DRAG_GAIN_PER_SCALE`
+ *
+ * | 缩放 | 增益 |
+ * |---|---|
+ * | 1x | 1.0（完全跟手）|
+ * | 2x | 1.4 |
+ * | 2.5x | 1.6 |
+ * | 4x | 2.2 |
+ *
+ * 设成 0f 就是“完全跟手”，但那样放大后要划很多下才能看完一页。
+ * 4x 时 2.2 倍已经接近“手指划一大半屏幕就到底”，再高会太飘。
+ */
+private const val DRAG_GAIN_PER_SCALE = 0.4f
+
+/**
+ * 单帧平移的上限（屏幕像素）。
+ *
+ * 正常情况下两帧之间手指不会移动这么多；超过就说明事件被合并了，
+ * 或上游给了异常值。限幅防止图「磋」地跳一下。
+ *
+ * 取值参考：60fps 下快速滑动约 30–50px/帧；取 200 给高速滑动留余量。
+ */
+private const val MAX_STEP = 200f
+
+/**
+ * 模拟 `ContentScale.Fit` 的结果：图片在 viewport 里的**实际显示尺寸**。
+ *
+ * 这只是两个 float 的乘除，但必须算对：平移的边界靠它，
+ * 用 viewport 尺寸代替会让边界的计算错得离谱。
+ *
+ * @return 图片在屏幕上占据的宽高（保持原宽高比，不超出 viewport）。
+ */
+private fun fitSize(
+    contentWidth: Int,
+    contentHeight: Int,
+    viewportWidth: Float,
+    viewportHeight: Float,
+): Size {
+    if (contentWidth <= 0 || contentHeight <= 0 || viewportWidth <= 0f || viewportHeight <= 0f) {
+        return Size(viewportWidth, viewportHeight)
+    }
+
+    // 取两个方向上更受限的那个比例
+    val scale = minOf(viewportWidth / contentWidth, viewportHeight / contentHeight)
+    return Size(contentWidth * scale, contentHeight * scale)
+}
+
+/** 宽高对。 */
+private data class Size(val width: Float, val height: Float)
+
+/**
+ * 一页的缩放与平移。
+ *
+ * 三者合成一个不可变值："一次手势回调写一份状态"，
+ * 避免多次状态失效带来的重组。见 [ZoomablePage] 里的注释。
+ *
+ * @param scale 缩放倍数，1f = 原始大小。
+ * @param offsetX 水平平移，单位是**屏幕像素**（与 `graphicsLayer.translationX` 一致）。
+ * @param offsetY 垂直平移。
+ */
+private data class Transform(
+    val scale: Float = 1f,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+) {
+    /**
+     * 应用一次手势增量。
+     *
+     * @param scaleFactor 本次缩放倍数（1f = 不变）。
+     * @param pan 本次拖动位移（**屏幕像素**，直接来自指针差值）。
+     * @param contentWidth 图片**实际显示宽度**（`ContentScale.Fit` 之后，含留白前的内容宽）。
+     * @param contentHeight 图片实际显示高度。
+     *
+     * 注意：边界用的是**图片内容尺寸**，不是 viewport 尺寸 ——
+     * 漫画是竖图，Fit 之后上下留白很多；用 viewport 高去算 Y 边界会
+     * 让可拖范围大得离谱，手感像「拖了半天才到头」。
+     */
+    fun apply(
+        scaleFactor: Float,
+        pan: Offset,
+        contentWidth: Int = 0,
+        contentHeight: Int = 0,
+    ): Transform {
+        val next = (scale * scaleFactor).coerceIn(1f, MAX_SCALE)
+        if (next <= 1f) return Transform()
+
+        // ## 为什么要乘上 DRAG_GAIN
+        //
+        // `graphicsLayer.translationX` 的单位是**屏幕像素**，与手指位移一比一，
+        // 理论上已经是“跟手”。但实际用起来放大后会觉得拖得慢：
+        // 放大 3x 时一屏内容只有原来的 1/3，手指划过一个屏幕宽度
+        // 才看完 1/3 的内容 —— 心理上就是“慢”。
+        //
+        // 所以放大后给一点增益：手指划 1px，图多动一点。
+        // 增益随 scale 线性增长，在 2x 时约 1.5 倍，4x 时约 2 倍，
+        // 再高就控制不住了。
+        val gain = 1f + (next - 1f) * DRAG_GAIN_PER_SCALE
+        val rawX = offsetX + pan.x * gain
+        val rawY = offsetY + pan.y * gain
+
+        if (contentWidth <= 0 || contentHeight <= 0) {
+            return copy(scale = next, offsetX = rawX, offsetY = rawY)
+        }
+
+        // 放大后，图片在 X 方向超出屏幕的总宽度是 contentWidth * (next - 1)，
+        // 以中心为原点则左右各一半 —— 这就是可拖的最大位移。
+        val limitX = (contentWidth * (next - 1f) / 2f).coerceAtLeast(0f)
+        val limitY = (contentHeight * (next - 1f) / 2f).coerceAtLeast(0f)
+
+        return copy(
+            scale = next,
+            offsetX = rawX.coerceIn(-limitX, limitX),
+            offsetY = rawY.coerceIn(-limitY, limitY),
+        )
+    }
+}
+
+/**
+ * 从指针事件算缩放与平移的增量。
+ *
+ * 这就是 `detectTransformGestures` 内部做的事，自己写一份是因为
+ * 需要「按手指数量决定要不要消费」的控制权（见 [ZoomablePage]）。
+ *
+ * ## 为什么不用「质心差」算平移
+ *
+ * 最早用 `centroid - previousCentroid`，在**手指数量变化时会跳**：
+ * 两指在 (400,800) 与 (800,800) 时质心是 (600,800)；
+ * 抬起一根后只剩 (400,800)，质心突然变成 (400,800) ——
+ * 跳了 200px，被当成一次拖动，图就「弹」到别的位置了（真机反馈）。
+ *
+ * 现在改用**逐指位移的平均**（`positionChange()`）：
+ * 它算的是「每个手指自己动了多少」，与其它手指是否抬起无关。
+ * 检测到手指数量变化的那一帧直接跳过，让下一个事件重建基准。
+ */
+private class ZoomTracker {
+
+    /** 上一帧的平均张开距离；null 表示需要重建基准。 */
+    private var lastDistance: Float? = null
+
+    /** 上一帧的按下手指数。数量一变就不能跨帧算增量。 */
+    private var lastPointerCount: Int = 0
+
+    /** 一帧的增量。 */
+    data class Delta(val zoom: Float, val pan: Offset)
+
+    fun update(changes: List<PointerInputChange>): Delta? {
+        val pressed = changes.filter { it.pressed }
+        if (pressed.isEmpty()) {
+            reset()
+            return null
+        }
+
+        // 手指数量变了（按下第二指 / 抬起一指）：
+        // 这一帧不产出任何增量，只重建基准。
+        // 不这么做就会出现「松手突然弹开」。
+        if (pressed.size != lastPointerCount) {
+            lastPointerCount = pressed.size
+            lastDistance = averageDistance(pressed)
+            return null
+        }
+
+        val distance = averageDistance(pressed)
+        val previousDistance = lastDistance
+        lastDistance = distance
+
+        // 平移：每个手指**自己**动了多少，取平均。
+        //
+        // 用 `position - previousPosition` 而不是质心差 ——
+        // 前者不会因为另一个手指抬起而突变。
+        val rawPan = pressed.fold(Offset.Zero) { acc, c ->
+            acc + (c.position - c.previousPosition)
+        } / pressed.size.toFloat()
+
+        // 夹掉异常大的单帧位移。
+        //
+        // 正常情况下两帧之间手指不会移动超过一个屏幕；但若系统合并了事件
+        // （卡顿、切后台）或上游给了异常事件，差值会一下变得很大，
+        // 表现为图「磋」地跳一下。这里限幅，宁可丢一点位移也不让它跳。
+        val pan = Offset(
+            x = rawPan.x.coerceIn(-MAX_STEP, MAX_STEP),
+            y = rawPan.y.coerceIn(-MAX_STEP, MAX_STEP),
+        )
+
+        // 缩放：只有多指才有意义；单指时保持 1f。
+        val zoom = if (pressed.size > 1 && previousDistance != null &&
+            previousDistance > 1f && distance > 1f
+        ) {
+            distance / previousDistance
+        } else {
+            1f
+        }
+
+        return Delta(zoom = zoom, pan = pan)
+    }
+
+    private fun reset() {
+        lastDistance = null
+        lastPointerCount = 0
+    }
+
+    /** 所有按下手指到它们平均位置的平均距离。单指时返回 0。 */
+    private fun averageDistance(pressed: List<PointerInputChange>): Float {
+        if (pressed.size < 2) return 0f
+        val centroid = pressed.fold(Offset.Zero) { acc, c -> acc + c.position } /
+            pressed.size.toFloat()
+        return pressed.fold(0f) { acc, c -> acc + (c.position - centroid).getDistance() } /
+            pressed.size
+    }
+}
+

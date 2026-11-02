@@ -1,21 +1,7 @@
--- 来源记录：这个 asset 来自哪个站点的哪个帖子。
+-- 来源记录的查询。
 --
--- 见 docs/spec/data-model.md §2。一个 asset 可以有多条 ref
--- （同一张图同时出现在两个站点），但 `(site, post, page)` 唯一。
-
-CREATE TABLE external_ref (
-    site     TEXT    NOT NULL,
-    post     TEXT    NOT NULL,
-    page     INTEGER NOT NULL DEFAULT 0,
-    asset_id BLOB    NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
-    url      TEXT    NOT NULL,
-    -- 原始 JSON payload。用于以后重新解析而不必重新请求网络。
-    payload  TEXT,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (site, post, page)
-) WITHOUT ROWID;
-
-CREATE INDEX external_ref_asset ON external_ref(asset_id);
+-- 表结构在 migrations/1.sqm —— 本文件只放查询。
+-- 一个 asset 可以有多条 ref（同一张图同时出现在两个站点），但 (site, post, page) 唯一。
 
 /**
  * 重复导入时**更新而不是新增**（data-model.md §3）。

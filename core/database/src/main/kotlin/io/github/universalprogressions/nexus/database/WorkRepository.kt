@@ -1,11 +1,15 @@
 package io.github.universalprogressions.nexus.database
 
+import io.github.universalprogressions.nexus.common.NaturalOrder
 import io.github.universalprogressions.nexus.common.tag.TagCategory
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.MediaKind
+import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkAssetRole
 import io.github.universalprogressions.nexus.model.WorkKind
+import io.github.universalprogressions.nexus.model.WorkLayout
+import io.github.universalprogressions.nexus.model.WorkSource
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 
 /**
@@ -27,6 +31,27 @@ class WorkRepository(private val db: NexusDb) {
                 title = row.title,
                 kind = WorkKind.fromWireName(row.work_kind),
                 createdAt = row.created_at,
+                source = sourceOf(row.source_site, row.source_post),
+                ownership = Ownership.fromWireName(row.ownership),
+                layout = WorkLayout.fromWireName(row.layout),
+                folderPath = row.folder_path,
+                sidecarPath = row.sidecar_path,
+            )
+        }
+
+    /** 按来源查 work。用于「这个 gallery 已经导入过」的判断。 */
+    fun findBySource(site: String, post: String): Work? =
+        queries.selectWorkBySource(site, post).executeAsOneOrNull()?.let { row ->
+            Work(
+                id = row.id.toId(),
+                title = row.title,
+                kind = WorkKind.fromWireName(row.work_kind),
+                createdAt = row.created_at,
+                source = WorkSource(site = site, post = post),
+                ownership = Ownership.fromWireName(row.ownership),
+                layout = WorkLayout.fromWireName(row.layout),
+                folderPath = row.folder_path,
+                sidecarPath = row.sidecar_path,
             )
         }
 
@@ -36,11 +61,17 @@ class WorkRepository(private val db: NexusDb) {
             work.title,
             work.kind.wireName,
             work.createdAt,
+            work.source?.site,
+            work.source?.post,
+            work.ownership.wireName,
+            work.layout.wireName,
+            work.folderPath,
+            work.sidecarPath,
         )
     }
 
     /**
-     * 把一个 asset 加进 work。
+     * 把 asset 加进 work。
      *
      * 复合主键 `(work_id, asset_id, role)` 允许同一个 asset 在同一 work 里
      * 担任多个 role（data-model.md §2）。
@@ -49,17 +80,60 @@ class WorkRepository(private val db: NexusDb) {
         queries.insertWorkAsset(workId.toBytes(), assetId.toBytes(), role.wireName)
     }
 
+    /**
+     * 改归属与位置 —— 「整理」成功后调用（storage-layout.md §6）。
+     *
+     * 只动 `ownership` / `layout` / 两个路径，**不动 title / kind / source**。
+     */
+    fun updatePlacement(
+        id: Id,
+        ownership: Ownership,
+        layout: WorkLayout,
+        folderPath: String?,
+        sidecarPath: String?,
+    ) {
+        queries.updateWorkPlacement(
+            ownership.wireName,
+            layout.wireName,
+            folderPath,
+            sidecarPath,
+            id.toBytes(),
+        )
+    }
+
     /** work 的成员及其角色。 */
     fun membersOf(workId: Id): List<Pair<Id, WorkAssetRole>> =
         queries.selectAssetsForWork(workId.toBytes())
             .executeAsList()
             .map { it.asset_id.toId() to WorkAssetRole.fromWireName(it.role) }
 
+    /**
+     * 拼一个 [WorkSource]；两个字段任一为空就返回 null。
+     *
+     * 写成辅助函数是因为跨模块的 `val` 不能 smart cast，
+     * 每次都要写成 `if (a != null && b != null) X(a, b) else null` 很啰嗦。
+     */
+    private fun sourceOf(site: String?, post: String?): WorkSource? =
+        if (site != null && post != null) WorkSource(site = site, post = post) else null
+
     /** 一个 asset 属于哪些 work —— 搜索结果归并成 work 卡片时用。 */
     fun worksContaining(assetId: Id): List<Id> =
         queries.selectWorksForAsset(assetId.toBytes())
             .executeAsList()
             .map { it.toId() }
+
+    /**
+     * 只删 DB 记录。**不碰文件**。
+     *
+     * `work_asset` 和 `work_edge` 都有 `ON DELETE CASCADE`，
+     * 所以成员关系会跟着走。
+     *
+     * ⚠️ location 不会自动删 —— asset 可能还被别的 work 引用。
+     * 清理 location 是调用方的责任（见 `WorkDeletionPlan`）。
+     */
+    fun delete(id: Id) {
+        db.workQueries.deleteWork(id.toBytes())
+    }
 
     // ------------------------------------------------------------ 库列表
 
@@ -69,9 +143,15 @@ class WorkRepository(private val db: NexusDb) {
      * 封面是第一个成员的 primary 路径，可能为 null
      * （成员全部 missing，或 work 没有成员）。
      */
+    @Suppress("UNUSED_PARAMETER")
     fun summaries(): List<WorkSummary> {
-        val rows = queries.selectWorkSummaries { workId, title, kind, createdAt, memberCount,
-            coverPath, sourcePost, sourceSite ->
+        // 注意最后两个参数：`source_post_` / `source_site_` 是 SQL 里原有的
+        // external_ref 子查询（它们比 work 表的新列更早存在），
+        // 加列后重名，SQLDelight 自动加了尾随下划线。
+        // 我们只用 work 表上的 source_site / source_post，这两列忽略。
+        val rows = queries.selectWorkSummaries { workId, title, kind, createdAt, sourceSite,
+            sourcePost, ownership, layout, folderPath, sidecarPath, memberCount, coverPath,
+            _, _ ->
             WorkSummary(
                 id = workId.toId(),
                 title = title,
@@ -79,11 +159,11 @@ class WorkRepository(private val db: NexusDb) {
                 createdAt = createdAt,
                 memberCount = memberCount,
                 coverPath = coverPath,
-                source = if (sourcePost != null && sourceSite != null) {
-                    WorkSource(site = sourceSite, post = sourcePost)
-                } else {
-                    null
-                },
+                source = sourceOf(sourceSite, sourcePost),
+                ownership = Ownership.fromWireName(ownership),
+                layout = WorkLayout.fromWireName(layout),
+                folderPath = folderPath,
+                sidecarPath = sidecarPath,
             )
         }.executeAsList()
 
@@ -152,7 +232,52 @@ class WorkRepository(private val db: NexusDb) {
         return rows.map { it.toId() }.toSet()
     }
 
-    /** work 的成员，带展示用路径。 */
+    // ------------------------------------------------------------ DAG 边
+
+    /** 建一条父子边。幂等（重复导入同一棵树不会报错）。 */
+    fun addEdge(parentId: Id, childId: Id, positionHint: Int = 0) {
+        queries.insertWorkEdge(parentId.toBytes(), childId.toBytes(), positionHint.toLong())
+    }
+
+    /** 直接子节点。 */
+    fun childrenOf(workId: Id): List<Id> =
+        queries.selectChildWorks(workId.toBytes()).executeAsList().map { it.toId() }
+
+    /** 直接父节点（单亲，但表允许 DAG，所以返回列表）。 */
+    fun parentsOf(workId: Id): List<Id> =
+        queries.selectParentWorks(workId.toBytes()).executeAsList().map { it.toId() }
+
+    /**
+     * 孪生（siblings）—— 同一父下的其他 work。
+     *
+     * 见 `docs/spec/gallerydl.md` §13.2：**孪生不单独存**，由父子关系推导。
+     * 根节点没有父，所以返回空。
+     */
+    fun siblingsOf(workId: Id): List<Id> =
+        queries.selectSiblingWorks(workId.toBytes(), workId.toBytes())
+            .executeAsList()
+            .map { it.toId() }
+
+    /** 删掉指向某个 work 的所有边（重导时用）。 */
+    fun deleteEdgesOf(workId: Id) {
+        queries.deleteEdgesOf(workId.toBytes(), workId.toBytes())
+    }
+
+    /**
+     * work 的成员，带展示用路径，**按页序**。
+     *
+     * ## 顺序为什么在 Kotlin 里排，不在 SQL 里
+     *
+     * SQL 那边只能 `ORDER BY wa.role, wa.asset_id`：
+     * - `role` 对一本漫画的所有页都相同，等于没排；
+     * - `asset_id` 是**随机 UUID**，排出来是随机顺序。
+     *
+     * 真正的页序来自**文件名**（storage-layout.md §4.4），比如
+     * `1.jpg` < `2.jpg` < `10.jpg` —— 而这个「自然排序」SQLite 没有
+     * 内置函数，所以在 Kotlin 里做。
+     *
+     * SQL 里已经按 `path` 粗排过了，这里只是把 `2.jpg` 修正到 `10.jpg` 前面。
+     */
     fun members(workId: Id): List<WorkMember> =
         queries.selectWorkMembers(workId.toBytes()) { assetId, role, byteSize, mediaKind, path ->
             WorkMember(
@@ -163,6 +288,12 @@ class WorkRepository(private val db: NexusDb) {
                 path = path,
             )
         }.executeAsList()
+            // 按 role 分组，组内按文件名自然排序。
+            // 直接对整表排会把 `cover` 之类的角色混进页序里。
+            .sortedWith(
+                compareBy<WorkMember> { it.role.ordinal }
+                    .thenBy(NaturalOrder.ByPath) { it.path.orEmpty() },
+            )
 }
 
 /** 库列表里的一行。 */
@@ -174,8 +305,16 @@ data class WorkSummary(
     val memberCount: Long,
     /** 封面图的路径；null 表示没有可用封面。 */
     val coverPath: String?,
-    /** 来源 gallery；null 表示手动导入、无外部来源。 */
+    /** 来源；null 表示手动导入、无外部来源。 */
     val source: WorkSource? = null,
+    /** 归属。**决定能不能删文件**，见 [Ownership]。 */
+    val ownership: Ownership = Ownership.Original,
+    /** 形态。**决定删哪些路径**，见 [WorkLayout]。 */
+    val layout: WorkLayout = WorkLayout.Flat,
+    /** Work 对应的目录；仅目录类形态有值。 */
+    val folderPath: String? = null,
+    /** sidecar 文件路径；整理时读它拿 artist / tags / url。 */
+    val sidecarPath: String? = null,
     /**
      * 同一来源被导入了几次。`>1` 说明库里不止这一份。
      *
@@ -188,14 +327,7 @@ data class WorkSummary(
     val hasDuplicates: Boolean get() = sameSourceCount > 1
 }
 
-/** 一个 work 的来源。 */
-data class WorkSource(
-    val site: String,
-    val post: String,
-) {
-    /** 可读的展示文本，如 `nhentai · 691431`。 */
-    val label: String get() = "$site · $post"
-}
+
 
 /** work 详情里的一个成员。 */
 data class WorkMember(

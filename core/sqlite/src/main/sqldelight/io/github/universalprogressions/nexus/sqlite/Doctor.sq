@@ -1,0 +1,109 @@
+-- Doctor 的健康检查查询。
+--
+-- 见 docs/spec/audit-doctor.md §2。
+--
+-- 原则：**只报告，不修复**。修复是显式的、需要用户确认的独立动作。
+-- 这里全部是只读 SELECT，不会改数据。
+
+/**
+ * 孤儿 asset：没有任何 location。
+ *
+ * 产生原因：文件被移走/删掉且 location 被清掉，或导入中途崩溃。
+ * 处理：可以遗忘或删除；**不能自动删**，因为可能只是暂时没扫到。
+ */
+countOrphanAssets:
+SELECT COUNT(*) FROM asset AS a
+WHERE a.forgotten_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM asset_location AS l WHERE l.asset_id = a.id);
+
+selectOrphanAssets:
+SELECT a.id, a.byte_size, a.media_kind
+FROM asset AS a
+WHERE a.forgotten_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM asset_location AS l WHERE l.asset_id = a.id)
+LIMIT :limit;
+
+/**
+ * missing location：记录还在，但文件不在了。
+ *
+ * 产生原因：用户在文件管理器里删了文件。
+ * 处理：可以清理 location；**绝不删 asset** —— 内容可能还在别处。
+ */
+countMissingLocations:
+SELECT COUNT(*) FROM asset_location WHERE is_missing = 1;
+
+selectMissingLocations:
+SELECT device_id, path FROM asset_location
+WHERE is_missing = 1
+LIMIT :limit;
+
+/**
+ * 没有 primary location 的 asset。
+ *
+ * 每个 asset 应该恰好有一个 primary（用于展示与排序）。
+ * 全部 location 都 missing 时会暂时没有 primary，这是合法的；
+ * 但如果有可用 location 却没有 primary，就是 bug。
+ */
+countAssetsWithoutPrimary:
+SELECT COUNT(*) FROM asset AS a
+WHERE a.forgotten_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM asset_location AS l
+      WHERE l.asset_id = a.id AND l.is_missing = 0
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM asset_location AS l
+      WHERE l.asset_id = a.id AND l.is_primary = 1
+  );
+
+/**
+ * 悬空的 tagging：目标 asset 或 work 不存在。
+ *
+ * tagging 是多态表，无法建外键，所以只能靠这里发现。
+ */
+countDanglingTaggings:
+SELECT COUNT(*) FROM tagging AS tg
+WHERE (tg.target_kind = 'asset' AND NOT EXISTS (
+           SELECT 1 FROM asset WHERE id = tg.target_id))
+   OR (tg.target_kind = 'work' AND NOT EXISTS (
+           SELECT 1 FROM work WHERE id = tg.target_id));
+
+/**
+ * 空的 work：没有任何成员。
+ *
+ * 可能是用户建了又删了所有成员，也可能是导入中途失败。
+ */
+countEmptyWorks:
+SELECT COUNT(*) FROM work AS w
+WHERE NOT EXISTS (SELECT 1 FROM work_asset WHERE work_id = w.id);
+
+/**
+ * 自环的 work 边：work 是自己的父。
+ *
+ * 应当被防环逻辑拦住，但直接查一次更保险。
+ */
+countSelfParentedWorks:
+SELECT COUNT(*) FROM work_edge WHERE parent_id = child_id;
+
+/**
+ * 路径重复的 managed location。
+ *
+ * (device, path) 有唯一索引，所以这里查的是「同一路径在 db 里出现多次」
+ * —— 正常情况应该为 0，非 0 说明索引被破坏或数据被外部改过。
+ */
+countDuplicateLocations:
+SELECT COUNT(*) FROM (
+    SELECT device_id, path FROM asset_location
+    GROUP BY device_id, path
+    HAVING COUNT(*) > 1
+);
+
+/** 总数，用于展示「库里有多少东西」。 */
+countAllAssets:
+SELECT COUNT(*) FROM asset;
+
+countAllLocations:
+SELECT COUNT(*) FROM asset_location;
+
+countAllTaggings:
+SELECT COUNT(*) FROM tagging;

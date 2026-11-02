@@ -132,7 +132,7 @@ class GalleryImporterTest {
         val files = listOf("10.jpg", "2.jpg", "1.jpg", "100.jpg")
             .map { File(tempFolder.root, it) }
 
-        val sorted = files.sortedWith(GalleryImporter.NATURAL_ORDER).map { it.name }
+        val sorted = files.sortedWith(NATURAL_ORDER).map { it.name }
 
         assertEquals(listOf("1.jpg", "2.jpg", "10.jpg", "100.jpg"), sorted)
     }
@@ -142,16 +142,16 @@ class GalleryImporterTest {
         val files = listOf("cover.jpg", "1.jpg", "2.jpg")
             .map { File(tempFolder.root, it) }
 
-        val sorted = files.sortedWith(GalleryImporter.NATURAL_ORDER).map { it.name }
+        val sorted = files.sortedWith(NATURAL_ORDER).map { it.name }
 
         assertEquals(listOf("1.jpg", "2.jpg", "cover.jpg"), sorted)
     }
 
     @Test
     fun `leading number extraction handles separators`() {
-        assertEquals(12L, GalleryImporter.leadingNumber("page-12.jpg"))
-        assertEquals(7L, GalleryImporter.leadingNumber("007.jpg"))
-        assertEquals(null, GalleryImporter.leadingNumber("cover.jpg"))
+        assertEquals(12L, leadingNumber("page-12.jpg"))
+        assertEquals(7L, leadingNumber("007.jpg"))
+        assertEquals(null, leadingNumber("cover.jpg"))
     }
 
     // ---------------------------------------------------------------- 去重

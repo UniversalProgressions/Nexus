@@ -1,0 +1,114 @@
+package io.github.universalprogressions.nexus.importer.layout
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * 路径规则 —— 见 `docs/spec/storage-layout.md` §3。
+ *
+ * 这些用例把「布局规则」钉死：以后谁想改目录结构，先过这里。
+ */
+class LibraryPathTest {
+
+    private val root = File("/storage/emulated/0/Nexus")
+
+    // ------------------------------------------------------------ nhentai
+
+    @Test
+    fun `nhentai gallery always gets its own folder`() {
+        val path = LibraryPath.Nhentai(root, "691431")
+
+        assertEquals(File(root, "nhentai/691431"), path.workDir)
+        assertTrue(path.isFolder)
+        // 多文件 work 的 sidecar 在 work 目录里
+        assertEquals(File(root, "nhentai/691431/.nexus.json"), path.sidecarFile)
+    }
+
+    // ------------------------------------------------------------ danbooru
+
+    @Test
+    fun `danbooru pool always gets its own folder`() {
+        val path = LibraryPath.DanbooruPool(root, "12345")
+
+        assertEquals(File(root, "danbooru/pools/12345"), path.workDir)
+        assertTrue(path.isFolder)
+        assertEquals(File(root, "danbooru/pools/12345/.nexus.json"), path.sidecarFile)
+    }
+
+    @Test
+    fun `danbooru single-file post is flat under artist`() {
+        val path = LibraryPath.DanbooruArtist(
+            root = root,
+            artistId = "98765",
+            workId = "1234567",
+            multiFile = false,
+        )
+
+        // 单文件：workDir 就是 artist 目录本身，不额外建 work_id 子目录
+        assertEquals(File(root, "danbooru/artists/98765"), path.workDir)
+        assertFalse(path.isFolder)
+        // sidecar 用 work_id 命名，与图片同名配对不同 —— 因为图片名原样保留、可能撞名
+        assertEquals(File(root, "danbooru/artists/98765/1234567.json"), path.sidecarFile)
+    }
+
+    @Test
+    fun `danbooru multi-file post gets a folder under artist`() {
+        val path = LibraryPath.DanbooruArtist(
+            root = root,
+            artistId = "98765",
+            workId = "1234567",
+            multiFile = true,
+        )
+
+        assertEquals(File(root, "danbooru/artists/98765/1234567"), path.workDir)
+        assertTrue(path.isFolder)
+        assertEquals(
+            File(root, "danbooru/artists/98765/1234567/.nexus.json"),
+            path.sidecarFile,
+        )
+    }
+
+    // ------------------------------------------------------------ pixiv
+
+    @Test
+    fun `pixiv single-page illust is flat under user`() {
+        val path = LibraryPath.Pixiv(root, "111", "222", multiFile = false)
+
+        assertEquals(File(root, "pixiv/111"), path.workDir)
+        assertFalse(path.isFolder)
+        assertEquals(File(root, "pixiv/111/222.json"), path.sidecarFile)
+    }
+
+    @Test
+    fun `pixiv multi-page illust gets a folder`() {
+        val path = LibraryPath.Pixiv(root, "111", "222", multiFile = true)
+
+        assertEquals(File(root, "pixiv/111/222"), path.workDir)
+        assertTrue(path.isFolder)
+        assertEquals(File(root, "pixiv/111/222/.nexus.json"), path.sidecarFile)
+    }
+
+    // ------------------------------------------------------------ 字符集
+
+    @Test
+    fun `paths contain only fixed words and ids`() {
+        // 规则：目录名只允许 [a-z0-9_-]，不允许作者名/标题进路径（§3.6）。
+        // 关键点是：作者名根本**没有**入口 —— LibraryPath 的构造参数里
+        // 只有 id，没有 name。这里用它做反证：即便作者名长这样，路径也不变。
+        val path = LibraryPath.DanbooruArtist(
+            root = root,
+            artistId = "98765",
+            workId = "1234567",
+            multiFile = false,
+        )
+
+        val relative = path.workDir.relativeTo(root).invariantSeparatorsPath
+        assertTrue(
+            "目录里出现了非法字符：$relative",
+            relative.matches(Regex("""[a-z0-9_\-/]+""")),
+        )
+    }
+}

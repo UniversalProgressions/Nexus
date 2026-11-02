@@ -1,26 +1,7 @@
--- 搜索相关视图与查询。
+-- 搜索相关查询。
 --
--- 语义见 docs/spec/search.md。行为由 :core:database 的单测覆盖。
-
--- 可展示的 asset + 它的 primary 路径。
--- 同时排除墓碑与已遗忘的。
-CREATE VIEW asset_with_primary_path AS
-SELECT
-    a.id           AS asset_id,
-    a.content_hash AS content_hash,
-    a.indexed_at   AS indexed_at,
-    a.media_kind   AS media_kind,
-    l.path         AS primary_path
-FROM asset AS a
-LEFT JOIN asset_location AS l
-    ON l.asset_id = a.id AND l.is_primary = 1 AND l.is_missing = 0
-WHERE a.forgotten_at IS NULL;
-
--- accepted 断言摊平成方便 join 的形状。
-CREATE VIEW accepted_tagging AS
-SELECT target_kind, target_id, tag_id, source
-FROM tagging
-WHERE review = 'accepted';
+-- 视图（`asset_with_primary_path` / `accepted_tagging`）在 migrations/1.sqm，
+-- 本文件只放查询。语义见 docs/spec/search.md。
 
 -- 游标分页：同一 indexed_at 用 id 兜底，保证全序稳定不重不漏。
 selectAssetsPage:

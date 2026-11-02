@@ -1,0 +1,433 @@
+package io.github.universalprogressions.nexus.importer.layout
+
+import io.github.universalprogressions.nexus.database.ExternalRef
+import io.github.universalprogressions.nexus.database.NexusDatabase
+import io.github.universalprogressions.nexus.hashing.Hasher
+import io.github.universalprogressions.nexus.model.Asset
+import io.github.universalprogressions.nexus.model.AssetLocation
+import io.github.universalprogressions.nexus.model.ContentHash
+import io.github.universalprogressions.nexus.model.Id
+import io.github.universalprogressions.nexus.model.IdFactory
+import io.github.universalprogressions.nexus.model.LocationKind
+import io.github.universalprogressions.nexus.model.MediaKind
+import io.github.universalprogressions.nexus.model.Ownership
+import io.github.universalprogressions.nexus.model.TagReview
+import io.github.universalprogressions.nexus.model.TagSource
+import io.github.universalprogressions.nexus.model.TagTargetKind
+import io.github.universalprogressions.nexus.model.Tagging
+import io.github.universalprogressions.nexus.model.Work
+import io.github.universalprogressions.nexus.model.WorkAssetRole
+import io.github.universalprogressions.nexus.model.WorkKind
+import io.github.universalprogressions.nexus.model.WorkLayout
+import io.github.universalprogressions.nexus.model.WorkSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * **恢复**：从磁盘重建 DB。
+ *
+ * 这是整个存储方案的收口 —— `docs/spec/storage-layout.md` §7.1。
+ * 设计前提是「路径 + sidecar 为权威，DB 是缓存」（ADR-AND-023），
+ * 所以 DB 丢了、App 卸载重装了、用户用别的工具挪过文件，都能从这里回来。
+ *
+ * ```
+ * 库根 → 遍历 → 识别 sidecar（*.json / .nexus.json）
+ *   ↓
+ * 按 sidecar 校验 files[] 的 size / sha256
+ *   ↓
+ * asset（sha256 去重）+ location（managed）
+ *   ↓
+ * work（site + work_id）+ 成员 + external_ref
+ *   ↓
+ * tags → tagging
+ * ```
+ *
+ * ## 它不做什么
+ *
+ * - **不删任何东西**。磁盘是权威，恢复只往 DB 里补。
+ * - **不猜 sidecar**。解析不了的文件当普通媒体处理，不中断整次恢复
+ *   （遍历陌生目录会遇到各种 json）。
+ * - **不恢复用户数据**。手动打的标签、collection、自定义排序不在 sidecar 里，
+ *   DB 丢了就是丢了（ADR-AND-017）。
+ */
+class LibraryRecovery(
+    private val database: NexusDatabase,
+    private val hasher: Hasher,
+    private val deviceId: String,
+    private val rootId: String,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+
+    /**
+     * 扫描一个库根并重建。
+     *
+     * @param verifyContent 是否校验 sha256。true 更可靠，但要把所有文件读一遍。
+     */
+    suspend fun recover(
+        root: File,
+        verifyContent: Boolean = true,
+        onProgress: (RecoveryProgress) -> Unit = {},
+    ): RecoveryResult = withContext(Dispatchers.IO) {
+        val started = clock()
+
+        if (!root.isDirectory) {
+            return@withContext RecoveryResult(
+                root = root,
+                worksRecovered = 0,
+                assetsLinked = 0,
+                unlistedFiles = emptyList(),
+                problems = listOf<RecoveryProblem>(RecoveryProblem.RootMissing(root.absolutePath)),
+                elapsedMillis = clock() - started,
+            )
+        }
+
+        val problems = mutableListOf<RecoveryProblem>()
+        val unlisted = mutableListOf<File>()
+        var worksRecovered = 0
+        var assetsLinked = 0
+
+        // ① 先收集所有 sidecar，并记住它们覆盖了哪些文件。
+        //    这样后面才知道哪些媒体文件是「没被任何 sidecar 列出的散装文件」。
+        val sidecars = mutableListOf<Pair<File, LibrarySidecar>>()
+        val claimed = mutableSetOf<String>()
+
+        LibraryRoot.siteDirs(root).forEach { siteDir ->
+            siteDir.walkTopDown()
+                .onEnter { dir -> dir == siteDir || !dir.name.startsWith(".") }
+                .filter { it.isFile && isSidecarName(it.name) }
+                .forEach { file ->
+                    val parsed = LibrarySidecar.decodeOrNull(
+                        runCatching { file.readText() }.getOrNull().orEmpty(),
+                    )
+                    if (parsed == null) {
+                        problems.add(RecoveryProblem.UnreadableSidecar(file.absolutePath))
+                        return@forEach
+                    }
+                    sidecars += file to parsed
+                    parsed.files.forEach { ref ->
+                        claimed += File(file.parentFile, ref.name).absolutePath
+                    }
+                }
+        }
+
+        onProgress(
+            RecoveryProgress(
+                sidecars = sidecars.size,
+                files = claimed.size,
+                phase = RecoveryProgress.Phase.Sidecars,
+            ),
+        )
+
+        // ② 逐个 sidecar 重建 work
+        sidecars.forEachIndexed { index, (sidecarFile, sidecar) ->
+            when (val outcome = recoverWork(sidecarFile, sidecar, verifyContent)) {
+                is WorkOutcome.Recovered -> {
+                    worksRecovered++
+                    assetsLinked += outcome.assets
+                    problems += outcome.problems
+                }
+
+                is WorkOutcome.Skipped -> {
+                    problems.add(outcome.reason)
+                    // 已经收集到的其他问题（如成员缺失、内容不符）一并报上去，
+                    // 否则用户只知道「这个 work 没恢复」，不知道原因。
+                    problems.addAll(outcome.problems)
+                }
+            }
+            onProgress(
+                RecoveryProgress(
+                    sidecars = sidecars.size,
+                    files = claimed.size,
+                    done = index + 1,
+                    phase = RecoveryProgress.Phase.Works,
+                ),
+            )
+        }
+
+        // ③ 没被任何 sidecar 列出的媒体文件 → 散装 asset。
+        //    它们是「托管目录里的孤儿」：可能是用户手动放进来的，
+        //    也可能是 sidecar 被删了。登记但标出来，交给 Doctor。
+        root.walkTopDown()
+            .onEnter { dir -> dir == root || !dir.name.startsWith(".") }
+            .filter { it.isFile && isMedia(it.name) && it.absolutePath !in claimed }
+            .forEach { file ->
+                val hash = runCatching { hasher.hash(file) }.getOrNull() ?: return@forEach
+                linkOrCreate(file, hash, clock())
+                assetsLinked++
+                unlisted += file
+            }
+
+        RecoveryResult(
+            root = root,
+            worksRecovered = worksRecovered,
+            assetsLinked = assetsLinked,
+            unlistedFiles = unlisted,
+            problems = problems,
+            elapsedMillis = clock() - started,
+        )
+    }
+
+    // ------------------------------------------------------------ 单个 work
+
+    private sealed interface WorkOutcome {
+        data class Recovered(val assets: Int, val problems: List<RecoveryProblem>) : WorkOutcome
+
+        /**
+         * 这个 work 没能恢复。
+         *
+         * @param problems 除了 [reason] 之外**已经收集到的**问题（如成员缺失、
+         *   内容不符）。不带出去的话，用户只会看到「没有文件」，看不到原因。
+         */
+        data class Skipped(
+            val reason: RecoveryProblem,
+            val problems: List<RecoveryProblem> = emptyList(),
+        ) : WorkOutcome
+    }
+
+    private suspend fun recoverWork(
+        sidecarFile: File,
+        sidecar: LibrarySidecar,
+        verifyContent: Boolean,
+    ): WorkOutcome {
+        val dir = sidecarFile.parentFile
+            ?: return WorkOutcome.Skipped(RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath))
+
+        val problems = mutableListOf<RecoveryProblem>()
+
+        // 先按 sidecar 的清单找出磁盘上存在的成员
+        val present = sidecar.files
+            .map { ref -> File(dir, ref.name) to ref }
+            .filter { (file, _) -> file.isFile }
+
+        val missing = sidecar.files.map { it.name }.toSet() -
+            present.map { it.second.name }.toSet()
+        missing.forEach { problems.add(RecoveryProblem.MissingMember(File(dir, it).absolutePath)) }
+
+        if (present.isEmpty()) {
+            return WorkOutcome.Skipped(
+                RecoveryProblem.WorkWithoutFiles(sidecarFile.absolutePath),
+                problems.toList(),
+            )
+        }
+
+        // 校验：sha256 对不上说明文件被替换过，不能算作同一个 asset
+        val verified = present.filter { (file, ref) ->
+            val ok = if (verifyContent && ref.sha256.isNotBlank()) {
+                runCatching { hasher.hash(file).toHex() }.getOrNull() == ref.sha256
+            } else {
+                ref.size == 0L || file.length() == ref.size
+            }
+            if (!ok) problems.add(RecoveryProblem.ContentMismatch(file.absolutePath, ref.sha256))
+            ok
+        }
+
+        if (verified.isEmpty()) {
+            // 已经收集的 problems（含 ContentMismatch）必须一起带出去，
+            // 否则用户只看到「没有文件」，看不到「为什么」 (踩过)。
+            return WorkOutcome.Skipped(
+                RecoveryProblem.WorkWithoutFiles(sidecarFile.absolutePath),
+                problems.toList(),
+            )
+        }
+
+        val now = clock()
+
+        // 哈希是 suspend 的，而 `inTransaction` 的 lambda 不是 ——
+        // 所以先在事务**外**把文件读成 hash，再一次性入库。
+        val hashedFiles = verified.mapNotNull { (file, _) ->
+            runCatching { hasher.hash(file) }.getOrNull()?.let { file to it }
+        }
+
+        if (hashedFiles.isEmpty()) {
+            return WorkOutcome.Skipped(
+                RecoveryProblem.WorkWithoutFiles(sidecarFile.absolutePath),
+                problems.toList(),
+            )
+        }
+
+        var linked = 0
+
+        database.inTransaction {
+            val assetIds = hashedFiles.map { (file, hash) ->
+                linkOrCreate(file, hash, now).also { linked++ }
+            }
+
+            if (assetIds.isEmpty()) return@inTransaction
+
+            // 同一来源已存在就复用 —— 重跑幂等
+            val existingWork = database.works.findBySource(sidecar.site, sidecar.workId)
+            val workId: Id = existingWork?.id ?: IdFactory.random()
+
+            if (existingWork == null) {
+                database.works.insert(
+                    Work(
+                        id = workId,
+                        title = sidecar.title.ifBlank { sidecar.workId },
+                        kind = WorkKind.Sequence,
+                        createdAt = sidecar.fetchedAt.takeIf { it > 0 } ?: now,
+                        source = WorkSource(site = sidecar.site, post = sidecar.workId),
+                        ownership = Ownership.Managed,
+                        // 形态看 sidecar 文件名：`.nexus.json` 只在多文件 work 的目录里
+                        layout = if (sidecarFile.name == LibraryPath.SIDECAR_FOLDER_NAME) {
+                            WorkLayout.Folder
+                        } else {
+                            WorkLayout.Flat
+                        },
+                        folderPath = dir.absolutePath,
+                        sidecarPath = sidecarFile.absolutePath,
+                    ),
+                )
+            }
+
+            assetIds.forEach { database.works.addAsset(workId, it, WorkAssetRole.Page) }
+
+            // external_ref：挂在第一张图上，page = 0 表示 work 级
+            database.externalRefs.upsert(
+                ExternalRef(
+                    site = sidecar.site,
+                    post = sidecar.workId,
+                    page = 0,
+                    assetId = assetIds.first(),
+                    url = sidecar.url,
+                    payload = LibrarySidecar.encode(sidecar),
+                    createdAt = now,
+                ),
+            )
+
+            // tags：只在词表里有的时候写，未知的跳过（importer.md §2.2）
+            sidecar.tags.forEach { tag ->
+                val entity = database.tags.resolve(tag.name) ?: return@forEach
+                database.taggings.upsert(
+                    Tagging(
+                        targetKind = TagTargetKind.Work,
+                        targetId = workId,
+                        tagId = entity.id,
+                        source = TagSource.Import,
+                        review = TagReview.Accepted,
+                        createdAt = now,
+                    ),
+                )
+            }
+        }
+
+        return WorkOutcome.Recovered(assets = linked, problems = problems)
+    }
+
+    // ------------------------------------------------------------ asset
+
+    /** 登记一个文件为 asset + location；已存在则只补 location。 */
+    private fun linkOrCreate(file: File, hash: ContentHash, now: Long): Id {
+        val asset = database.assets.findByHash(hash) ?: run {
+            val created = Asset(
+                id = IdFactory.random(),
+                contentHash = hash,
+                indexedAt = now,
+                byteSize = file.length(),
+                mediaKind = mediaKindOf(file.name),
+            )
+            database.assets.insert(created)
+            created
+        }
+
+        if (database.assets.findLocation(deviceId, file.absolutePath) == null) {
+            val hasPrimary = database.assets.locationsOf(asset.id).any { it.isPrimary }
+            database.assets.insertLocation(
+                AssetLocation(
+                    id = IdFactory.random(),
+                    assetId = asset.id,
+                    deviceId = deviceId,
+                    path = file.absolutePath,
+                    rootId = rootId,
+                    size = file.length(),
+                    mtimeSeconds = file.lastModified() / 1000L,
+                    kind = LocationKind.Managed,
+                    isPrimary = !hasPrimary,
+                    isMissing = false,
+                    lastSeenRun = 0L,
+                ),
+            )
+        }
+
+        return asset.id
+    }
+
+    // ------------------------------------------------------------ 命名/类型
+
+    private fun isSidecarName(name: String): Boolean =
+        name == LibraryPath.SIDECAR_FOLDER_NAME ||
+            (name.endsWith(".json", ignoreCase = true) && !name.startsWith("."))
+
+    private fun isMedia(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase() in MEDIA_EXTENSIONS
+
+    private fun mediaKindOf(name: String): MediaKind {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            in IMAGE_EXTENSIONS -> MediaKind.Image
+            in VIDEO_EXTENSIONS -> MediaKind.Video
+            in AUDIO_EXTENSIONS -> MediaKind.Audio
+            else -> MediaKind.Other
+        }
+    }
+
+    // ------------------------------------------------------------ 结果
+
+    data class RecoveryProgress(
+        val sidecars: Int,
+        val files: Int,
+        val done: Int = 0,
+        val phase: Phase = Phase.Sidecars,
+    ) {
+        enum class Phase { Sidecars, Works }
+    }
+
+    data class RecoveryResult(
+        val root: File,
+        val worksRecovered: Int,
+        val assetsLinked: Int,
+        /**
+         * 托管目录里**没被任何 sidecar 列出**的媒体文件。
+         *
+         * 不是错误，但值得让用户知道：可能是用户自己放进来的，
+         * 也可能是 sidecar 被删了。交给 Doctor 展示。
+         */
+        val unlistedFiles: List<File>,
+        val problems: List<RecoveryProblem>,
+        val elapsedMillis: Long,
+    )
+
+    companion object {
+        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif")
+        val VIDEO_EXTENSIONS = setOf("mp4", "webm", "mkv", "avi", "mov")
+        val AUDIO_EXTENSIONS = setOf("mp3", "flac", "ogg", "m4a", "wav")
+        val MEDIA_EXTENSIONS = IMAGE_EXTENSIONS + VIDEO_EXTENSIONS + AUDIO_EXTENSIONS
+    }
+}
+
+/**
+ * 恢复过程中的问题。**不抛异常** —— 一个坏文件不能杀死整次恢复。
+ *
+ * 放在顶层而不是嵌在 `LibraryRecovery` 里：
+ * [LibraryRecovery.RecoveryResult] 也要引用它，同级嵌套类之间
+ * 互相引用在 Kotlin 里会解析到错误的作用域（踩过）。
+ */
+sealed interface RecoveryProblem {
+    /** 库根不存在或不是目录。 */
+    data class RootMissing(val path: String) : RecoveryProblem
+
+    /** sidecar 读不出来或格式不认识。 */
+    data class UnreadableSidecar(val path: String) : RecoveryProblem
+
+    /** sidecar 里的成员一个都不在磁盘上。 */
+    data class WorkWithoutFiles(val path: String) : RecoveryProblem
+
+    /** sidecar 列出了这个成员，但磁盘上没有。 */
+    data class MissingMember(val path: String) : RecoveryProblem
+
+    /** 磁盘文件的 sha256 与 sidecar 不符 —— 内容被替换了。 */
+    data class ContentMismatch(
+        val path: String,
+        val expectedSha256: String,
+    ) : RecoveryProblem
+}

@@ -113,11 +113,24 @@
 - 代价：手动标签、作品、集合只存在 DB 里，重建会丢；是否做轻量 JSON 导出见 open-questions 13。
 - 状态：已定（2026-10-31）
 
-## ADR-AND-018 缩略图先用系统 API
+## ADR-AND-018 缩略图自己解码，不走系统 API
 
-- 决定：优先 `ThumbnailUtils` / `ContentResolver.loadThumbnail`，自己缓存到 app 目录；不引入 ffmpeg。
-- 理由：minSdk 30 可用；系统解码覆盖常见格式；省一个 native worker。
-- 状态：已定（2026-10-31）
+> 2026-11-01 修订：原文写的是「优先 `ThumbnailUtils` /
+> `ContentResolver.loadThumbnail`」，**与实际情况不符**。
+
+- 决定：缩略图用 `BitmapFactory` **两遍解码**（先 `inJustDecodeBounds` 读尺寸，
+  算 `inSampleSize`，再按采样率解码），不引入 ffmpeg、不用 Coil。
+- 理由：
+  - 库里的图在**真实路径**下，不是 `Uri` —— `ContentResolver` 那条路本来就不适用；
+  - 库根有 `.nomedia`，这些图**不在 MediaStore 里**，
+    `loadThumbnail` 根本没有对应的条目可用；
+  - 本地文件直接解码比走 `ContentProvider` 的 IPC 更快；
+  - 两遍解码让内存占用只与目标尺寸有关，与源图大小无关
+    （一张 1280×1800 的 RGBA_8888 是 9 MB，列表里几十格直接爆）。
+- 代价：不支持的视频/特殊格式需要另行处理（目前只处理图片）。
+  以后如果确实需要视频缩略图，可以单独用 `MediaMetadataRetriever`。
+- 实现：`app/.../library/Thumbnails.kt`（解码 + 两级缓存键）。
+- 状态：已定（2026-10-31，2026-11-01 修正描述）
 
 ## ADR-AND-019 不做应用内 WebView
 
@@ -169,3 +182,123 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
 
 **结论：ADR-AND-021 选型成立，可按 SQLDelight 推进 `core:database`。**
 验证代码保留在 `spike/sqldelight`，真实 schema 落地后可删除该模块。
+
+## ADR-AND-022 库根：用户 SAF 授权的目录
+
+> ⚠️ **已废弃（2026-11-01）** —— 被 ADR-AND-027 取代。
+> 理由：SAF 下无 `fsync`、无跨卷 `rename`、`Storage` 接口需另做一套 backend；
+> 且用户要手动选目录。真实路径 + `MANAGE_EXTERNAL_STORAGE` 开箱即用、语义完整，
+> 而「不上 Play」使全文件权限的渠道代价归零。
+> 子结论中**仍然有效**的部分：`.nomedia` 阻止 MediaStore 索引、数据放公共区域卸载不删、
+> 「路径 + sidecar 为权威」的前提。
+
+- ~~决定：库根 = 用户通过 `ACTION_OPEN_DOCUMENT_TREE` 授权并 `takePersistableUriPermission` 的目录树；根目录写 `.nomedia`；不再依赖 `MANAGE_EXTERNAL_STORAGE` 作为唯一前提。~~
+- 状态：**废弃**（2026-11-01）
+
+## ADR-AND-023 路径 + sidecar 为权威，DB 为缓存
+
+- 决定：managed 文件的「work 归属、成员清单、顺序」以**磁盘路径 + sidecar** 为唯一真相；DB 是索引与缓存，冲突时以文件系统为准并修正 DB。
+- 理由：DB 可损坏、可丢（卸载重装）；sidecar 随文件走，才能在没有 DB 的情况下恢复。
+- 约束：路径必须自解释；sidecar 与 work 内聚；禁止「同一路径含义取决于 DB」的设计。
+- 状态：已定（2026-11-01）；细则见 [spec/storage-layout.md](spec/storage-layout.md)
+
+## ADR-AND-024 Sidecar 粒度 = work 粒度
+
+- 决定：一个 work 恰好一份 sidecar。单文件 work → 与图同名的 `{work_id}.json`；多文件 work → work 目录内的 `.nexus.json`。不做「目录级聚合 sidecar」。
+- 理由：一对一可独立恢复、无并发读-改-写冲突；sidecar 粒度与 work 粒度对齐后，「一个 work = 一份 sidecar」这条规则无例外。
+- 状态：已定（2026-11-01）
+
+## ADR-AND-025 托管布局按「文件数」分流
+
+- 决定：work 有多个文件 → 独占目录；只有一个文件 → 与同级文件平铺。
+- 理由：仅「多文件建目录」自然避免目录爆炸；单文件 work 再多也只平铺、不产生子目录；同时避免「组图混在散图里」。
+- 状态：已定（2026-11-01）
+
+> ⚠️ **部分废弃（2026-11-01）**：本条原带的「成员文件名用稳定 ID + 顺序写 sidecar `order`」
+> 已被 **ADR-AND-028** 推翻（改为文件名原样保留、顺序靠文件名）。
+> **「按文件数分流建目录」的部分仍有效。**
+
+## ADR-AND-029 归属与形态是两个维度
+
+- 决定：`Work` 拆成两个独立字段：
+  - `ownership` = `original` / `managed` —— **决定能不能删文件**；
+  - `layout` = `flat` / `folder` —— **决定删哪些路径**。
+- 理由：原 `WorkLayout` 枚举（`folder_per_work` / `flat_with_sidecar` / `indexed_only`）
+  把两个正交概念塑进一个维度，导致「用户指定的目录」无法表达成「就地的目录」，
+  只能被当成「可以删目录」。
+- 影响：`work` 表新增 `ownership` 列，`layout` 的取值改为 `flat` / `folder`；
+  现有库由 `SchemaGuard` 检测结构变化后重建。
+- 附带修正：`WorkDeleter` 判断「目录里有外来文件」时未把 `.nexus.json` 算入自有文件，
+  导致托管作品永远删不掉。现按 `sidecarPath` 计入。
+- 状态：已定（2026-11-01）
+
+## ADR-AND-026 导入不托管，用户显式「整理」才进布局
+
+- 决定：用户手动指认 + 提交来源 URL → 拉元数据 → 就地索引（original，sidecar 只在 DB）。用户在应用里点「整理」才 copy-first 写入 managed 布局；目标冲突报错不覆盖；可撤销回原位。
+- 理由：尊重用户文件原位置；避免误导入后难以反悔；「可恢复」的保证只针对已托管的文件，代价可控。
+- 状态：已定（2026-11-01）
+
+## ADR-AND-027 真实路径 + 全文件权限；目录只含 ID，文件名原样
+
+- 决定：
+  - 存储访问用 **真实路径 + `MANAGE_EXTERNAL_STORAGE`**（回到 ADR-AND-004），不用 SAF、不用 `MediaStore` 写入；
+  - 库根默认 `Environment.getExternalStorageDirectory()/Nexus`，首次启动直接创建，允许额外 SD/OTG 根；
+  - 库根放一个 `.nomedia`；
+  - **目录名只允许站点固定词与稳定 ID**（`[a-z0-9_-]` 与 `/`），作者名/标题/标签**一律不进目录**；
+  - **文件名原样保留**，Nexus 不做常规重命名（顺序见 ADR-AND-028）；
+  - **只删除 Nexus 自己写入的文件，以及用户在「整理」流程中显式确认过的源文件**。
+- 理由：
+  - 真实路径让 `core-storage.md` 的 `FileStorage` / `fsync` / 跨卷 `rename` 结论原样成立，`Storage` 接口不用重做；
+  - 目录只含 ID 让「非法字符」和「作者改名需搬目录」两个问题**整体消失**：改名只改 sidecar 的 `artist.name`，磁盘零操作；
+  - 文件名原样保留避免“我们为什么要改名”的无谓争议，同时不会因站点文件名差异而需要维护命名规则。
+  - 全文件权限在 Google Play 受限，但本项目不上 Play（ADR-AND-009/020），代价归零。
+- 代价：用户在系统设置里手动开启一次；OEM 可能在系统更新后重置，启动时必须重新检查。
+- 影响：ADR-AND-022 **废弃**；ADR-AND-004 **恢复有效**；open-questions 18（`SafStorage`）消解。
+- 细则：见 [spec/storage-layout.md](spec/storage-layout.md) §2 / §3.6 / §4.4 / §4.6。
+- 状态：已定（2026-11-01）
+
+## ADR-AND-028 文件名原样保留，顺序靠文件名
+
+- 决定：
+  - managed 的**成员文件名一律保留下载时的原名**，Nexus 不做常规重命名；不写 `sanitizeFileName()`；
+  - **sidecar 不存 `order` 字段**；work 内顺序回到 [works.md](spec/works.md) §6 / [data-model.md](spec/data-model.md) §5 的原结论：**由文件名自然排序推导**；
+  - **唯一例外：Danbooru pool** 加 `{num:04}_{post_id}_{原文件名}.{ext}` 前缀，因为它的原名不含顺序（`__artist_name_danbooru_123.jpg`）；`num` 来自 `/pools/{id}.json` 的 `post_ids` 数组下标（站点权威）；
+  - 撞名 **比 sha256 判定**：相同 → 幂等不写、只补 location；不同 → 回退 `{work_id}.{ext}`；极少数无法创建文件时做最小转义并报 Doctor。
+- 理由：文件名已能表达顺序时，再存一份 `order` 就是冗余、就需要与磁盘同步、sidecar 就不再轻量可手改；外部工具改顺序 = 改文件名前缀，同样无需实现自己的协议。
+- 影响：ADR-AND-025 中「成员文件名用稳定 ID + 顺序写 `order`」的部分**废弃**；「按文件数分流建目录」的部分**继续有效**。
+- 补充事实：**Danbooru pool 是平的，不存在「父 pool」**；pool 的成员与顺序均由 `/pools/{id}.json` 的 `post_ids` 给出，`/posts.json?tags=ordpool:{id}` 也保证顺序。
+- 状态：已定（2026-11-01）
+
+## ADR-AND-030 Danbooru 按 hash 离散存放，不用目录表达关系
+
+- 决定：
+  - Danbooru 的图存 `danbooru/{sha256[0:2]}/{sha256[2:4]}/{sha256}.{ext}`
+    与 `{sha256}.json`（**两级 hash 分桶**，65536 个桶）；
+  - **关系（parent/child/siblings/pool）只存在 sidecar 与 DB 中，不存在路径里**；
+  - **sidecar 粒度跟着数据源走**：nhentai 一个 gallery 一份；
+    **danbooru 一个 post 一份**；
+  - **Danbooru 的 work 是逻辑分组，不映射到磁盘目录**；
+  - 一次导入拉**整棵 parent/child 树，不设节点上限**。
+- 理由：
+  - 一个 post 可属多个 pool（实测 20 个，13 个 series），目录周不住；
+  - 关系是**动态的**（parent/child 随时可被编辑），目录一旦建成就固化了；
+  - “单独导入放 `artists/`，作为某组成员时放组目录”会导致**同一张图两个位置**；
+  - hash 存放天然去重，且一张图只有一个路径。
+- 代价：**DB 丢失时 work 需从 sidecar 关系推导重建**。
+  work 的稳定标识用 **根 post 的 ID**（`danbooru:root:{id}`），
+  所以只要根不变，重建得到的是同一个 work。
+  真正的风险是**根变了**（例如系列被整体挂到新的合集帖下）。
+- 影响：ADR-AND-028 里「Danbooru pool 加 `0001_` 前缀」**废弃**（不再按 pool 建目录）；
+  ADR-AND-025 的「按文件数分流」**仅适用于 nhentai / pixiv**。
+- 状态：已定（2026-11-01）
+
+## ADR-AND-031 查看器：上下翻页切换 siblings
+
+- 决定：Danbooru 的 parent/child 树在查看器里用**两个正交手势轴**表达：
+  - **左右滑** → 翻页（parent → child，**有先后顺序**）；
+  - **上下滑** → 切换当前 post 的 **siblings**（同一 `parent_id`，**并列**）。
+- 理由：Danbooru 的关系本身就是两个维度（纵向有序、横向无序），
+  手势方向与之对应最直观，且不用弹小图列表打断阅读。
+- 约束：**无 siblings 时不露出手势**（否则滑了没反应会让人困惑）。
+  不做 RTL；不做双页并排。
+- 状态：已定（2026-11-01）

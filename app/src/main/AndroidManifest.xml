@@ -13,6 +13,23 @@
     <!-- 拉取 nhentai 元数据需要联网 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!--
+        悬浮窗：让用户在其他应用里也能快速检查剪贴板里的链接。
+
+        ## 为什么是 SYSTEM_ALERT_WINDOW
+
+        需要“显示在其他应用上层”。这是敏感权限，用户必须在系统设置里
+        手动开启（`Settings.ACTION_MANAGE_OVERLAY_PERMISSION`）。
+        所以悬浮窗默认**关闭**，由用户在设置里主动开启。
+
+        ## 为什么没有前台服务
+
+        悬浮窗只需要一个 Service 持有 WindowManager，不需要
+        foregroundServiceType（那个是给“用户在感知的持续任务”用的）。
+        普通 Service 在被系统回收后会由用户重新开启悬浮窗。
+    -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -22,10 +39,19 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Nexus">
+        <!--
+            MainActivity。
+
+            `launchMode="singleTop"`：
+            悬浮窗会带着 EXTRA_OPEN_DANBOORU_URL 启动它。如果应用已在栈顶，
+            应该**复用**现有实例（走 onNewIntent），而不是堆一个新的 ——
+            否则用户返回时会看到两个库列表。
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.Nexus"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -34,6 +60,35 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+            悬浮窗服务。
+
+            `exported="false"`：只有本应用能启停。
+            `stopWithTask="false"`：用户从最近任务里划掉应用时
+            悬浮窗不应该跟着消失（那正是它存在的意义）。
+        -->
+        <service
+            android:name=".overlay.OverlayService"
+            android:exported="false"
+            android:stopWithTask="false" />
+
+        <!--
+            剪贴板检查 Activity。
+
+            看似多此一举（悬浮窗不能直接读吗？）—— 不能。
+            Android 10+ 只允许「有焦点的应用」读剪贴板，而
+            TYPE_APPLICATION_OVERLAY 窗口**不算有焦点**。
+            所以点悬浮球时启动它，借它的前台身份读剪贴板。
+
+            透明主题 + 不进最近任务，让它看起来像一个浮层而不是新页面。
+        -->
+        <activity
+            android:name=".overlay.ClipboardCheckActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@style/Theme.Nexus.Transparent" />
     </application>
 
 </manifest>

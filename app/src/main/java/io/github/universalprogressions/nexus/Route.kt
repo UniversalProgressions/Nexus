@@ -27,16 +27,37 @@ sealed interface Route {
 
     data class Detail(val workId: String) : Route
 
-    data class Viewer(val page: Int) : Route
+    /**
+     * 大图查看器。
+     *
+     * @param workId 看的是哪个作品。
+     *   **带上它是为了解耦**：以前依赖「进 Viewer 之前肯定已经
+     *   `openWork()` 过」，从库列表直接跳进来时这个前提不成立。
+     * @param page 起始页（0-based）。
+     */
+    data class Viewer(val workId: String, val page: Int) : Route
 
     data object Import : Route
+
+    /**
+     * Danbooru 导入：贴链接 → 拉整棵关系树 → 下载。
+     *
+     * @param presetUrl 预填的链接。从悬浮窗进来时会带上剪贴板里的 URL，
+     *   用户不用再粘一次。
+     */
+    data class DanbooruImport(val presetUrl: String = "") : Route
+
+    /** 存储管理：库根、整理、恢复。 */
+    data object Storage : Route
 
     /** 编码成字符串，供 `rememberSaveable` 存。 */
     fun encode(): String = when (this) {
         is Library -> "library:${tagFilters.joinToString(TAG_SEPARATOR)}"
         is Detail -> "detail:$workId"
-        is Viewer -> "viewer:$page"
+        is Viewer -> "viewer:$workId:$page"
         Import -> "import"
+        is DanbooruImport -> "danbooru-import:$presetUrl"
+        Storage -> "storage"
     }
 
     companion object {
@@ -52,6 +73,12 @@ sealed interface Route {
         /** 从字符串还原。无法识别时返回 null，调用方决定回退到哪。 */
         fun decode(text: String): Route? = when {
             text == "import" -> Import
+            // 格式：danbooru-import:{url}。url 可能为空（从库列表进入）。
+            // 只取第一个冒号之后的所有内容，因为 URL 里本来就有 `https:`。
+            text.startsWith("danbooru-import:") ->
+                DanbooruImport(text.removePrefix("danbooru-import:"))
+            text == "danbooru-import" -> DanbooruImport()
+            text == "storage" -> Storage
             text.startsWith("library:") -> Library(
                 text.removePrefix("library:")
                     .split(TAG_SEPARATOR)
@@ -60,9 +87,17 @@ sealed interface Route {
             text.startsWith("detail:") -> text.removePrefix("detail:")
                 .takeIf { it.isNotBlank() }
                 ?.let(::Detail)
-            text.startsWith("viewer:") -> text.removePrefix("viewer:")
-                .toIntOrNull()
-                ?.let(::Viewer)
+            text.startsWith("viewer:") -> {
+                // 格式：viewer:{workId}:{page}
+                // workId 是 UUID 字符串（不含冒号），所以 split 是安全的。
+                val rest = text.removePrefix("viewer:")
+                val sep = rest.lastIndexOf(':')
+                if (sep <= 0) null else {
+                    val workId = rest.substring(0, sep)
+                    rest.substring(sep + 1).toIntOrNull()
+                        ?.let { Viewer(workId, it) }
+                }
+            }
             else -> null
         }
     }

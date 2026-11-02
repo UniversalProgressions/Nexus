@@ -9,12 +9,15 @@ import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.MediaKind
+import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.Tagging
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkAssetRole
+import io.github.universalprogressions.nexus.model.WorkLayout
+import io.github.universalprogressions.nexus.model.WorkSource
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.nhentai.NhentaiSidecar
 import kotlinx.coroutines.Dispatchers
@@ -105,12 +108,27 @@ class GalleryImporter(
 
         database.inTransaction {
             // ── 2. Work（先建，后面 tagging 要挂在它上面）────────────────
+            //
+            // **归属 = Original，形态 = Folder**：
+            // - 用户指定的是自己已有的目录，我们只登记，**没资格删文件**；
+            // - 一本漫画的图片都在同一个目录里，形态自然是 folder。
+            //
+            // 这两个值以前被塞进一个枚举（folder_per_work），
+            // 拆开后才能表达「就地的目录」这种组合。
             database.works.insert(
                 Work(
                     id = workId,
                     title = sidecar.displayTitle,
                     kind = WorkKind.Sequence,
                     createdAt = now,
+                    source = WorkSource(
+                        site = NhentaiSidecar.SITE,
+                        post = sidecar.galleryId.toString(),
+                    ),
+                    ownership = Ownership.Original,
+                    layout = WorkLayout.Folder,
+                    folderPath = folder.absolutePath,
+                    sidecarPath = sidecarFile.absolutePath,
                 ),
             )
 
@@ -234,28 +252,7 @@ class GalleryImporter(
         /** 视为图片的扩展名。与 `DirectoryBrowser.IMAGE_EXTENSIONS` 保持一致。 */
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif")
 
-        /**
-         * 自然排序：文件名里的数字按数值比较。
-         *
-         * `2.jpg` < `10.jpg` < `100.jpg`。
-         * 没有数字的文件按名字排在后面。
-         */
-        val NATURAL_ORDER: Comparator<File> = Comparator { a, b ->
-            val na = leadingNumber(a.name)
-            val nb = leadingNumber(b.name)
-            when {
-                na != null && nb != null -> {
-                    val cmp = na.compareTo(nb)
-                    if (cmp != 0) cmp else a.name.compareTo(b.name)
-                }
-                na != null -> -1
-                nb != null -> 1
-                else -> a.name.compareTo(b.name)
-            }
-        }
-
-        /** 取文件名里第一段数字。没有则返回 null。 */
-        internal fun leadingNumber(name: String): Long? =
-            Regex("""\d+""").find(name)?.value?.toLongOrNull()
+        // NATURAL_ORDER / leadingNumber 在包顶层（NaturalOrder.kt）——
+        // 整理器也要用同一份，不能各写一份，否则顺序规则会漂移。
     }
 }

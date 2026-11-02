@@ -1,61 +1,91 @@
--- 作品、成员、DAG 边、集合。
-
-CREATE TABLE work (
-    id          BLOB    NOT NULL PRIMARY KEY,
-    title       TEXT    NOT NULL,
-    work_kind   TEXT    NOT NULL DEFAULT 'standalone',
-    created_at  INTEGER NOT NULL
-) WITHOUT ROWID;
-
--- DAG 边。复合主键防止重复边；WITHOUT ROWID 让边表更紧凑。
-CREATE TABLE work_edge (
-    parent_id     BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
-    child_id      BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
-    position_hint INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (parent_id, child_id)
-) WITHOUT ROWID;
-
-CREATE INDEX work_edge_child ON work_edge(child_id);
-
-CREATE TABLE work_asset (
-    work_id  BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
-    asset_id BLOB NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
-    role     TEXT NOT NULL DEFAULT 'page',
-    PRIMARY KEY (work_id, asset_id, role)
-) WITHOUT ROWID;
-
-CREATE INDEX work_asset_asset ON work_asset(asset_id);
-
-CREATE TABLE collection (
-    id             BLOB    NOT NULL PRIMARY KEY,
-    name           TEXT    NOT NULL,
-    cover_asset_id BLOB    REFERENCES asset(id) ON DELETE SET NULL,
-    created_at     INTEGER NOT NULL
-) WITHOUT ROWID;
-
-CREATE TABLE collection_member (
-    collection_id BLOB    NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
-    member_kind   TEXT    NOT NULL,
-    member_id     BLOB    NOT NULL,
-    added_at      INTEGER NOT NULL,
-    PRIMARY KEY (collection_id, member_kind, member_id)
-) WITHOUT ROWID;
-
-CREATE INDEX collection_member_target ON collection_member(member_kind, member_id);
-
--- ------------------------------------------------------------------ queries
+-- 作品、成员、DAG 边、集合的查询。
+--
+-- 表结构在 migrations/1.sqm —— 本文件只放查询。
+--
+-- **两个独立的维度**（见 core:model 的 Ownership / WorkLayout）：
+--   ownership = original | managed   ← 能不能删文件
+--   layout    = flat     | folder    ← 文件怎么摆
 
 insertWork:
-INSERT INTO work(id, title, work_kind, created_at) VALUES (?, ?, ?, ?);
+INSERT INTO work(id, title, work_kind, created_at, source_site, source_post,
+                 ownership, layout, folder_path, sidecar_path)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+/** 按来源查 work。用于「同一 gallery 已导入过」的去重判断。 */
+selectWorkBySource:
+SELECT * FROM work WHERE source_site = ? AND source_post = ?;
+
+/**
+ * 删除 work 时要知道它拥有哪些目录。
+ * 仅 `folder` 形态的 work 有值。
+ */
+selectWorkFolder:
+SELECT folder_path FROM work WHERE id = ?;
+
+/**
+ * 只删 work 行本身。
+ *
+ * `work_asset` 与 `work_edge` 有 `ON DELETE CASCADE`，成员关系会跟着走。
+ * **location 不会** —— asset 可能还被别的 work 引用，由调用方决定要不要清。
+ */
+deleteWork:
+DELETE FROM work WHERE id = ?;
 
 selectWorkById:
 SELECT * FROM work WHERE id = ?;
+
+/**
+ * 把 work 迁到新归属/新路径 —— 「整理」成功后调用（storage-layout.md §6）。
+ *
+ * 只动归属与位置，**不动 title / kind / source**：整理不改变作品是什么。
+ */
+updateWorkPlacement:
+UPDATE work
+SET ownership = ?, layout = ?, folder_path = ?, sidecar_path = ?
+WHERE id = ?;
 
 countWorks:
 SELECT COUNT(*) FROM work;
 
 insertWorkAsset:
 INSERT OR IGNORE INTO work_asset(work_id, asset_id, role) VALUES (?, ?, ?);
+
+-- ---------------------------------------------------------------- DAG 边
+
+/**
+ * 建一条父子边。
+ *
+ * `INSERT OR IGNORE`：重复导入同一棵树时幂等，不报主键冲突。
+ * 防环不在这里做 —— 写入方（`DanbooruTreeImporter`）保证树形结构无环。
+ */
+insertWorkEdge:
+INSERT OR IGNORE INTO work_edge(parent_id, child_id, position_hint) VALUES (?, ?, ?);
+
+/** 直接子节点，按 position_hint 再按 id 排序。 */
+selectChildWorks:
+SELECT child_id FROM work_edge
+WHERE parent_id = ?
+ORDER BY position_hint, child_id;
+
+/** 直接父节点。理论上最多一个（单亲），但表允许 DAG，所以返回列表。 */
+selectParentWorks:
+SELECT parent_id FROM work_edge WHERE child_id = ?;
+
+/**
+ * 同一父下的**孪生（siblings）** —— 除自己以外的兄弟。
+ *
+ * 见 docs/spec/gallerydl.md §13.2：孪生不单独存，由父子关系推导。
+ */
+selectSiblingWorks:
+SELECT e2.child_id
+FROM work_edge AS e1
+JOIN work_edge AS e2 ON e1.parent_id = e2.parent_id
+WHERE e1.child_id = ? AND e2.child_id <> ?
+ORDER BY e2.child_id;
+
+/** 删掉指向某个 work 的所有边（重导时用）。 */
+deleteEdgesOf:
+DELETE FROM work_edge WHERE parent_id = ? OR child_id = ?;
 
 selectAssetsForWork:
 SELECT * FROM work_asset WHERE work_id = ? ORDER BY role;
@@ -70,7 +100,7 @@ SELECT DISTINCT work_id FROM work_asset WHERE asset_id = ?;
  * 库列表：每个 work 一行，带封面路径和成员数。
  *
  * 封面 = 第一个成员的 primary 路径。用子查询而不是 join +
- * GROUP BY，因为 SQLite 对“每组取一行”支持得不好（无窗口函数时）。
+ * GROUP BY，因为 SQLite 对「每组取一行」支持得不好（无窗口函数时）。
  */
 selectWorkSummaries:
 SELECT
@@ -78,6 +108,12 @@ SELECT
     w.title         AS title,
     w.work_kind     AS work_kind,
     w.created_at    AS created_at,
+    w.source_site   AS source_site,
+    w.source_post   AS source_post,
+    w.ownership     AS ownership,
+    w.layout        AS layout,
+    w.folder_path   AS folder_path,
+    w.sidecar_path  AS sidecar_path,
     COUNT(wa.asset_id) AS member_count,
     -- 封面：第一个成员的 primary 路径。
     -- 用 LEFT JOIN 而不是标量子查询 —— SQLDelight 对子查询列的可空性推断
@@ -86,8 +122,8 @@ SELECT
     -- 来源 gallery。external_ref 挂在第一张图上（page = 0）。
     -- 用于「同一 gallery 被导入多次」的提示 —— 不做自动去重，
     -- 但要让用户看得出这是同一本。
-    MIN(er.post) AS source_post,
-    MIN(er.site) AS source_site
+    MIN(er.post) AS source_post_,
+    MIN(er.site) AS source_site_
 FROM work AS w
 LEFT JOIN work_asset AS wa ON wa.work_id = w.id
 LEFT JOIN asset_location AS l ON l.asset_id = wa.asset_id AND l.is_primary = 1
@@ -107,9 +143,6 @@ FROM work_asset AS wa
 JOIN external_ref AS er ON er.asset_id = wa.asset_id AND er.page = 0
 WHERE er.site = ? AND er.post = ?;
 
-countAllWorks:
-SELECT COUNT(*) FROM work;
-
 /** work 上所有可搜索的标签，带分类。 */
 selectWorkTags:
 SELECT t.id, t.name, t.category, t.post_count
@@ -123,7 +156,18 @@ ORDER BY t.category, t.name;
  *
  * 按优先取 primary 路径；一个 asset 可能没有 primary（全部 missing），
  * 此时退回任意一个未缺失的 location。两者都没有则为 NULL，
- * 界面显示“文件不可用”。
+ * 界面显示「文件不可用」。
+ *
+ * ## 关于顺序
+ *
+ * SQL 里只能按 `role` + `path` **粗排**：
+ *
+ * - **不能** 按 `asset_id` —— 那是随机 UUID，排出来是随机顺序（以前就是这么错）。
+ * - `path` 的字典序并不等于页序（`10.jpg` 会排在 `2.jpg` 前面），
+ *   所以真正的页序在 `WorkRepository.members()` 里用自然排序再排一遍。
+ *
+ * 这里按路径排是为了让 SQL 结果本身尽量接近正确顺序
+ * （也方便直接在 db 工具里查看）。
  */
 selectWorkMembers:
 SELECT
@@ -140,4 +184,4 @@ SELECT
 FROM work_asset AS wa
 JOIN asset AS a ON a.id = wa.asset_id
 WHERE wa.work_id = ?
-ORDER BY wa.role, wa.asset_id;
+ORDER BY wa.role, path, wa.asset_id;
