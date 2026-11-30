@@ -30,6 +30,21 @@
 --   ownership = original | managed     ← 能不能删文件
 --   layout    = flat     | folder      ← 文件怎么摆
 
+-- ⚠️ 重建型迁移会丢掉词表 —— 真实事故（2026-11-30）
+--
+-- 预编译库 `nexus-preset.db`（12.7 万条 tag）只在**库文件不存在**时整体拷入。
+-- 而这里把 `tag` / `tag_alias` DROP 掉重建，于是**迁移过的库永久没有词表**。
+--
+-- 症状完全静默：应用照常启动、作品照常显示，只是
+-- `DanbooruPostImporter` 里 `tags.resolve(name)` 全部返回 null，
+-- 标签被一条条跳过 —— 标签筛选 / 补全 / 计数全都在空转。
+-- 真机上就是这么坏的（`tag` 表只剩一条测试夹具，`tagging` 一条都没有）。
+--
+-- **以后任何重建型迁移都必须自己把词表带回来**：
+-- 在 DROP 之前把 `tag` / `tag_alias` 拷进临时表，建表后再拷回；
+-- 或者让 `PresetDatabase` 检测到 `meta.tag_vocabulary_version` 缺失时重装一次。
+-- 判定信号就是那个 meta 键：预编译库写它，迁移不会。
+
 -- 先清空旧结构（全新库时这些都是 no-op）。
 -- 顺序：先删引用方，再删被引用方。
 DROP VIEW IF EXISTS accepted_tagging;

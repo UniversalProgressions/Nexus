@@ -136,7 +136,25 @@
 
 - 决定：至少现在不做应用内 WebView 浏览；URL 入口用 Share sheet / ACTION_VIEW。
 - 理由：原生 Compose 已够；WebView 没有复用价值，且增加安全面。
-- 状态：已定（2026-10-31）
+- 状态：已定（2026-10-31），**2026-11-30 收窄**（见下）
+
+### 补记（2026-11-30）：WebView 允许用于「采集入口」
+
+- 决定：新增**一个**独立页面 `Route.Collect`，用 WebView 渲染**第三方**站点，
+  用途仅限「浏览中把内容收进库」。
+  **它不承担应用主 UI，不复用网页作为应用界面**——本 ADR 的原理由继续成立。
+- 为什么要例外：`Share sheet` 只能拿到 URL，拿不到**页面上下文**；
+  而用户的真实流程是「逛着逛着看到想要的，直接收」。每次复制再粘贴不是小摩擦，
+  是采集流程的主要摩擦。
+- 边界（都是硬约束）：
+  - **不引入 JS bridge**：不对第三方页面 `addJavascriptInterface`；
+    脚本只通过 `evaluateJavascript` 注入、结果通过轮询取回。
+  - `allowFileAccess = false`、`allowContentAccess = false`、
+    `mixedContentMode = NEVER_ALLOW`。
+  - **不做书签 / 历史 / 多标签**；会话模型只允许 1 个（留了扩展位，见 `CollectUiState`）。
+- 明确不做：把 WebView 当作应用主 UI、用网页替代 Compose 界面、
+  应用内 WebView 承载我们自己的页面。
+- 状态：已定（2026-11-30）
 
 ## ADR-AND-020 分发以 GitHub Releases 为主
 
@@ -277,20 +295,34 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
   - **关系（parent/child/siblings/pool）只存在 sidecar 与 DB 中，不存在路径里**；
   - **sidecar 粒度跟着数据源走**：nhentai 一个 gallery 一份；
     **danbooru 一个 post 一份**；
-  - **Danbooru 的 work 是逻辑分组，不映射到磁盘目录**；
+  - **一个 post 一个 work**，work 不映射到磁盘目录（`gallerydl.md` §13.2）；
   - 一次导入拉**整棵 parent/child 树，不设节点上限**。
 - 理由：
   - 一个 post 可属多个 pool（实测 20 个，13 个 series），目录周不住；
   - 关系是**动态的**（parent/child 随时可被编辑），目录一旦建成就固化了；
   - “单独导入放 `artists/`，作为某组成员时放组目录”会导致**同一张图两个位置**；
   - hash 存放天然去重，且一张图只有一个路径。
-- 代价：**DB 丢失时 work 需从 sidecar 关系推导重建**。
-  work 的稳定标识用 **根 post 的 ID**（`danbooru:root:{id}`），
-  所以只要根不变，重建得到的是同一个 work。
-  真正的风险是**根变了**（例如系列被整体挂到新的合集帖下）。
+- 代价：**DB 丢失时 work 与关系需从 sidecar 推导重建**（已实现，2026-11-30）。
+  work 的稳定标识是 **(site, post_id)**；关系用 `work_edge` 表达 ——
+  不用目录，也不用「根 post」当身份。
 - 影响：ADR-AND-028 里「Danbooru pool 加 `0001_` 前缀」**废弃**（不再按 pool 建目录）；
   ADR-AND-025 的「按文件数分流」**仅适用于 nhentai / pixiv**。
-- 状态：已定（2026-11-01）
+- 状态：已定（2026-11-01）；**2026-11-30 更正 work 身份**（见下）
+
+### 更正（2026-11-30）：work 身份不是「根 post」
+
+原文写的是「work 的稳定标识用**根 post 的 ID**（`danbooru:root:{id}`）」。
+**与实现不符，已作废。**
+
+`DanbooruTreeImporter` 从落地起就是「一个 post 一个 work」，
+幂等键为 `source = (danbooru, post_id)`；`LibraryRecovery` 现在按同一套约定恢复
+（每个 post 一个 work + 按 `parent_id` 连 `work_edge`）。
+
+如果恢复改用根做身份，恢复完再导入同一棵树会**再建一批 work**，库就重了 ——
+所以以实现为准。
+
+代价：「一棵树」在库里不是单一实体，而是若干 work 加边。
+要看整棵树就遍历 `work_edge`，**不能假设「一个 work 就是一个系列」**。
 
 ## ADR-AND-031 查看器：上下翻页切换 siblings
 

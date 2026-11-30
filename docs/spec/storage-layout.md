@@ -329,7 +329,8 @@ Windows 保留名（`CON`/`PRN`/`NUL`/`COM1`…）、或超长日文；且**可�
 
 - nhentai 的 gallery **就是一个完整作品**，成员是它的页 —— 一份 sidecar 描述整个作品；
 - danbooru 的**每个 post 都是独立实体**（自己的 `post_id`、tags、rating），
-  而 work 是**从关系推导出来的**（§7.1.2），不应该有自己独立的 sidecar。
+  一个 post 就是一个 work；而「一棵树」的归组是**从关系推导出来的**（§7.1.2），
+  所以 work 不需要有自己独立的 sidecar —— post 的那一份就是它的。
 
 > [!IMPORTANT]
 > 这不违背 §0 的「sidecar 与 work 内聚」原则 —— 只是「内聚的对象」按数据源定义。
@@ -675,17 +676,28 @@ pool 目录内的文件名自带 `{num:04}_` 前缀，因此**仅凭文件名就
 | 有 `.nexus.json` 但 `kind ≠ pool` | 嵌套 work（如 danbooru 多图 post） |
 | 无 sidecar | 不是托管 work，按散图处置 |
 
-### 7.1.2 Danbooru：work 从关系推导（DB 丢失时）
+### 7.1.2 Danbooru：每个 post 一个 work，关系用边表达（DB 丢失时）
 
-Danbooru 的 work **不在路径里**（ADR-AND-030），所以恢复时得**推导**：
+Danbooru 的 work **不在路径里**（ADR-AND-030），所以恢复时得**从 sidecar 推导**：
 
 ```
 1. 遍历 danbooru/**/*.json → 每个 sidecar 是一个 post
 2. 每个 post → 一个 asset（按 sha256）+ 一个 location
-3. 按 sidecar 的 parent_id 建树
-4. 每棵树的根 → 一个 work；成员按树的结构建 work_asset
+3. 每个 post → 一个 work（source = (danbooru, post_id)）
+4. 按 sidecar 的 parent_id 连 work_edge（父 → 子）
 5. 同一 parent 下的多个孩子 = siblings（无顺序）
 ```
+
+> [!IMPORTANT]
+> **本节曾写作「每棵树的根 → 一个 work」，2026-11-30 更正。**
+>
+> 原方案想让「一棵树」成为一个 work、用 `danbooru:root:{id}` 做身份。
+> 但 `DanbooruTreeImporter` 从落地起就是「一个 post 一个 work」，
+> 幂等键是 `(danbooru, post_id)`。恢复若改用根做身份，恢复完再导入同一棵树
+> 会**再建一批 work**，库就重了 —— 所以**以实现为准**。
+>
+> 结果：「一棵树」不是单一实体，而是若干 work + 边；
+> 查看器里的「整棵树」靠遍历 `work_edge` 得出。
 
 **sidecar 必须包含的字段**（否则无法重建 work）：
 
@@ -696,39 +708,38 @@ Danbooru 的 work **不在路径里**（ADR-AND-030），所以恢复时得**推
   "parent_id": "12175617",     // ★ 关系的唯一来源
   "has_children": true,        // 提示性，用于早期判断
   "sha256": "abc123…",
+  "file": "abc123….jpg",       // 图片文件名；恢复时靠它在同目录找到文件
   "url": "…",
   "tags": [...],
   "fetched_at": …
 }
 ```
 
-**work 的稳定身份 = 根 post 的 ID。**
+**work 的稳定身份 = `(danbooru, post_id)`。**
 
 每个 post 都有自己的 `post_id`（与 nhentai 的 `gallery_id` 一样稳定），
-但 **work 本身（那棵树）没有 ID** —— 所以用根做锚点：
+work 就是这个 post 本身，不需要额外锚点：
 
 ```
-work 的稳定标识 = "danbooru:root:{root_post_id}"
+source_site = "danbooru"
+source_post = "12201102"
 ```
 
-只要根不变，重建就得到同一个 work。这让 Danbooru 的恢复与 nhentai 一样可靠。
+这也是**导入时的幂等键** —— 恢复与导入必须用同一套，否则同一棵树会有两份 work。
 
-> [!WARNING]
-> **真正的风险是根变了**：比如某系列被整体挂到一个新的合集帖下面，
-> 原来的根变成了中间节点。这时重建会把整棵树认作一个新 work，
-> 旧 work（以旧根为 ID）就成了孤儿。
->
-> 这属于关系编辑，不是常态，且数据本身没丢（图都在，sidecar 里的
-> `parent_id` 也是最新的）。只是需要一个「重新归组」动作，代价可控。
+> [!NOTE]
+> 因为身份是 post 自己的 id，**不存在「根变了导致 work 变孤儿」的问题**：
+> 关系变了只是边变了，work 还是那个 work。
+> 早先文档担心的那种情况，在当前模型下不会发生。
 
-**用户手动改的标题**：work 的标题在重建时会丢（因为树没有自己的属性）；
+**用户手动改的标题**：work 的标题在重建时会丢（它是从 tags 拼出来的、不入 sidecar）；
 但每个 post 的 `post_id` 不变，所以 **tag 不会丢**（从 sidecar 恢复）。
 
 **孤儿 post**（`parent_id` 指向一个不在本地的 post）怎么处理：
 
 - **不报错**。那是正常的：用户可能只导入了子树的一部分；
-- 把这个 post 当作一棵新树的根；
-- 但在 sidecar 里保留 `parent_id` 原值，以后导入到那个父时可以接上。
+- 它自己就是一个 work，只是没有父边；
+- sidecar 里保留 `parent_id` 原值，以后导入到那个父时边会自动补上。
 
 ### 7.2 冲突裁决
 
