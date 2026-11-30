@@ -28,10 +28,16 @@ import kotlin.time.Duration.Companion.minutes
  * https://danbooru.donmai.us/posts/12177412?q=parent%3A12175617
  * ```
  *
- * 手动跑：
+ * ## 它不在默认的 `test` 里
+ *
+ * 一次约 50 秒，还依赖外网与特定帖子存在 —— 放进默认测试会让每次改代码都多等一分钟。
+ * 单独跑（模块及其依赖没变时会被 Gradle 判 UP-TO-DATE，零耗时）：
+ *
  * ```
- * ./gradlew :core:importer:test --tests "*DanbooruEndToEndTest*"
+ * ./gradlew :core:importer:networkTest
  * ```
+ *
+ * 强制重跑加 `--rerun-tasks`。
  */
 class DanbooruEndToEndTest {
 
@@ -61,8 +67,8 @@ class DanbooruEndToEndTest {
      *
      * 正常情况这个测试 20–40 秒就结束，5 分钟只在真的卡住时才会命中。
      *
-     * > 如果需要完全确定性的 `./gradlew test`，应当把它从默认测试任务里
-     * > 排除、改为手动/定时执行 —— 那是另一个决定，先不擅自改。
+     * > 它**已经**从默认 `test` 任务里排除（见 `core/importer/build.gradle.kts`），
+     * > 改用 `./gradlew :core:importer:networkTest` 单独跑。
      */
     @Test
     fun `full pipeline fetch tree download write db`() = runTest(timeout = 5.minutes) {
