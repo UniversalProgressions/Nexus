@@ -90,6 +90,7 @@ class LibraryRecovery(
         // ① 先收集所有 sidecar，并记住它们覆盖了哪些文件。
         //    这样后面才知道哪些媒体文件是「没被任何 sidecar 列出的散装文件」。
         val sidecars = mutableListOf<Pair<File, LibrarySidecar>>()
+        val danbooruPosts = mutableListOf<Pair<File, DanbooruPostSidecar>>()
         val claimed = mutableSetOf<String>()
 
         LibraryRoot.siteDirs(root).forEach { siteDir ->
@@ -97,9 +98,23 @@ class LibraryRecovery(
                 .onEnter { dir -> dir == siteDir || !dir.name.startsWith(".") }
                 .filter { it.isFile && isSidecarName(it.name) }
                 .forEach { file ->
-                    val parsed = LibrarySidecar.decodeOrNull(
-                        runCatching { file.readText() }.getOrNull().orEmpty(),
-                    )
+                    val text = runCatching { file.readText() }.getOrNull().orEmpty()
+
+                    // **按数据源分派**，不能只认一种格式：
+                    //   danbooru → 一个 post 一份（post_id / parent_id）
+                    //   nhentai / 托管 → 一个 work 一份（work_id / files[]）
+                    // 两个格式的必需字段互不重叠（一个要 post_id，一个要 work_id），
+                    // 所以按这个顺序尝试不会互相误判。
+                    val post = DanbooruPostSidecar.decodeOrNull(text)
+                    if (post != null) {
+                        danbooruPosts += file to post
+                        if (post.file.isNotBlank()) {
+                            claimed += File(file.parentFile, post.file).absolutePath
+                        }
+                        return@forEach
+                    }
+
+                    val parsed = LibrarySidecar.decodeOrNull(text)
                     if (parsed == null) {
                         problems.add(RecoveryProblem.UnreadableSidecar(file.absolutePath))
                         return@forEach
@@ -113,11 +128,30 @@ class LibraryRecovery(
 
         onProgress(
             RecoveryProgress(
-                sidecars = sidecars.size,
+                sidecars = sidecars.size + danbooruPosts.size,
                 files = claimed.size,
                 phase = RecoveryProgress.Phase.Sidecars,
             ),
         )
+
+        // ② danbooru：post 级 sidecar → 每个 post 一个 work，按 parent_id 连边。
+        //
+        // 必须在 library sidecar 之前跑完：连边需要所有 work 都已存在。
+        val danbooru = recoverDanbooruPosts(danbooruPosts, verifyContent)
+        worksRecovered += danbooru.works
+        assetsLinked += danbooru.assets
+        problems += danbooru.problems
+
+        if (danbooruPosts.isNotEmpty()) {
+            onProgress(
+                RecoveryProgress(
+                    sidecars = sidecars.size + danbooruPosts.size,
+                    files = claimed.size,
+                    done = danbooruPosts.size,
+                    phase = RecoveryProgress.Phase.Works,
+                ),
+            )
+        }
 
         // ② 逐个 sidecar 重建 work
         sidecars.forEachIndexed { index, (sidecarFile, sidecar) ->
@@ -166,6 +200,164 @@ class LibraryRecovery(
             problems = problems,
             elapsedMillis = clock() - started,
         )
+    }
+
+    // ------------------------------------------------------------ danbooru
+
+    /**
+     * danbooru 的恢复：**一 post 一 work**，关系靠 `parent_id` 重建。
+     *
+     * ## 为什么必须和导入保持一致
+     *
+     * [DanbooruTreeImporter] 用 `source = (danbooru, post_id)` 作为幂等键。
+     * 恢复如果改用「根 post 做 work 身份」，那么恢复完再导入同一棵树时
+     * 会**再建一批新 work**，库就重了。所以这里跟随实现。
+     *
+     * > 注意：`storage-layout.md` §7.1.2 与 ADR-AND-030 写的是
+     * > 「每棵树的根 → 一个 work」，与实现（每个 post 一个 work + `work_edge`）
+     * > 不一致。以**实现**为准，文档待修。
+     *
+     * 见 `docs/spec/storage-layout.md` §7.1.2 的步骤 1–5。
+     */
+    private suspend fun recoverDanbooruPosts(
+        posts: List<Pair<File, DanbooruPostSidecar>>,
+        verifyContent: Boolean,
+    ): DanbooruOutcome {
+        if (posts.isEmpty()) return DanbooruOutcome(0, 0, emptyList())
+
+        val problems = mutableListOf<RecoveryProblem>()
+        val now = clock()
+
+        // 哈希是 suspend 的，而事务不是 —— 先在事务外把文件读成 hash。
+        val resolved = posts.mapNotNull { (sidecarFile, post) ->
+            val image = post.file
+                .takeIf { it.isNotBlank() }
+                ?.let { File(sidecarFile.parentFile, it) }
+
+            if (image == null || !image.isFile) {
+                problems += RecoveryProblem.MissingMember(
+                    image?.absolutePath ?: sidecarFile.absolutePath,
+                )
+                return@mapNotNull null
+            }
+
+            val hash = runCatching { hasher.hash(image) }.getOrNull()
+            if (hash == null) {
+                problems += RecoveryProblem.MissingMember(image.absolutePath)
+                return@mapNotNull null
+            }
+
+            // sha256 对不上说明文件被换过，不能算作同一个 asset
+            if (verifyContent && post.sha256.isNotBlank() && hash.toHex() != post.sha256) {
+                problems += RecoveryProblem.ContentMismatch(image.absolutePath, post.sha256)
+                return@mapNotNull null
+            }
+
+            ResolvedPost(post, sidecarFile, image, hash)
+        }
+
+        var linked = 0
+        val workIdByPost = HashMap<Long, Id>(resolved.size)
+
+        database.inTransaction {
+            resolved.forEach { item ->
+                val post = item.sidecar
+                val assetId = linkOrCreate(item.image, item.hash, now).also { linked++ }
+
+                val existing = database.works.findBySource(SITE_DANBOORU, post.postId.toString())
+                val workId = existing?.id ?: run {
+                    val id = IdFactory.random()
+                    database.works.insert(
+                        Work(
+                            id = id,
+                            title = danbooruTitleOf(post),
+                            kind = WorkKind.Standalone,
+                            createdAt = post.fetchedAt.takeIf { it > 0 } ?: now,
+                            source = WorkSource(SITE_DANBOORU, post.postId.toString()),
+                            // 和导入一致：**不托管**（ADR-AND-026）。
+                            // 用户点「整理」之后才会变成 Managed + LibrarySidecar。
+                            ownership = Ownership.Original,
+                            layout = WorkLayout.Flat,
+                            sidecarPath = item.sidecarFile.absolutePath,
+                        ),
+                    )
+                    id
+                }
+
+                workIdByPost[post.postId] = workId
+                database.works.addAsset(workId, assetId, WorkAssetRole.Page)
+
+                database.externalRefs.upsert(
+                    ExternalRef(
+                        site = SITE_DANBOORU,
+                        post = post.postId.toString(),
+                        page = 0,
+                        assetId = assetId,
+                        url = post.url,
+                        payload = DanbooruPostSidecar.encode(post),
+                        createdAt = now,
+                    ),
+                )
+
+                // 标签：只在词表里有的时候写，未知的跳过（importer.md §2.2）
+                post.tags.forEach { tag ->
+                    val entity = database.tags.resolve(tag.name) ?: return@forEach
+                    database.taggings.upsert(
+                        Tagging(
+                            targetKind = TagTargetKind.Work,
+                            targetId = workId,
+                            tagId = entity.id,
+                            source = TagSource.Import,
+                            review = TagReview.Accepted,
+                            createdAt = now,
+                        ),
+                    )
+                }
+            }
+
+            // 连边要等所有 work 都建好 —— 父帖的 sidecar 可能排在子帖后面。
+            resolved.forEach { item ->
+                val parentPostId = item.sidecar.parentId ?: return@forEach
+                val parentWork = workIdByPost[parentPostId] ?: return@forEach
+                val childWork = workIdByPost[item.sidecar.postId] ?: return@forEach
+                database.works.addEdge(parentWork, childWork)
+            }
+        }
+
+        // 计数口径与 nhentai 那条路径一致：**处理成功**的 work 数，
+        // 不管它是新建的还是复用的 —— 重跑恢复时不该显示「恢复了 0 个」。
+        return DanbooruOutcome(resolved.size, linked, problems)
+    }
+
+    /** 校验通过、可以入库的一条 post。 */
+    private data class ResolvedPost(
+        val sidecar: DanbooruPostSidecar,
+        val sidecarFile: File,
+        val image: File,
+        val hash: ContentHash,
+    )
+
+    private data class DanbooruOutcome(
+        val works: Int,
+        val assets: Int,
+        val problems: List<RecoveryProblem>,
+    )
+
+    /**
+     * danbooru 的 work 标题：优先「版权 · 画师」，与 [DanbooruTreeImporter] 一致。
+     *
+     * danbooru 的 post 本来就没有标题字段，这是站点性质，不是我们漏了。
+     */
+    private fun danbooruTitleOf(post: DanbooruPostSidecar): String {
+        val artist = post.tags.firstOrNull { it.category == "artist" }?.name
+        val copyright = post.tags.firstOrNull { it.category == "copyright" }?.name
+        return when {
+            artist != null && copyright != null -> "$copyright · $artist"
+            artist != null -> artist
+            copyright != null -> copyright
+            post.title.isNotBlank() -> post.title
+            else -> "post ${post.postId}"
+        }
     }
 
     // ------------------------------------------------------------ 单个 work
@@ -398,6 +590,9 @@ class LibraryRecovery(
     )
 
     companion object {
+        /** 与 [DanbooruPostSidecar.SITE] 一致；`work.source` 用的就是这个字符串。 */
+        private const val SITE_DANBOORU = "danbooru"
+
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif")
         val VIDEO_EXTENSIONS = setOf("mp4", "webm", "mkv", "avi", "mov")
         val AUDIO_EXTENSIONS = setOf("mp3", "flac", "ogg", "m4a", "wav")

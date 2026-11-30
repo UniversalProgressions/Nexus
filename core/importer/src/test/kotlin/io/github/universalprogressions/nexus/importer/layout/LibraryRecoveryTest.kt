@@ -6,6 +6,7 @@ import io.github.universalprogressions.nexus.hashing.Hasher
 import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.Ownership
+import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.WorkLayout
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import kotlinx.coroutines.test.runTest
@@ -308,7 +309,227 @@ class LibraryRecoveryTest {
         assertEquals(1, database.assets.count())
     }
 
+    // ------------------------------------------------------------ danbooru（post 级 sidecar）
+
+    @Test
+    fun `recovers a danbooru post from its post-level sidecar`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val dir = File(root, "danbooru/52/65").apply { mkdirs() }
+        val image = file(dir, "5265958887.jpg", "danbooru-image")
+        val hash = RealHasher().hex(image.readBytes()).toHex()
+
+        writePostSidecar(
+            dir,
+            hash,
+            DanbooruPostSidecar(
+                postId = 12201100,
+                title = "blue_archive · akita_hika",
+                url = "https://danbooru.donmai.us/posts/12201100",
+                sha256 = hash,
+                size = image.length(),
+                file = image.name,
+            ),
+        )
+
+        val result = recovery.recover(root)
+
+        assertEquals(1, result.worksRecovered)
+        assertEquals(1, result.assetsLinked)
+        assertTrue("不该再有无法解析的 sidecar：${result.problems}", result.problems.isEmpty())
+
+        // 身份与导入一致：source = (danbooru, post_id)
+        val work = database.works.findBySource("danbooru", "12201100")
+        assertNotNull(work)
+        assertEquals("blue_archive · akita_hika", work!!.title)
+        // 恢复出来的 danbooru work 是 original/flat，和导入时一致
+        assertEquals(Ownership.Original, work.ownership)
+        assertEquals(WorkLayout.Flat, work.layout)
+        assertEquals(1, database.works.members(work.id).size)
+    }
+
+    @Test
+    fun `重建 parent 与 child 的边`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val dir = File(root, "danbooru/aa/bb").apply { mkdirs() }
+        val parentImage = file(dir, "parent.jpg", "parent-bytes")
+        val childImage = file(dir, "child.jpg", "child-bytes")
+        val parentHash = RealHasher().hex(parentImage.readBytes()).toHex()
+        val childHash = RealHasher().hex(childImage.readBytes()).toHex()
+
+        writePostSidecar(
+            dir,
+            parentHash,
+            DanbooruPostSidecar(
+                postId = 1,
+                sha256 = parentHash,
+                file = parentImage.name,
+            ),
+        )
+        // 子帖的 sidecar 故意写在父帖之后：连边必须等所有 work 都建好
+        writePostSidecar(
+            dir,
+            childHash,
+            DanbooruPostSidecar(
+                postId = 2,
+                parentId = 1,
+                sha256 = childHash,
+                file = childImage.name,
+            ),
+        )
+
+        val result = recovery.recover(root)
+
+        assertEquals(2, result.worksRecovered)
+        val parent = database.works.findBySource("danbooru", "1")!!
+        val child = database.works.findBySource("danbooru", "2")!!
+        assertEquals(listOf(child.id), database.works.childrenOf(parent.id))
+        assertEquals(listOf(parent.id), database.works.parentsOf(child.id))
+    }
+
+    @Test
+    fun `post 的标签写进 tagging，词表里没有的跳过`() = runTest {
+        // 词表里只放 1girl
+        database.db.tagQueries.insertTagIfAbsent(ByteArray(16) { 7 }, "1girl", "general", 0L, 0L)
+
+        val root = tmp.newFolder("Nexus")
+        val dir = File(root, "danbooru/cc/dd").apply { mkdirs() }
+        val image = file(dir, "tagged.jpg", "tagged")
+        val hash = RealHasher().hex(image.readBytes()).toHex()
+
+        writePostSidecar(
+            dir,
+            hash,
+            DanbooruPostSidecar(
+                postId = 9,
+                sha256 = hash,
+                file = image.name,
+                tags = listOf(
+                    DanbooruPostSidecar.Tag("1girl", "general"),
+                    DanbooruPostSidecar.Tag("not_in_vocabulary", "general"),
+                ),
+            ),
+        )
+
+        recovery.recover(root)
+
+        val work = database.works.findBySource("danbooru", "9")!!
+        val taggings = database.taggings.forTarget(TagTargetKind.Work, work.id)
+        assertEquals("只写词表里有的那个标签", 1, taggings.size)
+    }
+
+    @Test
+    fun `sha256 不符的 post 不建 work`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val dir = File(root, "danbooru/ee/ff").apply { mkdirs() }
+        val image = file(dir, "replaced.jpg", "actual-content")
+
+        writePostSidecar(
+            dir,
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            DanbooruPostSidecar(
+                postId = 5,
+                sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                file = image.name,
+            ),
+        )
+
+        val result = recovery.recover(root)
+
+        assertEquals(0, result.worksRecovered)
+        assertNull(database.works.findBySource("danbooru", "5"))
+        assertTrue(
+            "内容被替换必须报出来：${result.problems}",
+            result.problems.any { it is RecoveryProblem.ContentMismatch },
+        )
+    }
+
+    @Test
+    fun `图片缺失的 post 记一条缺失问题`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val dir = File(root, "danbooru/11/22").apply { mkdirs() }
+
+        writePostSidecar(
+            dir,
+            "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd",
+            DanbooruPostSidecar(
+                postId = 6,
+                sha256 = "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd",
+                file = "gone.jpg",
+            ),
+        )
+
+        val result = recovery.recover(root)
+
+        assertEquals(0, result.worksRecovered)
+        assertTrue(
+            "成员缺失必须报出来：${result.problems}",
+            result.problems.any { it is RecoveryProblem.MissingMember },
+        )
+    }
+
+    @Test
+    fun `danbooru 与 library sidecar 共存时各走各的`() = runTest {
+        val root = tmp.newFolder("Nexus")
+
+        // ① danbooru post
+        val danbooruDir = File(root, "danbooru/33/44").apply { mkdirs() }
+        val postImage = file(danbooruDir, "post.jpg", "post-bytes")
+        val postHash = RealHasher().hex(postImage.readBytes()).toHex()
+        writePostSidecar(
+            danbooruDir,
+            postHash,
+            DanbooruPostSidecar(postId = 77, sha256 = postHash, file = postImage.name),
+        )
+
+        // ② nhentai 的 work 级 sidecar
+        val workDir = File(root, "nhentai/555").apply { mkdirs() }
+        val page = file(workDir, "01.jpg", "page-bytes")
+        writeSidecar(
+            workDir,
+            LibraryPath.SIDECAR_FOLDER_NAME,
+            LibrarySidecar(
+                site = "nhentai",
+                workId = "555",
+                kind = "gallery",
+                files = listOf(ref(page)),
+            ),
+        )
+
+        val result = recovery.recover(root)
+
+        assertEquals("两种格式各恢复一个 work", 2, result.worksRecovered)
+        assertTrue("不该有解析失败：${result.problems}", result.problems.isEmpty())
+        assertNotNull(database.works.findBySource("danbooru", "77"))
+        assertNotNull(database.works.findBySource("nhentai", "555"))
+    }
+
+    @Test
+    fun `重跑恢复仍然报告作品数，且不重复建 work`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val dir = File(root, "danbooru/77/88").apply { mkdirs() }
+        val image = file(dir, "twice.jpg", "twice-bytes")
+        val hash = RealHasher().hex(image.readBytes()).toHex()
+        writePostSidecar(
+            dir,
+            hash,
+            DanbooruPostSidecar(postId = 88, sha256 = hash, file = image.name),
+        )
+
+        val first = recovery.recover(root)
+        assertEquals(1, first.worksRecovered)
+
+        // 第二次：work 已存在、会被复用，但**仍然算恢复成功了 1 个**。
+        // 早期实现只统计「新建」，重跑时报告会显示「恢复了 0 个」，误导用户以为没生效。
+        val second = recovery.recover(root)
+        assertEquals("重跑不该显示 0 个", 1, second.worksRecovered)
+        assertEquals("不能因为重跑多建一个 work", 1, database.works.summaries().size)
+    }
+
     // ------------------------------------------------------------ helpers
+
+    private fun writePostSidecar(dir: File, sha: String, post: DanbooruPostSidecar) {
+        File(dir, "$sha.json").writeText(DanbooruPostSidecar.encode(post))
+    }
 
     private fun emptyDatabase(): NexusDatabase {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)

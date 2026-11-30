@@ -90,6 +90,10 @@ object AppGraph {
                     targetDir = app.filesDir,
                 )
 
+                // 迁移可能把词表 DROP 掉了（见 VocabularyInstaller）。
+                // 必须在 driver 创建**之前**修：它要独占库文件做 ATTACH。
+                repairVocabularyIfNeeded(app, dbFile)
+
                 // driver 会自动根据 user_version 跑 `.sqm` 迁移，
                 // 不需要我们手动调度，也不需要再记录什么指纹。
                 val driver = AndroidSqliteDriver(
@@ -103,8 +107,27 @@ object AppGraph {
         }
     }
 
-    /** 导入器：需要 device / root 标识，目前用固定值。 */
-    fun importer(context: Context): GalleryImporter {
+    /**
+     * 词表自愈（见 [VocabularyInstaller]）。
+     *
+     * 只在版本标记缺失时执行一次；补完写回标记，之后每次启动只是一条 SELECT。
+     * 失败时保持原状并留待下次重试 —— 不因为补词表失败而让整个应用起不来。
+     */
+    private fun repairVocabularyIfNeeded(app: Context, dbFile: File) {
+        if (!VocabularyInstaller.needsRepair(dbFile)) return
+
+        // ATTACH 只认文件路径；assets 是流，先落到缓存（补完即删）。
+        val presetCopy = File(app.cacheDir, "nexus-preset-repair.db")
+        runCatching {
+            app.assets.open(PresetDatabase.ASSET_NAME).use { input ->
+                presetCopy.outputStream().use { output -> input.copyTo(output) }
+            }
+            VocabularyInstaller.repair(dbFile, presetCopy)
+        }
+        presetCopy.delete()
+    }
+
+    /** 导入器：需要 device / root 标识，目前用固定值。 */    fun importer(context: Context): GalleryImporter {
         importer?.let { return it }
 
         return synchronized(this) {
