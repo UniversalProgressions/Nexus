@@ -18,6 +18,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.Properties
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * **联网端到端测试** —— 真实拉树 + 真实下载 + 真实落盘 + 写 DB。
@@ -47,8 +48,24 @@ class DanbooruEndToEndTest {
         minIntervalMillis = 1_000,
     )
 
+    /**
+     * ## 为什么超时给到 5 分钟
+     *
+     * 这是**真实联网**的端到端测试：拉整棵关系树（多次 API 调用）
+     * + 逐张下载图片 + 落盘 + 写库。而 [client] 里有 1 秒节流
+     * （`minIntervalMillis`），光请求间隔就够可观了。
+     *
+     * `runTest` 默认只等 60 秒 —— 全部模块一起跑、机器负载高的时候会
+     * 报 `UncompletedCoroutinesError: After waiting for 1m`（实测过：
+     * 单独跑必过，跑全量时偶发）。这不是逻辑错，是超时太紧。
+     *
+     * 正常情况这个测试 20–40 秒就结束，5 分钟只在真的卡住时才会命中。
+     *
+     * > 如果需要完全确定性的 `./gradlew test`，应当把它从默认测试任务里
+     * > 排除、改为手动/定时执行 —— 那是另一个决定，先不擅自改。
+     */
     @Test
-    fun `full pipeline fetch tree download write db`() = runTest {
+    fun `full pipeline fetch tree download write db`() = runTest(timeout = 5.minutes) {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
         driver.execute(null, "PRAGMA foreign_keys = ON", 0)
         val database = NexusDatabase(driver)
