@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.universalprogressions.nexus.collect.CollectUrl
 import io.github.universalprogressions.nexus.ui.theme.NexusTheme
 
 /**
@@ -61,10 +62,27 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readLaunchIntent(intent: android.content.Intent?): LaunchIntent? {
-        val url = intent?.getStringExtra(EXTRA_OPEN_DANBOORU_URL)
+        if (intent == null) return null
+
+        // ① 悬浮窗入口：它已经做过链接分析并把结论展示给用户了，
+        //    点「打开应用」等于确认，所以直接进导入页，不再多绕一屏。
+        intent.getStringExtra(EXTRA_OPEN_DANBOORU_URL)
             ?.takeIf { it.isNotBlank() }
-            ?: return null
-        return LaunchIntent.OpenDanbooruImport(url)
+            ?.let { return LaunchIntent.OpenDanbooruImport(it) }
+
+        // ② 分享 / 外部打开：这是「我看到了一个东西」的入口，没有任何前置
+        //    确认，所以进采集页——让用户先看见页面，再决定要不要收。
+        val inbound = when (intent.action) {
+            android.content.Intent.ACTION_SEND ->
+                intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
+
+            android.content.Intent.ACTION_VIEW -> intent.dataString
+
+            else -> null
+        } ?: return null
+
+        val url = CollectUrl.extractUrl(inbound) ?: return null
+        return LaunchIntent.OpenCollect(url)
     }
 
     companion object {
@@ -86,6 +104,14 @@ class MainActivity : ComponentActivity() {
  * `NexusAppRoot` 里的 `when` 会提醒你处理完整。
  */
 sealed interface LaunchIntent {
-    /** 带链接直接进 Danbooru 导入页。 */
+    /** 带链接直接进 Danbooru 导入页。用于悬浮窗（已确认过的入口）。 */
     data class OpenDanbooruImport(val url: String) : LaunchIntent
+
+    /**
+     * 带链接进采集页。
+     *
+     * 用于分享面板与 `ACTION_VIEW`：这两个入口没有任何前置确认，
+     * 直接下载属于替用户做决定，所以先让他看见页面。
+     */
+    data class OpenCollect(val url: String) : LaunchIntent
 }

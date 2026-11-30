@@ -55,6 +55,8 @@ fun ImportScreen(
     vm: ImportViewModel,
     /** 导入完成后回库列表。 */
     onFinished: () -> Unit = {},
+    /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
+    bottomBar: @Composable () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -81,6 +83,7 @@ fun ImportScreen(
                 },
             )
         },
+        bottomBar = bottomBar,
     ) { innerPadding ->
         Column(
             modifier = Modifier

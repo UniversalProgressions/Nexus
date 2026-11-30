@@ -40,6 +40,15 @@ sealed interface Route {
     data object Import : Route
 
     /**
+     * 导入首页：先选「本地文件夹登记」还是「Danbooru 链接导入」。
+     *
+     * 两条流程差别太大（一个选目录 + 贴链接，一个贴链接 + 拉整棵树），
+     * 合成一个界面只会让所有字段可选、所有分支都要判空；但作为**底部导航
+     * 的一个入口**，它们应该是同一件事——所以中间加这一层，只做分流。
+     */
+    data object ImportHome : Route
+
+    /**
      * Danbooru 导入：贴链接 → 拉整棵关系树 → 下载。
      *
      * @param presetUrl 预填的链接。从悬浮窗进来时会带上剪贴板里的 URL，
@@ -50,14 +59,29 @@ sealed interface Route {
     /** 存储管理：库根、整理、恢复。 */
     data object Storage : Route
 
+    /**
+     * 采集入口：在应用内浏览第三方站点，把内容收进库。
+     *
+     * ## 为什么要有它
+     *
+     * Share sheet 只能拿到 URL，拿不到页面上下文；而用户真实流程是
+     * 「逛着看到想要的，直接收」。这是 ADR-AND-019 补记里那个**唯一**的
+     * WebView 例外，见 `docs/decisions.md`。
+     *
+     * @param presetUrl 预填的网址（从分享/悬浮窗进来）。空串表示让用户自己输。
+     */
+    data class Collect(val presetUrl: String = "") : Route
+
     /** 编码成字符串，供 `rememberSaveable` 存。 */
     fun encode(): String = when (this) {
         is Library -> "library:${tagFilters.joinToString(TAG_SEPARATOR)}"
         is Detail -> "detail:$workId"
         is Viewer -> "viewer:$workId:$page"
         Import -> "import"
+        ImportHome -> "import-home"
         is DanbooruImport -> "danbooru-import:$presetUrl"
         Storage -> "storage"
+        is Collect -> "collect:$presetUrl"
     }
 
     companion object {
@@ -73,12 +97,17 @@ sealed interface Route {
         /** 从字符串还原。无法识别时返回 null，调用方决定回退到哪。 */
         fun decode(text: String): Route? = when {
             text == "import" -> Import
+            text == "import-home" -> ImportHome
             // 格式：danbooru-import:{url}。url 可能为空（从库列表进入）。
             // 只取第一个冒号之后的所有内容，因为 URL 里本来就有 `https:`。
             text.startsWith("danbooru-import:") ->
                 DanbooruImport(text.removePrefix("danbooru-import:"))
             text == "danbooru-import" -> DanbooruImport()
             text == "storage" -> Storage
+            // 与 danbooru-import 同理：URL 里带冒号，只截掉前缀。
+            text.startsWith("collect:") ->
+                Collect(text.removePrefix("collect:"))
+            text == "collect" -> Collect()
             text.startsWith("library:") -> Library(
                 text.removePrefix("library:")
                     .split(TAG_SEPARATOR)

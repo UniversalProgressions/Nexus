@@ -59,6 +59,44 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!--
+                分享面板（ACTION_SEND text/plain）。
+
+                任何应用里的「分享」都会把我们列进去。收到文本后由
+                `MainActivity.readLaunchIntent` 从文本里挖出第一个链接，
+                再进采集页——让用户先看见页面，而不是替他把东西下了。
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+
+            <!--
+                外部「打开链接」（ACTION_VIEW）。
+
+                **只登记 danbooru 的域名。** 如果登记 `http`/`https` 但不限定
+                host，Nexus 会出现在所有链接的「打开方式」里 —— 那是在冒充浏览器，
+                用户每次点链接都会被问一次，非常烦人。
+
+                这里登记的域名与 `LinkAnalyzer.DANBOORU_SUFFIXES` 对应；
+                以后支持新站点时两处要一起改。
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="danbooru.donmai.us" />
+                <data android:host="danbooru.donmai.moe" />
+                <data android:host="safebooru.donmai.us" />
+            </intent-filter>
         </activity>
 
         <!--

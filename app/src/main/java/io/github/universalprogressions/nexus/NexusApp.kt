@@ -1,5 +1,6 @@
 package io.github.universalprogressions.nexus
 
+import android.os.Environment
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -16,6 +17,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.universalprogressions.nexus.collect.CollectScreen
 import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.DanbooruPostImporter
@@ -23,6 +25,7 @@ import io.github.universalprogressions.nexus.importer.DanbooruTreeImporter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importflow.DanbooruImportScreen
 import io.github.universalprogressions.nexus.importflow.DanbooruImportViewModel
+import io.github.universalprogressions.nexus.importflow.ImportHomeScreen
 import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
 import io.github.universalprogressions.nexus.library.LibraryScreen
@@ -36,6 +39,11 @@ import io.github.universalprogressions.nexus.selfcheck.SelfCheckScreen
 import io.github.universalprogressions.nexus.selfcheck.SelfCheckViewModel
 import io.github.universalprogressions.nexus.storage.StorageScreen
 import io.github.universalprogressions.nexus.storage.StorageViewModel
+import io.github.universalprogressions.nexus.ui.AppBottomBar
+import io.github.universalprogressions.nexus.ui.AppTab
+import io.github.universalprogressions.nexus.ui.route
+import io.github.universalprogressions.nexus.ui.statusOf
+import io.github.universalprogressions.nexus.ui.tabOf
 
 /**
  * 应用根。
@@ -83,6 +91,11 @@ fun NexusAppRoot(
                 onLaunchHandled()
             }
 
+            is LaunchIntent.OpenCollect -> {
+                stack = stack.push(Route.Collect(launchIntent.url))
+                onLaunchHandled()
+            }
+
             null -> Unit
         }
     }
@@ -98,6 +111,34 @@ fun NexusAppRoot(
     // 统一的返回处理：先看栈能不能退，退不了才交还给系统。
     BackHandler(enabled = stack.canGoBack) {
         stack.pop()?.let { stack = it }
+    }
+
+    // ── 底部导航 ─────────────────────────────────────────────
+    //
+    // 标签页是**横向**的：切过去不叠栈，而是重置成「库 + 目标页」。
+    // 这样从任何标签页返回都回到库，而不是退回到上一个标签。
+    val currentTab = tabOf(stack.current)
+    val onSelectTab: (AppTab) -> Unit = { tab ->
+        val base = stack.entries.firstOrNull() as? Route.Library ?: Route.Library()
+        val target = tab.route()
+        stack = if (target == null) {
+            RouteStack(listOf(base))
+        } else {
+            RouteStack(listOf(base, target))
+        }
+    }
+    val bottomStatus = remember(stack.current) {
+        val root = AppGraph.libraryRoot(context)
+        statusOf(
+            // TODO: 服务层与任务队列落地后，这里换成真实的活动任务数
+            //  （下载中 + 做种中）。现在没有 job 队列，编不出来就是 0。
+            backgroundTasks = 0,
+            hasAllFilesPermission = Environment.isExternalStorageManager(),
+            freeBytes = runCatching { root.usableSpace }.getOrDefault(0L),
+        )
+    }
+    val bottomBar: @Composable () -> Unit = {
+        AppBottomBar(current = currentTab, onSelect = onSelectTab, status = bottomStatus)
     }
 
     when (val current = stack.current) {
@@ -123,8 +164,7 @@ fun NexusAppRoot(
                 }
             },
             onImport = { stack = stack.push(Route.Import) },
-            onStorage = { stack = stack.push(Route.Storage) },
-            onDanbooruImport = { stack = stack.push(Route.DanbooruImport()) },
+            bottomBar = bottomBar,
             onTagFiltersChanged = { tags ->
                 // 换筛选是横向移动，替换栈顶而不是入栈 ——
                 // 否则用户要连按两次返回。
@@ -140,6 +180,12 @@ fun NexusAppRoot(
                 }
                 stack = stack.replaceTop(Route.Library(tagFilters = next))
             },
+        )
+
+        Route.ImportHome -> ImportHomeScreen(
+            onLocalImport = { stack = stack.push(Route.Import) },
+            onDanbooruImport = { stack = stack.push(Route.DanbooruImport()) },
+            bottomBar = bottomBar,
         )
 
         Route.Import -> {
@@ -158,6 +204,7 @@ fun NexusAppRoot(
                     // 导入完成回库列表，清掉中间层级
                     stack = stack.resetToRoot()
                 },
+                bottomBar = bottomBar,
             )
         }
 
@@ -190,8 +237,20 @@ fun NexusAppRoot(
                     libraryVm.reload()
                     stack = stack.resetToRoot()
                 },
+                bottomBar = bottomBar,
             )
         }
+
+        is Route.Collect -> CollectScreen(
+            presetUrl = current.presetUrl,
+            onOpenImport = { url ->
+                // 直接复用现成的 Danbooru 导入：拉整棵关系树、写 sidecar、
+                // 按 hash 去重、写 asset/location 全都是现成的。
+                // 采集视图只负责「把用户带到正确的 URL」，不重复实现下载。
+                stack = stack.push(Route.DanbooruImport(url))
+            },
+            bottomBar = bottomBar,
+        )
 
         Route.Storage -> {
             val storageVm: StorageViewModel = viewModel {
@@ -205,11 +264,7 @@ fun NexusAppRoot(
             }
             StorageScreen(
                 vm = storageVm,
-                onBack = {
-                    // 整理/恢复可能改了库，回列表前重新读一遍
-                    libraryVm.reload()
-                    stack.pop()?.let { stack = it }
-                },
+                bottomBar = bottomBar,
             )
         }
 
@@ -301,8 +356,7 @@ private fun LibraryRoute(
     libraryVm: LibraryViewModel,
     onOpenWork: (WorkSummary) -> Unit,
     onImport: () -> Unit,
-    onStorage: () -> Unit,
-    onDanbooruImport: () -> Unit,
+    bottomBar: @Composable () -> Unit,
     onTagFiltersChanged: (List<String>) -> Unit,
     onOpenTag: (String) -> Unit,
 ) {
@@ -316,8 +370,7 @@ private fun LibraryRoute(
         vm = libraryVm,
         onOpenWork = onOpenWork,
         onImport = onImport,
-        onStorage = onStorage,
-        onDanbooruImport = onDanbooruImport,
+        bottomBar = bottomBar,
         onTagFiltersChanged = onTagFiltersChanged,
         onOpenTag = onOpenTag,
     )

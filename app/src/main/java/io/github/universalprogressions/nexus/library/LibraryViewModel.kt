@@ -30,6 +30,13 @@ data class LibraryUiState(
     val tagFilters: List<String> = emptyList(),
     /** 筛选后的结果，界面直接用它。 */
     val works: List<WorkSummary> = emptyList(),
+    /**
+     * 库里**实际用到**的标签种类数（不是词表大小）。
+     *
+     * 顶栏展示用。读一次而已，不随筛选变化 —— 它描述的是「这个库有多大」，
+     * 不是「这一屏有多少」。
+     */
+    val tagCount: Long = 0,
     val error: String? = null,
 
     // ── 多选 ───────────────────────────────────────────────
@@ -138,15 +145,20 @@ class LibraryViewModel(
             _state.update { it.copy(loading = true, error = null) }
 
             val outcome = withContext(Dispatchers.IO) {
-                runCatching { database.works.summaries() }
+                runCatching {
+                    // 一次读齐：作品列表 + 标签种类数（顶栏要显示）。
+                    database.works.summaries() to
+                        database.db.searchQueries.countUsedTags().executeAsOne()
+                }
             }
 
             outcome.fold(
-                onSuccess = { works ->
+                onSuccess = { (works, tagCount) ->
                     _state.update { current ->
                         current.copy(
                             loading = false,
                             allWorks = works,
+                            tagCount = tagCount,
                             works = applyFilters(works, current.query, current.tagFilters),
                             error = null,
                         )

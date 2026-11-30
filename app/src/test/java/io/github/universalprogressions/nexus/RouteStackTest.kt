@@ -60,6 +60,44 @@ class RouteStackTest {
         assertEquals(Route.DanbooruImport(), Route.decode("danbooru-import"))
     }
 
+    // ---------------------------------------------------------------- 采集入口路由
+
+    @Test
+    fun `collect route round trips with empty preset`() {
+        val route = Route.Collect()
+        assertEquals(route, Route.decode(route.encode()))
+    }
+
+    @Test
+    fun `collect route keeps a url that contains colons`() {
+        // 和 danbooru-import 同一个坑：URL 里有 `https:`，只能截前缀不能 split
+        val url = "https://danbooru.donmai.us/posts/12177412?a=1&b=2"
+        val route = Route.Collect(url)
+
+        assertEquals(route, Route.decode(route.encode()))
+        assertEquals(url, (Route.decode(route.encode()) as Route.Collect).presetUrl)
+    }
+
+    @Test
+    fun `collect route without colon is an empty preset`() {
+        assertEquals(Route.Collect(), Route.decode("collect"))
+    }
+
+    // ---------------------------------------------------------------- 导入首页
+
+    @Test
+    fun `import home round trips`() {
+        val route = Route.ImportHome
+        assertEquals(route, Route.decode(route.encode()))
+    }
+
+    @Test
+    fun `import home is not confused with import`() {
+        // 「import-home」以「import」开头，靠的是精确匹配而不是前缀匹配
+        assertEquals(Route.Import, Route.decode("import"))
+        assertEquals(Route.ImportHome, Route.decode("import-home"))
+    }
+
     // ---------------------------------------------------------------- 栈操作
 
     @Test

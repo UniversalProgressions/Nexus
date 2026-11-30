@@ -97,3 +97,14 @@ WHERE tg.target_kind = 'work'
   AND t.name LIKE :prefix || '%'
 ORDER BY t.name
 LIMIT :limit;
+
+/**
+ * 库里**实际用到**的标签种类数。
+ *
+ * 不用 `countTags`：那数的是内置词表（几十万条，绝大部分从没用过），
+ * 对用户没意义。这里只数挂在 work 上、且 review 通过的。
+ */
+countUsedTags:
+SELECT COUNT(DISTINCT tg.tag_id) FROM tagging AS tg
+WHERE tg.target_kind = 'work'
+  AND tg.review = 'accepted';

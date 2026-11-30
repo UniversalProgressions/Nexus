@@ -62,7 +62,8 @@ import androidx.compose.ui.platform.LocalContext
 @Composable
 fun StorageScreen(
     vm: StorageViewModel,
-    onBack: () -> Unit,
+    /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
+    bottomBar: @Composable () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -86,15 +87,10 @@ fun StorageScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                title = { Text("存储") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            // 顶栏只有标题：出口在底部导航，不用在角上再放一个返回。
+            TopAppBar(title = { Text("存储") })
         },
+        bottomBar = bottomBar,
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
             if (state.loading && state.works.isEmpty()) {

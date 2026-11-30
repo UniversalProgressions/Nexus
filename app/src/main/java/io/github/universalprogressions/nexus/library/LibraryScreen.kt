@@ -40,9 +40,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import io.github.universalprogressions.nexus.ui.ContextFab
+import io.github.universalprogressions.nexus.ui.FabAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,16 +69,17 @@ fun LibraryScreen(
     vm: LibraryViewModel,
     onOpenWork: (WorkSummary) -> Unit,
     onImport: () -> Unit,
-    /** 打开存储管理（库根 / 整理 / 恢复）。 */
-    onStorage: () -> Unit = {},
-    /** 打开 Danbooru 导入（贴链接 → 拉整棵关系树）。 */
-    onDanbooruImport: () -> Unit = {},
+    /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
+    bottomBar: @Composable () -> Unit = {},
     /** 用户改了标签筛选（加/减/清空）。用于同步路由状态。 */
     onTagFiltersChanged: (List<String>) -> Unit = {},
     /** 点击一个筛选 chip：切换它在筛选里的存在。 */
     onOpenTag: (String) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+
+    // 搜索框平时不占地方：点悬浮按钮才展开，收起后只留一枚「标题 · xxx」的 chip。
+    var searching by rememberSaveable { mutableStateOf(false) }
 
     // 批量删除：先确认（预演结果），再执行
     state.pendingBatchDelete?.let { preview ->
@@ -89,6 +95,7 @@ fun LibraryScreen(
         BatchDeleteReportDialog(report = report, onDismiss = vm::dismissDeleteReport)
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -135,17 +142,29 @@ fun LibraryScreen(
                 )
             } else {
                 TopAppBar(
-                    title = {
-                        Text(
-                            if (state.works.isEmpty()) "库" else "库 · ${state.works.size}",
-                        )
-                    },
-                    actions = {
-                        // 两个导入入口：nhentai 是「选目录 + 粘链接」，
-                        // Danbooru 是「粘链接 + 拉整棵树」。流程差别大，不合并。
-                        TextButton(onClick = onImport) { Text("本地") }
-                        TextButton(onClick = onDanbooruImport) { Text("Danbooru") }
-                        TextButton(onClick = onStorage) { Text("存储") }
+                    title = { Text(libraryTitle(state.allWorks.size, state.tagCount)) },
+                    // 顶栏不放任何按钮：入口全部在底部导航。
+                    // 这里只剩标题，于是它能用满整个宽度。
+                )
+            }
+        },
+        bottomBar = bottomBar,
+        floatingActionButton = {
+            // 多选模式有自己的工具栏，不该同时冒出一个小气泡。
+            if (!state.selecting) {
+                ContextFab(
+                    actions = buildList {
+                        add(FabAction("搜索", Icons.Default.Search) { searching = true })
+                        if (state.query.isNotEmpty() || state.tagFilters.isNotEmpty()) {
+                            add(
+                                FabAction("清除筛选", Icons.Default.Clear) {
+                                    vm.onQueryChange("")
+                                    vm.setTagFilters(emptyList())
+                                    onTagFiltersChanged(emptyList())
+                                    searching = false
+                                },
+                            )
+                        }
                     },
                 )
             }
@@ -181,18 +200,20 @@ fun LibraryScreen(
 
                 else -> {
                     Column(Modifier.fillMaxSize()) {
-                        SearchBar(
-                            query = state.query,
-                            tagFilters = state.tagFilters,
-                            onQueryChange = vm::onQueryChange,
-                            onRemoveTag = { tag ->
-                                onOpenTag(tag)
-                            },
-                            onClearTags = {
-                                vm.setTagFilters(emptyList())
-                                onTagFiltersChanged(emptyList())
-                            },
-                        )
+                        // 顶部只在**有筛选内容**时出现一行摘要（标题 chip + 标签 chips）。
+                        // 搜索输入本身在浮层里 —— 平时这一行完全不存在，网格从第一行开始。
+                        if (state.query.isNotEmpty() || state.tagFilters.isNotEmpty()) {
+                            ActiveFilters(
+                                query = state.query,
+                                tagFilters = state.tagFilters,
+                                onResumeSearch = { searching = true },
+                                onRemoveTag = { tag -> onOpenTag(tag) },
+                                onClearTags = {
+                                    vm.setTagFilters(emptyList())
+                                    onTagFiltersChanged(emptyList())
+                                },
+                            )
+                        }
 
                         if (state.works.isEmpty()) {
                             Column(
@@ -210,7 +231,13 @@ fun LibraryScreen(
                         } else {
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(minSize = 140.dp),
-                                contentPadding = PaddingValues(12.dp),
+                                // 底部多留一截：悬浮按钮浮在列表上，不留白会压住最后一行。
+                                contentPadding = PaddingValues(
+                                    start = 12.dp,
+                                    top = 12.dp,
+                                    end = 12.dp,
+                                    bottom = 96.dp,
+                                ),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
@@ -240,6 +267,35 @@ fun LibraryScreen(
             }
         }
     }
+
+        // 搜索浮层压在整屏之上（连顶栏和底部导航一起盖住）：
+        // 键盘弹起时如果底栏还露在下面，视觉上会很怪。
+        if (searching) {
+            SearchOverlay(
+                query = state.query,
+                tagFilters = state.tagFilters,
+                onQueryChange = vm::onQueryChange,
+                onToggleTag = onOpenTag,
+                onDismiss = { searching = false },
+                suggestTags = { prefix -> vm.suggestTags(prefix) },
+            )
+        }
+    }
+}
+
+/**
+ * 顶栏标题：`库 · 9 · 128 标签`。
+ *
+ * ## 为什么用 allWorks 而不是筛选后的 works
+ *
+ * 顶栏描述的是「这个库有多大」，不是「这一屏有多少」。用筛选结果的话，
+ * 一搜索标题就会跳成「库」或「库 · 0」，看起来像库空了。
+ * 筛选生效与否由下面那行 chips 表达。
+ */
+internal fun libraryTitle(workCount: Int, tagCount: Long): String = when {
+    workCount == 0 -> "库"
+    tagCount <= 0L -> "库 · $workCount"
+    else -> "库 · $workCount · $tagCount 标签"
 }
 
 @Composable
@@ -262,57 +318,59 @@ private fun EmptyLibrary(onImport: () -> Unit) {
     }
 }
 
+/**
+ * 收起后的筛选摘要。
+ *
+ * 只在**确实有筛选**时出现，空的时候完全不占高度 —— 这是把搜索挪进悬浮按钮
+ * 换来的：网格从第一行开始，上面没有常驻的输入框。
+ */
 @Composable
-private fun SearchBar(
+private fun ActiveFilters(
     query: String,
     tagFilters: List<String>,
-    onQueryChange: (String) -> Unit,
+    onResumeSearch: () -> Unit,
     onRemoveTag: (String) -> Unit,
     onClearTags: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("搜标题") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "清空") }
-                }
-            },
-            singleLine = true,
-        )
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (query.isNotEmpty()) {
+            // 点它回到输入框，而不是只能清掉重来。
+            AssistChip(
+                onClick = onResumeSearch,
+                label = { Text("标题 · $query") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+        }
 
         // 多个标签是 AND：作品必须**同时**带所有这些标签。
-        if (tagFilters.isNotEmpty()) {
-            androidx.compose.foundation.layout.FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                tagFilters.forEach { tag ->
-                    AssistChip(
-                        onClick = { onRemoveTag(tag) },
-                        label = { Text(tag) },
-                        trailingIcon = {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "移除 $tag",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
+        tagFilters.forEach { tag ->
+            AssistChip(
+                onClick = { onRemoveTag(tag) },
+                label = { Text(tag) },
+                trailingIcon = {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "移除 $tag",
+                        modifier = Modifier.size(16.dp),
                     )
-                }
+                },
+            )
+        }
 
-                // 多于 1 个时给一个“全部清掉”，否则要一个个点
-                if (tagFilters.size > 1) {
-                    androidx.compose.material3.TextButton(onClick = onClearTags) {
-                        Text("清空", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
+        // 多于 1 个时给一个“全部清掉”，否则要一个个点
+        if (tagFilters.size > 1) {
+            TextButton(onClick = onClearTags) {
+                Text("清空", style = MaterialTheme.typography.labelMedium)
             }
         }
     }

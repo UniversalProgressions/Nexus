@@ -57,6 +57,8 @@ fun DanbooruImportScreen(
     vm: DanbooruImportViewModel,
     onBack: () -> Unit,
     onFinished: () -> Unit,
+    /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
+    bottomBar: @Composable () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -94,6 +96,7 @@ fun DanbooruImportScreen(
                 },
             )
         },
+        bottomBar = bottomBar,
     ) { innerPadding ->
         Column(
             modifier = Modifier
