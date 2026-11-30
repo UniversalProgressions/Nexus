@@ -1,30 +1,86 @@
+# ═════════════════════════════════════════════════════════════
+# Nexus — 忽略规则
+#
+# 上半是本工程特有的；下半是从 gitignore.io 模板里筛剩的。
+# 原模板 341 行里有大量与本文件重复的规则，还有几条会**误伤**仓库内
+# 已有文件 —— 最典型的是 `*.jar`，它会把 `gradle/wrapper/gradle-wrapper.jar`
+# 一起忽略掉，而那东西必须入库。这类规则都删了。
+# ═════════════════════════════════════════════════════════════
+
+# ── 本工程 ───────────────────────────────────────────────────
 *.iml
-.gradle
-/local.properties
+
+# Gradle 与构建产物（`build/` 不限层级，顺带覆盖 app/build）
+.gradle/
+build/
+/captures
+.externalNativeBuild
+.cxx
+
+# 本机配置（含 SDK 路径，不入库）
+local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
-
-# 每个模块的 build 目录
-core/*/build/
-feature/*/build/
-service/build/
-spike/*/build/
 
 # Go BT sidecar 的构建产物
 /bt/nexus-bt
 /bt/dist/
 
-# subtree 引入的 Go 仓库自带 .gitignore 不生效（它在子目录里对所有人生效但只匹配自身路径），
-# 这里兜底屏蔽 Python 缓存，避免 `git status` 被它们污染。
+# subtree 引入的仓库自带 .gitignore 不生效（它只在自身子目录内生效），
+# 这里兜底屏蔽 Python 缓存，避免 `git status` 被污染。
 repos/**/__pycache__/
 repos/**/*.pyc
+
+# ── 通用：Android / JVM ──────────────────────────────────────
+# 打包与编译产物
+*.apk
+*.ap_
+*.aab
+*.class
+*.dex
+
+# 崩溃转储
+hs_err_pid*
+*.hprof
+
+# 日志
+*.log
+
+# 签名文件（真要入库时用 `git add -f`）
+*.jks
+*.keystore
+
+# Google 服务配置
+google-services.json
+
+# NDK / 原生构建
+obj/
+
+# ── 通用：编辑器 ─────────────────────────────────────────────
+*.ipr
+*.iws
+*.swp
+*~
+.idea/shelf/
+.idea/dictionaries
+.navigation/
+
+# ── 通用：操作系统 ───────────────────────────────────────────
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+*.stackdump
+.fuse_hidden*
+.Trash-*
+.nfs*
+.directory
