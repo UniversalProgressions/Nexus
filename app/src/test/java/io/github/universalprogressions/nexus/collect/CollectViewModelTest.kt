@@ -28,10 +28,30 @@ class CollectViewModelTest {
     fun `onPageFinished 结束加载`() {
         val vm = vm()
         vm.onPageStarted("https://danbooru.donmai.us/posts/1")
-        vm.onPageFinished("https://danbooru.donmai.us/posts/1", canGoBack = false)
+        vm.onPageFinished("https://danbooru.donmai.us/posts/1", canGoBack = false, canGoForward = false)
 
         assertFalse(vm.state.value.session.loading)
         assertEquals(100, vm.state.value.session.progress)
+    }
+
+    @Test
+    fun `前进态跟着历史变化`() {
+        val vm = vm()
+
+        // 刚打开：不能退也不能进
+        vm.onVisited("https://a.com/1", canGoBack = false, canGoForward = false)
+        assertFalse(vm.state.value.session.canGoBack)
+        assertFalse(vm.state.value.session.canGoForward)
+
+        // 前进一步：能退，但不能进
+        vm.onVisited("https://a.com/2", canGoBack = true, canGoForward = false)
+        assertTrue(vm.state.value.session.canGoBack)
+        assertFalse(vm.state.value.session.canGoForward)
+
+        // 后退一步：不能退，但能进 —— 这就是「前进」按钮该亮起来的时刻
+        vm.onVisited("https://a.com/1", canGoBack = false, canGoForward = true)
+        assertFalse(vm.state.value.session.canGoBack)
+        assertTrue(vm.state.value.session.canGoForward)
     }
 
     /**
@@ -64,7 +84,7 @@ class CollectViewModelTest {
     @Test
     fun `地址变化时同步更新能做什么`() {
         val vm = vm()
-        vm.onVisited("https://danbooru.donmai.us/posts/12177412", canGoBack = false)
+        vm.onVisited("https://danbooru.donmai.us/posts/12177412", canGoBack = false, canGoForward = false)
 
         val offer = vm.state.value.offer
         assertTrue(offer is CollectOffer.Importable)
@@ -74,8 +94,8 @@ class CollectViewModelTest {
     @Test
     fun `离开帖子页后不再提供导入`() {
         val vm = vm()
-        vm.onVisited("https://danbooru.donmai.us/posts/12177412", canGoBack = false)
-        vm.onVisited("https://danbooru.donmai.us/posts?tags=parent%3A1", canGoBack = true)
+        vm.onVisited("https://danbooru.donmai.us/posts/12177412", canGoBack = false, canGoForward = false)
+        vm.onVisited("https://danbooru.donmai.us/posts?tags=parent%3A1", canGoBack = true, canGoForward = true)
 
         assertEquals(
             "搜索页不是帖子页，不能给导入按钮",

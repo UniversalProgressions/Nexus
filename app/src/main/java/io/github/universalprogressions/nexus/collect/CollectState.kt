@@ -21,6 +21,8 @@ data class SessionState(
     val progress: Int = 0,
     /** 网页自身的历史能不能后退（不是路由栈）。 */
     val canGoBack: Boolean = false,
+    /** 网页自身的历史能不能前进。后退之后才会有。 */
+    val canGoForward: Boolean = false,
     /** 主框架加载失败的原因。 */
     val error: String? = null,
 ) {

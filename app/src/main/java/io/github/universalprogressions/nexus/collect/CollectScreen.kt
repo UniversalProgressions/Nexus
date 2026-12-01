@@ -1,6 +1,10 @@
 package io.github.universalprogressions.nexus.collect
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -18,11 +22,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -46,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -119,7 +132,7 @@ fun CollectScreen(
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (view == null) return
-                    vm.onPageFinished(url ?: "", view.canGoBack())
+                    vm.onPageFinished(url ?: "", view.canGoBack(), view.canGoForward())
                 }
 
                 /**
@@ -134,7 +147,7 @@ fun CollectScreen(
                     isReload: Boolean,
                 ) {
                     if (view == null || url == null) return
-                    vm.onVisited(url, view.canGoBack())
+                    vm.onVisited(url, view.canGoBack(), view.canGoForward())
                 }
 
                 /**
@@ -262,10 +275,13 @@ fun CollectScreen(
                 if (!session.isBlank) {
                     PageToolbar(
                         canGoBack = session.canGoBack,
+                        canGoForward = session.canGoForward,
                         canReload = true,
                         offer = state.offer,
                         onBack = { webView.goBack() },
+                        onForward = { webView.goForward() },
                         onReload = { webView.reload() },
+                        onOpenInBrowser = { openInBrowser(context, session.url) },
                         onOpenImport = onOpenImport,
                     )
                 }
@@ -320,7 +336,12 @@ fun CollectScreen(
 }
 
 /**
- * 本页工具条：后退 / 刷新 / 导入。
+ * 本页工具条：后退 / 前进 / 刷新 / 用浏览器打开 / 导入。
+ *
+ * ## 为什么操作全部靠右
+ *
+ * 右手单手握大屏时，拇指的舒适区是**右下角**；把按钮放左边等于让人横着伸手。
+ * 左边只留「这一页能做什么」的说明文字，它不需要点。
  *
  * ## 为什么和「导入」提示挤在同一行
  *
@@ -334,24 +355,23 @@ fun CollectScreen(
 @Composable
 private fun PageToolbar(
     canGoBack: Boolean,
+    canGoForward: Boolean,
     canReload: Boolean,
     offer: CollectOffer,
     onBack: () -> Unit,
+    onForward: () -> Unit,
     onReload: () -> Unit,
+    onOpenInBrowser: () -> Unit,
     onOpenImport: (String) -> Unit,
 ) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack, enabled = canGoBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "后退")
-            }
-            IconButton(onClick = onReload, enabled = canReload) {
-                Icon(Icons.Default.Refresh, contentDescription = "刷新")
-            }
-
+            // 左边只放说明，且可以被挤扁 —— 按钮才是要点的东西。
             when (offer) {
                 is CollectOffer.None -> Spacer(Modifier.weight(1f))
 
@@ -361,10 +381,8 @@ private fun PageToolbar(
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
-                    // 目前只有 danbooru 会走到这里（LinkAnalyzer 的唯一 Supported）。
-                    Button(onClick = { onOpenImport(offer.url) }) { Text("导入") }
                 }
 
                 is CollectOffer.NoticeOnly -> {
@@ -375,23 +393,61 @@ private fun PageToolbar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
                 }
+            }
+
+            IconButton(onClick = onBack, enabled = canGoBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "后退")
+            }
+            IconButton(onClick = onForward, enabled = canGoForward) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "前进")
+            }
+            IconButton(onClick = onReload, enabled = canReload) {
+                Icon(Icons.Default.Refresh, contentDescription = "刷新")
+            }
+            IconButton(onClick = onOpenInBrowser, enabled = canReload) {
+                Icon(Icons.Default.OpenInBrowser, contentDescription = "用浏览器打开")
+            }
+
+            // 目前只有 danbooru 会走到这里（LinkAnalyzer 的唯一 Supported）。
+            if (offer is CollectOffer.Importable) {
+                Button(onClick = { onOpenImport(offer.url) }) { Text("导入") }
             }
         }
     }
 }
 
-/** 起始页：输入一个网址。也开始充当「换网址」的编辑框。 */
+/** 把当前页交给系统浏览器 —— WebView 里有些页面（视频、登录）体验不如原生浏览器。 */
+private fun openInBrowser(context: Context, url: String) {
+    if (url.isBlank()) return
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+}
+
+/**
+ * 起始页：像一个浏览器的「新标签页」。
+ *
+ * ## 为什么不是一个空输入框
+ *
+ * 第一次打开时只有一个空框，人看不出这是干什么的、能往里粘什么。
+ * 现在给：图标 + 一句话说明 + 圆角地址栏 + 「粘贴 / 前往」+ 一个常用站点入口 ——
+ * 第一眼就知道「这里能打开网址」。
+ *
+ * ## 为什么保留 [onCancel]
+ *
+ * 它同时充当「换网址」的编辑框（点顶栏地址进来），那种情况下要能退回去。
+ */
 @Composable
 private fun StartPage(
     initial: String = "",
     onOpen: (String) -> Unit,
-    /** 非 null 时显示「取消」（说明是从页面里点地址栏进来的）。 */
     onCancel: (() -> Unit)? = null,
 ) {
     var input by remember(initial) { mutableStateOf(initial) }
+    val context = LocalContext.current
 
     fun submit() {
         if (CollectUrl.normalize(input) != null) onOpen(input)
@@ -404,44 +460,102 @@ private fun StartPage(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("在应用内浏览并采集", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "只会用来把浏览到的内容收进库；没有书签、历史和多标签。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Icon(
+                imageVector = Icons.Default.TravelExplore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(44.dp),
             )
+            Text("采集", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = "在应用内浏览；看到想留的，点「导入」存进库。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                placeholder = { Text("输入网址，或粘贴链接") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (input.isNotEmpty()) {
+                        IconButton(onClick = { input = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "清空")
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(28.dp),
                 singleLine = true,
-                label = { Text("网址") },
-                placeholder = { Text("danbooru.donmai.us/posts/1234567") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { submit() }),
-                modifier = Modifier.fillMaxWidth(),
             )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                TextButton(
+                    onClick = {
+                        clipboardText(context)?.let { text ->
+                            // 分享/复制的文本常带说明，先试着把里面的链接挖出来
+                            input = CollectUrl.extractUrl(text) ?: text.trim()
+                        }
+                    },
+                ) {
+                    Text("粘贴")
+                }
+
                 if (onCancel != null) {
                     TextButton(onClick = onCancel) { Text("取消") }
                 }
-                TextButton(
+                Button(
                     onClick = { submit() },
                     enabled = CollectUrl.normalize(input) != null,
                 ) {
-                    Text("打开")
+                    Text("前往")
+                }
+            }
+
+            // 常用入口只在「新标签页」形态给；从页面里点地址栏进来时不打扰编辑。
+            if (onCancel == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    AssistChip(
+                        onClick = { onOpen("https://danbooru.donmai.us") },
+                        label = { Text("Danbooru") },
+                    )
                 }
             }
         }
     }
 }
+
+/**
+ * 读剪贴板原文；读不到返回 null。
+ *
+ * Android 10+ 只允许**有焦点**的应用读剪贴板 —— 这一屏在前台，所以能读。
+ * 读失败（权限/空剪贴板）不该崩，返回 null 由调用方决定怎么办。
+ */
+private fun clipboardText(context: Context): String? =
+    runCatching {
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+            ?.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)
+            ?.text
+            ?.toString()
+            ?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
 /** 主框架加载失败。 */
 @Composable

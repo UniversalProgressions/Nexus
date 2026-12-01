@@ -41,10 +41,14 @@ class CollectViewModel : ViewModel() {
      * `onPageStarted` 拿到的可能是跳转前的 URL，这里拿到的才是最终地址，
      * 所以**页面识别的结果以这个为准**。
      */
-    fun onVisited(url: String, canGoBack: Boolean) {
+    fun onVisited(url: String, canGoBack: Boolean, canGoForward: Boolean) {
         _state.update {
             it.copy(
-                session = it.session.copy(url = url, canGoBack = canGoBack),
+                session = it.session.copy(
+                    url = url,
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
+                ),
                 offer = CollectDecision.offer(url),
             )
         }
@@ -79,7 +83,7 @@ class CollectViewModel : ViewModel() {
         _state.update { it.copy(session = it.session.copy(title = title)) }
     }
 
-    fun onPageFinished(url: String, canGoBack: Boolean) {
+    fun onPageFinished(url: String, canGoBack: Boolean, canGoForward: Boolean) {
         _state.update {
             it.copy(
                 session = it.session.copy(
@@ -87,6 +91,7 @@ class CollectViewModel : ViewModel() {
                     loading = false,
                     progress = 100,
                     canGoBack = canGoBack,
+                    canGoForward = canGoForward,
                 ),
                 offer = CollectDecision.offer(url.ifBlank { it.session.url }),
             )
