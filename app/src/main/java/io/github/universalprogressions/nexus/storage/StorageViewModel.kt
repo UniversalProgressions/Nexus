@@ -134,17 +134,10 @@ class StorageViewModel(
     // ------------------------------------------------------------ 整理
 
     /**
-     * 整理一个 work：就地 → 托管。
-     *
-     * **不会删源文件** —— 用户点整理是让我们纳管，不是让我们删他原来的东西。
-     */
-    fun organize(work: WorkSummary) {
-        if (_state.value.organizing != null || _state.value.batchRunning) return
-        viewModelScope.launch { runOrganize(listOf(work)) }
-    }
-
-    /**
      * 批量整理：把当前所有「就地」的作品一次搬进托管布局。
+     *
+     * 界面上**只有一个入口**（不逐个列出作品）：逐个整理既没有可用性
+     * （作品多时要一个个点），又会让存储页白渲染几百行。
      *
      * 逐个跑、不并行 —— 写盘本来就受 I/O 限制，并行只会打爆 FUSE，
      * 而且中途失败时用户更容易看懂“卡在哪一个”。

@@ -1,8 +1,10 @@
 package io.github.universalprogressions.nexus.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Download
@@ -19,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -164,8 +167,15 @@ private fun StatusSlot(status: BottomBarStatus, modifier: Modifier = Modifier) {
     // 一个带 weight 的子项再用 fillMaxHeight 会拿到「整屏可用高度」，
     // 于是底栏被量成几百 dp 高，Scaffold 把内容整体顶出屏幕 ——
     // 真机上表现为「只有一条栏悬在屏幕中间，页面全白」。
+    //
+    // 底色 + 圆角：让它看起来像一块**信息牌**而不是第五个按钮。
+    // 只靠"不可点"区分不够 —— 用户看不出哪个能点，但看得出哪个长得不一样。
     Column(
-        modifier = modifier.padding(vertical = 8.dp),
+        modifier = modifier
+            .padding(horizontal = 6.dp, vertical = 12.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

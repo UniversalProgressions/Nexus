@@ -46,7 +46,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.universalprogressions.nexus.database.WorkSummary
-import io.github.universalprogressions.nexus.model.WorkLayout
 import io.github.universalprogressions.nexus.overlay.OverlayViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -121,39 +120,31 @@ fun StorageScreen(
                                     "并写入 sidecar，之后即使数据库损坏也能恢复。",
                             )
 
-                            // 批量入口放在标题下面，而不是工具栏：
-                            // 它只对这一段列表有意义，放工具栏会让“整理”看起来是个全局动作。
-                            if (state.organizable.size > 1) {
-                                OutlinedButton(
-                                    onClick = onOrganizeAll,
-                                    enabled = !state.batchRunning && state.organizing == null,
-                                    modifier = Modifier.padding(top = 8.dp),
-                                ) {
-                                    Text(
-                                        if (state.batchRunning) {
-                                            val p = state.batchProgress
-                                            if (p != null) "整理中 ${p.first} / ${p.second}" else "整理中…"
-                                        } else {
-                                            "全部整理（${state.organizable.size}）"
-                                        },
-                                    )
-                                }
+                            // **只给一个入口**，不逐个列出。
+                            //
+                            // 逐个列出有两个问题：作品多时这一页要渲染几百行
+                            // （用户根本不会一个一个点），而且它把「整理」这件事
+                            // 说成了逐项决策 —— 实际用户想要的就是「能整理的都整理了」。
+                            // 批量内部仍然是逐个跑、失败的留在列表里，下次再点即可。
+                            OutlinedButton(
+                                onClick = onOrganizeAll,
+                                enabled = !state.batchRunning && state.organizing == null,
+                                modifier = Modifier.padding(top = 8.dp),
+                            ) {
+                                Text(
+                                    if (state.batchRunning) {
+                                        val p = state.batchProgress
+                                        if (p != null) "整理中 ${p.first} / ${p.second}" else "整理中…"
+                                    } else {
+                                        "全部整理（${state.organizable.size}）"
+                                    },
+                                )
                             }
 
                             if (state.batchRunning) {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
                         }
-                    }
-                    items(state.organizable, key = { it.id.asUuidString() }) { work ->
-                        OrganizableRow(
-                            work = work,
-                            busy = state.organizing == work.id.asUuidString(),
-                            // 批量时不显示单个文件进度（那是上一个/下一个作品的数据）
-                            progress = if (state.organizing != null) state.organizeProgress else null,
-                            enabled = !state.batchRunning && state.organizing == null,
-                            onOrganize = { vm.organize(work) },
-                        )
                     }
                 }
 
@@ -468,60 +459,6 @@ private fun SectionHeader(title: String, subtitle: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun OrganizableRow(
-    work: WorkSummary,
-    busy: Boolean,
-    progress: Pair<Int, Int>?,
-    enabled: Boolean,
-    onOrganize: () -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = work.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = buildString {
-                        append(work.source?.label ?: "无来源")
-                        append(" · ")
-                        append("${work.memberCount} 个文件")
-                        append(" · ")
-                        append(if (work.layout == WorkLayout.Folder) "目录" else "平铺")
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (busy && progress != null) {
-                    Text(
-                        text = "写入 ${progress.first} / ${progress.second}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-
-            Spacer(Modifier.size(8.dp))
-
-            if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                TextButton(onClick = onOrganize, enabled = enabled) { Text("整理") }
-            }
-        }
     }
 }
 
