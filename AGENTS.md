@@ -85,7 +85,9 @@ docs/                ← 设计文档
 
 - `core/model`、`core/common` 是**纯 Kotlin**，不依赖 Android SDK（方便 JVM 单测）。
 - 数据库只用 **SQLDelight**，不用 Room（见 ADR-AND-021）。`.sq` 是权威 schema。
-- UI 只用 **Compose**，不用 XML 布局；不做应用内 WebView（ADR-AND-019）。
+- UI 只用 **Compose**，不用 XML 布局。**WebView 只有一个例外**：采集视图
+  （`Route.Collect`，见 ADR-AND-019 的 2026-11-30 补记）——它渲染第三方站点、
+  用来把内容收进库，**不承担主 UI、不替代 Compose 界面**。
 - 哈希用 Kotlin `MessageDigest` 的 SHA-256（ADR-AND-014）。
 - 版本集中在 `gradle/libs.versions.toml`，**不要随手升级 AGP / Kotlin / Compose**。
 
@@ -94,9 +96,68 @@ docs/                ← 设计文档
 ## 构建与验证
 
 ```bash
-./gradlew :app:assembleDebug          # 构建
-./gradlew test                        # JVM 单测
+./gradlew :app:assembleDebug          # 构建 APK（热缓存下约 5 秒）
+./gradlew test                        # 全部 JVM 单测（约 11 秒）
 ./gradlew :core:gallerydl:test        # 单模块单测
 ```
 
-改动后至少跑一遍对应的单测；UI 改动用真机或 `render_compose_preview` 验证。
+产物：`app/build/outputs/apk/debug/app-debug.apk`
+
+改动后至少跑一遍对应的单测；UI 改动用真机验证（见下）。
+
+### 联网测试要单独跑
+
+`DanbooruEndToEndTest` 会**真的访问** danbooru.donmai.us（拉整棵树 + 逐张下载，约 50 秒，
+客户端还有 1 秒节流）。它**不在默认 `test` 里** —— 否则每次改代码都多等一分钟，
+而且网络一抖整条构建就红。
+
+```bash
+./gradlew :core:importer:networkTest                 # 无改动时 Gradle 判 UP-TO-DATE，约 1 秒返回
+./gradlew :core:importer:networkTest --rerun-tasks    # 强制重跑
+```
+
+它有自己的脏检查：只有 `core:importer` 及其依赖（gallerydl / hashing / database…）改了才会真跑。
+
+## 这台机器上的环境
+
+| 项 | 值 |
+|---|---|
+| Android SDK | `C:\Users\GF\AppData\Local\Android\Sdk`（同样写在 `local.properties` 的 `sdk.dir`） |
+| JDK | `C:\Program Files\Eclipse Adoptium\jdk-25.0.3.9-hotspot`（`JAVA_HOME` 已指向它） |
+| adb | `<SDK>\platform-tools\adb.exe` —— **不在 PATH 上**，必须用全路径 |
+| Gradle | wrapper 固定 9.6.0，分发包与依赖缓存都是热的 |
+
+> [!IMPORTANT]
+> **Gradle 必须能写工作区之外的两个目录**：`~/.gradle`（缓存、锁文件、daemon 注册表）
+> 和 `~/.android`（调试签名）。
+>
+> 如果外层给的文件权限只覆盖工作区，构建会直接失败在
+> `gradle-9.6.0-bin.zip.lck (Access is denied)` 上 —— 不是代码问题，是沙箱太紧。
+
+### 真机验证闭环
+
+没有 Compose Preview 时，用 adb 走完整闭环；截图可以直接当验收依据：
+
+```powershell
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+$pkg = "io.github.universalprogressions.nexus"
+
+& $adb install -r app\build\outputs\apk\debug\app-debug.apk
+& $adb shell am force-stop $pkg
+& $adb shell am start -n "$pkg/.MainActivity"
+& $adb shell screencap -p /sdcard/s.png ; & $adb pull /sdcard/s.png shot.png
+& $adb logcat -d | Select-String "FATAL EXCEPTION"     # 确认没崩
+```
+
+模拟操作：`adb shell input tap X Y`、`input text "..."`、`input keyevent 4`（返回）。
+
+**控件坐标不要按截图比例估** —— 用 `adb shell uiautomator dump` + `adb pull`
+拿实时 bounds，再点。估出来的坐标经常差几十像素，点到别的控件上。
+
+### 两个踩过的坑
+
+- **别用 `Select-Object -First N` 接 Gradle 的输出**。它会提前关闭管道、把 gradle
+  进程一起掐掉，结果是「装了个半成品 APK」却以为构建成功。用 `-Last N`。
+- 控制台默认代码页是 **936**：`Get-Content` 读 UTF-8 源文件会乱码，
+  中文日志同样会糊。读文件加 `-Encoding utf8`。
+

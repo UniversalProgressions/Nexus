@@ -316,13 +316,28 @@ Danbooru 的 parent/child 关系有两个方向，正好对应两个手势轴：
 
 ## 工具链
 
+**全部在 Windows 原生跑**（2026-12-01 实测后定的；之前计划过 WSL2）：
+
 ```
-WSL2: 代码、Go 测试、Gradle 构建
-Windows: Android Studio（生成 baseline、Compose Preview、布局检查器）
-真机: 无线 ADB（adb pair / adb connect）
+Windows:        代码、Gradle 构建、adb、截图、logcat
+Android Studio: 只用于 Layout Inspector / Compose Preview 这类可视工具
+真机:           USB 调试；或无线 ADB（adb pair / adb connect）
 ```
 
-- 项目放 WSL2 ext4，不放 `/mnt/c`；
-- 日常 `./gradlew assembleDebug` + `adb install` + `adb logcat` + 截图；
-- 没有 Compose Preview 时，真机截图 + `uiautomator dump` 作为反馈；
-- 需要 JDK + Android SDK cmdline-tools；Windows SDK 的 `.exe` 不能给 Linux Gradle 用。
+### 为什么不用 WSL2
+
+早先的设想是「代码与 Gradle 放 WSL2 的 ext4，Android Studio 留在 Windows」。
+实测后放弃，三个理由：
+
+| 问题 | 说明 |
+|---|---|
+| 放 `/mnt/c` 更慢 | Gradle 走 drvfs 层，比原生 Windows 磁盘慢 |
+| 放 ext4 又割裂 | Android Studio 只能经 `\\wsl$` 访问，反而更慢 |
+| ADB 要额外打通 | USB 默认不进 WSL：用 usbipd 透传后 Windows 侧就看不见设备；否则只能走无线调试 |
+
+原生 Windows 下实测：`:app:assembleDebug` 约 5 秒（热缓存）、`./gradlew test` 约 11 秒。
+
+- 需要 JDK + Android SDK。具体路径、以及「Gradle 必须能写 `~/.gradle` 与 `~/.android`」
+  这条硬前提，见 [`AGENTS.md`](../AGENTS.md) 的「这台机器上的环境」。
+- 没有 Compose Preview 时，反馈方式是**真机截图 + `uiautomator dump`**，
+  完整命令同样在 `AGENTS.md`。
