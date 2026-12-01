@@ -373,20 +373,21 @@ fun CollectScreen(
 }
 
 /**
- * 本页工具条：切换站点 / 后退 / 前进 / 刷新 / 用浏览器打开 / 导入。
+ * 本页工具条：说明文字（左）+ 后退 / 前进 / 刷新 / 用浏览器打开 / 切换站点 / 导入（右）。
  *
- * ## 为什么操作全部靠右
+ * ## 为什么所有可点的东西都在右边
  *
- * 右手单手握大屏时，拇指的舒适区是**右下角**；把按钮放左边等于让人横着伸手。
- * 「切换站点」是唯一位于左侧的控件 —— 它属于「离开这一页」，和这些
- * 页面内操作不是一类，放两端正好把两类分开。
+ * 右手单手握大屏时，拇指的舒适区是**右下角**；放在左边等于让人横着伸手。
+ *
+ * 曾经把「切换站点」放在最左，理由是它属于「离开这一页」、和页面内操作不是一类 ——
+ * 真机用下来的结论是：**语义上的分组打不过物理上的够不着**。分组再清晰，
+ * 每次都要横着伸手就是不好用。所以现在左边只放**不需要点**的说明文字。
  *
  * ## 为什么不再显示「Danbooru 帖子 …」
  *
- * 页面标题和地址顶栏已经有了，这里重复一遍只会被挤成
- * 「Danbooru 帖子 1...」。腾出来的宽度留给真正要点的按钮。
- * **唯一保留的**是「认得出但导不了」的说明 —— 那种情况下不给按钮，
- * 必须让人知道为什么。
+ * 页面标题和地址顶栏已经有了，这里重复一遍只会被挤成「Danbooru 帖子 1...」。
+ * **唯一保留的**是「认得出但导不了」的说明 —— 那种情况下不给导入按钮，
+ * 必须让人知道为什么。它和导入按钮互斥，所以宽度够用。
  *
  * ## 为什么和「导入」挤在同一行
  *
@@ -410,13 +411,9 @@ private fun PageToolbar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onOpenSites) {
-                Icon(Icons.Default.GridView, contentDescription = "切换站点")
-            }
-
             if (offer is CollectOffer.NoticeOnly) {
                 // 认得出但导不了：只说原因，不给按钮（同 LinkAnalyzer 的立场）。
                 Text(
@@ -425,7 +422,7 @@ private fun PageToolbar(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    modifier = Modifier.weight(1f).padding(end = 4.dp),
                 )
             } else {
                 Spacer(Modifier.weight(1f))
@@ -442,6 +439,9 @@ private fun PageToolbar(
             }
             IconButton(onClick = onOpenInBrowser, enabled = canReload) {
                 Icon(Icons.Default.OpenInBrowser, contentDescription = "用浏览器打开")
+            }
+            IconButton(onClick = onOpenSites) {
+                Icon(Icons.Default.GridView, contentDescription = "切换站点")
             }
 
             // 目前只有 danbooru 会走到这里（LinkAnalyzer 的唯一 Supported）。
