@@ -33,6 +33,7 @@ import io.github.universalprogressions.nexus.library.LibraryScreen
 import io.github.universalprogressions.nexus.library.LibraryViewModel
 import io.github.universalprogressions.nexus.library.PageViewerScreen
 import io.github.universalprogressions.nexus.library.WorkDetailScreen
+import io.github.universalprogressions.nexus.library.toMetadataUi
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.selfcheck.AndroidSelfCheckDriver
 import io.github.universalprogressions.nexus.selfcheck.FirstLaunchStore
@@ -376,6 +377,9 @@ fun NexusAppRoot(
                 initialIndex = current.page,
                 onBack = { stack.pop()?.let { stack = it } },
                 workPosition = position,
+                // 元数据在 openWork() 时已经取回来了，这里只是排版；
+                // detail 还没加载完时是 null，浮层会显示「还在加载…」。
+                metadata = detail.toMetadataUi(),
                 onNextWork = goNext,
                 onPreviousWork = goPrevious,
             )

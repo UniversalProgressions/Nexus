@@ -6,17 +6,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +45,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,12 +109,22 @@ fun PageViewerScreen(
      * 有了它，用户能看出「翻到头了是因为到头了」而不是没反应。
      */
     workPosition: Pair<Int, Int>? = null,
+    /**
+     * 当前 work 的元数据，供底部菜单里的「元数据」按钮展示。
+     *
+     * null 表示还在加载 —— 浮层里会显示「还在加载…」，而不是空白。
+     */
+    metadata: WorkMetadataUi? = null,
 ) {
     val pagerState = rememberPagerState(
         initialPage = initialIndex.coerceIn(0, (paths.size - 1).coerceAtLeast(0)),
     ) { paths.size }
 
     var immersive by remember { mutableStateOf(false) }
+
+    // 元数据浮层。入口在「点中间唤出的底部菜单」里；
+    // 沉浸模式下工具栏整体隐藏，所以那时候也进不来 —— 符合预期。
+    var showMetadata by remember { mutableStateOf(false) }
 
     // 用协程翻页：`animateScrollToPage` 是 suspend 的，而 onTap 不是。
     val scope = rememberCoroutineScope()
@@ -283,6 +300,41 @@ fun PageViewerScreen(
                     color = Color.White,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                 )
+
+                // 底部菜单：点屏幕中间唤出。
+                //
+                // 现在只有「元数据」一项，但整排位置留给页面级动作 ——
+                // 以后加收藏、分享都往这里放，不用再动布局。
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = metadata?.title.orEmpty(),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                    )
+                    TextButton(onClick = { showMetadata = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = Color.White,
+                        )
+                        Text(
+                            text = "元数据",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -293,6 +345,14 @@ fun PageViewerScreen(
                 modifier = Modifier.align(Alignment.Center),
                 color = Color.White,
                 style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
+        // 元数据浮层盖在最上面：图片、工具栏都还在下面。
+        if (showMetadata) {
+            WorkMetadataSheet(
+                metadata = metadata,
+                onDismiss = { showMetadata = false },
             )
         }
     }
