@@ -14,6 +14,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,17 +31,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -56,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -70,15 +73,24 @@ import androidx.lifecycle.viewmodel.compose.viewModel
  *
  * ## 它不是浏览器
  *
- * 目标是「逛着逛着把东西收进库」，不是「替代 Chrome」。所以**故意没有**：
- * 书签、历史记录、多标签、下载管理器、地址补全。
+ * 目标是「逛着逛着把东西收进库」，不是「替代 Chrome」。
+ *
+ * 它有**站点导航**（见 [CollectSites]）：一个固定的已知站点列表，
+ * 主页上平铺、页面里用浮层切换。但那不是书签系统 ——
+ * 不能收藏当前页、不能编辑、不排序、不同步，所以也不需要任何存储。
+ *
+ * **仍然故意没有**：书签管理、历史记录、多标签、下载管理器、地址补全。
  * 每加一样都会让维护成本上一个台阶，而用户在这个场景里并不期待它们。
+ *
+ * > 想加「收藏这一页」时先停一下：那一步之后就变成书签系统了，
+ * > 需要存储、编辑 UI 和丢失策略，是另一个决定，不是这个页面顺手能加的东西。
  *
  * ## 分层的边界
  *
  * - 这个文件是**唯一**碰 `WebView` 的地方；
  * - 状态迁移在 [CollectViewModel]；
- * - 「这页能做什么」在 [CollectDecision]（纯函数，有单测）。
+ * - 「这页能做什么」在 [CollectDecision]（纯函数，有单测）；
+ * - 「从哪儿进」在 [CollectSites]（常量表，有单测钉住和识别器一致）。
  *
  * 换引擎（比如以后上 GeckoView）时，只有本文件要重写。
  */
@@ -102,6 +114,10 @@ fun CollectScreen(
      * 于是「想去一个新网址」就没有入口了。点标题栏可以临时把起始页调出来。
      */
     var editingUrl by remember { mutableStateOf(false) }
+
+    // 「切换站点」浮层。状态放这里而不是 VM：它是纯 UI 的开关，
+    // 离开这一屏就该消失，不该跟着 ViewModel 活下去。
+    var showSites by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
 
@@ -226,7 +242,11 @@ fun CollectScreen(
     }
 
     // 网页自己的历史优先消费；回到底了才交给路由栈。
-    BackHandler(enabled = session.canGoBack) { webView.goBack() }
+    //
+    // 浮层开着时显式让路：两个 BackHandler 同时 enabled 时谁先响应取决于
+    // 组合顺序，靠顺序保证行为太脆。这里用「同一时刻只有一个 enabled」。
+    BackHandler(enabled = session.canGoBack && !showSites) { webView.goBack() }
+    BackHandler(enabled = showSites) { showSites = false }
 
     Scaffold(
         topBar = {
@@ -278,6 +298,7 @@ fun CollectScreen(
                         canGoForward = session.canGoForward,
                         canReload = true,
                         offer = state.offer,
+                        onOpenSites = { showSites = true },
                         onBack = { webView.goBack() },
                         onForward = { webView.goForward() },
                         onReload = { webView.reload() },
@@ -331,26 +352,46 @@ fun CollectScreen(
                     },
                 )
             }
+
+            // 站点浮层盖在最上面：网页还在下面活着，切换回来不用重载。
+            if (showSites) {
+                SitesOverlay(
+                    onDismiss = { showSites = false },
+                    onPick = { site ->
+                        showSites = false
+                        editingUrl = false
+                        webView.loadUrl(site.homeUrl)
+                    },
+                    onEnterUrl = {
+                        showSites = false
+                        editingUrl = true
+                    },
+                )
+            }
         }
     }
 }
 
 /**
- * 本页工具条：后退 / 前进 / 刷新 / 用浏览器打开 / 导入。
+ * 本页工具条：切换站点 / 后退 / 前进 / 刷新 / 用浏览器打开 / 导入。
  *
  * ## 为什么操作全部靠右
  *
  * 右手单手握大屏时，拇指的舒适区是**右下角**；把按钮放左边等于让人横着伸手。
- * 左边只留「这一页能做什么」的说明文字，它不需要点。
+ * 「切换站点」是唯一位于左侧的控件 —— 它属于「离开这一页」，和这些
+ * 页面内操作不是一类，放两端正好把两类分开。
  *
- * ## 为什么和「导入」提示挤在同一行
+ * ## 为什么不再显示「Danbooru 帖子 …」
+ *
+ * 页面标题和地址顶栏已经有了，这里重复一遍只会被挤成
+ * 「Danbooru 帖子 1...」。腾出来的宽度留给真正要点的按钮。
+ * **唯一保留的**是「认得出但导不了」的说明 —— 那种情况下不给按钮，
+ * 必须让人知道为什么。
+ *
+ * ## 为什么和「导入」挤在同一行
  *
  * 底部已经有一个全局导航（约 80dp）。工具条再单独占一行，加到一起
  * 会吃掉近 150dp 的阅读高度 —— 而这一屏的主体是网页内容。
- *
- * ## 为什么这里没有「回库」
- *
- * 那个职责现在归全局导航的第一个标签，这里只留**页面级**动作。
  */
 @Composable
 private fun PageToolbar(
@@ -358,6 +399,7 @@ private fun PageToolbar(
     canGoForward: Boolean,
     canReload: Boolean,
     offer: CollectOffer,
+    onOpenSites: () -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReload: () -> Unit,
@@ -368,34 +410,25 @@ private fun PageToolbar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 左边只放说明，且可以被挤扁 —— 按钮才是要点的东西。
-            when (offer) {
-                is CollectOffer.None -> Spacer(Modifier.weight(1f))
+            IconButton(onClick = onOpenSites) {
+                Icon(Icons.Default.GridView, contentDescription = "切换站点")
+            }
 
-                is CollectOffer.Importable -> {
-                    Text(
-                        text = offer.summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    )
-                }
-
-                is CollectOffer.NoticeOnly -> {
-                    // 认得出但导不了：只说原因，不给按钮（同 LinkAnalyzer 的立场）。
-                    Text(
-                        text = offer.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    )
-                }
+            if (offer is CollectOffer.NoticeOnly) {
+                // 认得出但导不了：只说原因，不给按钮（同 LinkAnalyzer 的立场）。
+                Text(
+                    text = offer.reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
             }
 
             IconButton(onClick = onBack, enabled = canGoBack) {
@@ -524,16 +557,18 @@ private fun StartPage(
                 }
             }
 
-            // 常用入口只在「新标签页」形态给；从页面里点地址栏进来时不打扰编辑。
+            // 站点入口只在「新标签页」形态给；从页面里点地址栏进来时不打扰编辑。
             if (onCancel == null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AssistChip(
-                        onClick = { onOpen("https://danbooru.donmai.us") },
-                        label = { Text("Danbooru") },
+                    Text(
+                        text = "站点",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    SiteGrid(onPick = { onOpen(it.homeUrl) })
                 }
             }
         }
@@ -556,6 +591,125 @@ private fun clipboardText(context: Context): String? =
             ?.toString()
             ?.takeIf { it.isNotBlank() }
     }.getOrNull()
+
+/**
+ * 站点网格：主页和浮层共用同一份。
+ *
+ * 两列。站点现在还少，一行两个看起来像「入口」；将来多了也只是多几行，
+ * 不用改布局。`chunked(2)` 让最后一行只剩一个时也保持等宽（补一个 Spacer）。
+ */
+@Composable
+private fun SiteGrid(onPick: (CollectSite) -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CollectSites.all.chunked(2).forEach { rowSites ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                rowSites.forEach { site ->
+                    SiteCard(
+                        site = site,
+                        onClick = { onPick(site) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (rowSites.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SiteCard(site: CollectSite, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    OutlinedCard(onClick = onClick, modifier = modifier) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = site.title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = site.host,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                // 能力差要写在脸上：同一个小卡片里既有「能导」也有「只能看」。
+                text = if (site.importable) "可采集" else "仅浏览",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (site.importable) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 「切换站点」浮层。
+ *
+ * 半透明遮罩 + 居中卡片，和库页的搜索浮层是同一套视觉语言。
+ * 遮罩可点（关闭），卡片吃掉点击 —— 否则点卡片会冒泡到遮罩上直接关掉。
+ */
+@Composable
+private fun SitesOverlay(
+    onDismiss: () -> Unit,
+    onPick: (CollectSite) -> Unit,
+    onEnterUrl: () -> Unit,
+) {
+    val noRipple = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f))
+            .clickable(interactionSource = noRipple, indication = null, onClick = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier
+                .padding(24.dp)
+                .fillMaxWidth()
+                .clickable(interactionSource = noRipple, indication = null) {
+                    // 吃掉点击，别让它冒泡到遮罩上。
+                },
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 6.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "切换站点",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "关闭")
+                    }
+                }
+
+                SiteGrid(onPick = onPick)
+
+                // 没有第二个地址栏：点这里关掉浮层、回到顶栏那条编辑框，
+                // 免得两个输入框互相打架。
+                TextButton(onClick = onEnterUrl) { Text("输入其他网址 ›") }
+            }
+        }
+    }
+}
 
 /** 主框架加载失败。 */
 @Composable
