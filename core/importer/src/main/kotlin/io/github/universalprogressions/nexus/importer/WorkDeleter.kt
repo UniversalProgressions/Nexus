@@ -1,6 +1,9 @@
 package io.github.universalprogressions.nexus.importer
 
 import io.github.universalprogressions.nexus.database.NexusDatabase
+import io.github.universalprogressions.nexus.importer.layout.DanbooruPostSidecar
+import io.github.universalprogressions.nexus.importer.layout.LibraryPath
+import io.github.universalprogressions.nexus.importer.layout.LibrarySidecar
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
@@ -84,47 +87,94 @@ class WorkDeleter(
      * **纯计算**，不删任何东西。
      *
      * 两个维度分开判断：
-     * 1. [Ownership] 是 Original → 直接返回空计划，**不看 layout**；
+     * 1. [Ownership] 是 Original → 默认只删 DB；给了 [includeFiles] 才删成员文件；
      * 2. 是 Managed → 再按 [WorkLayout] 决定删文件还是删整个目录。
+     *
+     * @param includeFiles Original 的作品默认**不碰文件**（那是用户的东西），
+     *   只有用户显式选了「删除文件」才传 true。
      */
-    suspend fun plan(workId: Id): Plan? = withContext(Dispatchers.IO) {
-        val work = database.works.findById(workId) ?: return@withContext null
-        val memberPaths = database.works.members(workId).mapNotNull { it.path }
-        val orphans = countOrphans(workId)
-        val databaseRows = 1 + memberPaths.size
+    suspend fun plan(workId: Id, includeFiles: Boolean = false): Plan? =
+        withContext(Dispatchers.IO) {
+            val work = database.works.findById(workId) ?: return@withContext null
+            val memberPaths = database.works.members(workId).mapNotNull { it.path }
+            val orphans = countOrphans(workId)
+            val databaseRows = 1 + memberPaths.size
 
-        // ── 维度 1：归属 ──────────────────────────────────────
-        //
-        // 就地的 work 只删 DB。这一分支必须在看 layout 之前，
-        // 否则「original + folder」会被误判成「删目录」。
-        if (!work.ownership.allowsFileDeletion) {
-            return@withContext Plan(
-                work = work,
-                ownership = work.ownership,
-                layout = work.layout,
-                databaseRows = databaseRows,
-                files = emptyList(),
-                folders = emptyList(),
-                blockers = emptyList(),
-                orphans = orphans,
-            )
+            // ── 维度 1：归属 ──────────────────────────────────────
+            //
+            // 就地的 work 默认只删 DB。这一分支必须在看 layout 之前，
+            // 否则「original + folder」会被误判成「删目录」。
+            if (!work.ownership.allowsFileDeletion) {
+                return@withContext Plan(
+                    work = work,
+                    ownership = work.ownership,
+                    layout = work.layout,
+                    databaseRows = databaseRows,
+                    files = if (includeFiles) collectOriginalFiles(work, memberPaths) else emptyList(),
+                    // 目录永远不删：Original 的目录是用户的，里面可能还有别的东西。
+                    folders = emptyList(),
+                    blockers = emptyList(),
+                    orphans = orphans,
+                )
+            }
+
+            // ── 维度 2：形态 ──────────────────────────────────────
+            when (work.layout) {
+                WorkLayout.Flat -> Plan(
+                    work = work,
+                    ownership = work.ownership,
+                    layout = work.layout,
+                    databaseRows = databaseRows,
+                    files = collectFlatFiles(work, memberPaths),
+                    folders = emptyList(),
+                    blockers = emptyList(),
+                    orphans = orphans,
+                )
+
+                WorkLayout.Folder -> planFolder(work, memberPaths, databaseRows, orphans)
+            }
         }
 
-        // ── 维度 2：形态 ──────────────────────────────────────
-        when (work.layout) {
-            WorkLayout.Flat -> Plan(
-                work = work,
-                ownership = work.ownership,
-                layout = work.layout,
-                databaseRows = databaseRows,
-                files = collectFlatFiles(work, memberPaths),
-                folders = emptyList(),
-                blockers = emptyList(),
-                orphans = orphans,
-            )
+    /**
+     * Original 的删文件：成员文件 + **确认是我们写的** sidecar。
+     *
+     * 为什么 sidecar 要单独确认：图旁边那个同名 `.json` 也可能是用户自己的文件。
+     * 只有能解析成我们的两种 sidecar 格式时才认领 —— 否则宁可不删，
+     * 让残留的 sidecar 把作品复活（至少数据还在），也不能误删用户的东西。
+     *
+     * 为什么必须连 sidecar 一起删：文件系统是权威来源，
+     * 只删图不删 sidecar 的话，下次「从磁盘恢复」会把作品原样建回来。
+     */
+    private fun collectOriginalFiles(work: Work, memberPaths: List<String>): List<File> {
+        val files = linkedSetOf<File>()
 
-            WorkLayout.Folder -> planFolder(work, memberPaths, databaseRows, orphans)
+        memberPaths.forEach { path ->
+            val file = File(path)
+            if (file.exists()) files += file
+            sidecarBeside(file)?.let { files += it }
         }
+
+        work.sidecarPath?.let { path ->
+            File(path).takeIf { it.isFile }?.let { files += it }
+        }
+
+        return files.toList()
+    }
+
+    /** 成员文件旁边那份 sidecar —— 只在它确实是**我们的格式**时才返回。 */
+    private fun sidecarBeside(file: File): File? {
+        val dir = file.parentFile ?: return null
+        val candidates = listOf(
+            File(dir, "${file.nameWithoutExtension}.json"),
+            File(dir, LibraryPath.SIDECAR_FOLDER_NAME),
+        )
+        return candidates.firstOrNull { candidate -> candidate.isFile && isOurSidecar(candidate) }
+    }
+
+    private fun isOurSidecar(file: File): Boolean {
+        val text = runCatching { file.readText() }.getOrNull() ?: return false
+        return LibrarySidecar.decodeOrNull(text) != null ||
+            DanbooruPostSidecar.decodeOrNull(text) != null
     }
 
     // ---------------------------------------------------------------- 各布局

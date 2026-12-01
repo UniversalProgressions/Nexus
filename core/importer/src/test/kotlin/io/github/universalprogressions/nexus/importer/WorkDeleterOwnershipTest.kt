@@ -2,6 +2,7 @@ package io.github.universalprogressions.nexus.importer
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import io.github.universalprogressions.nexus.database.NexusDatabase
+import io.github.universalprogressions.nexus.importer.layout.DanbooruPostSidecar
 import io.github.universalprogressions.nexus.model.Asset
 import io.github.universalprogressions.nexus.model.AssetLocation
 import io.github.universalprogressions.nexus.model.ContentHash
@@ -106,6 +107,67 @@ class WorkDeleterOwnershipTest {
         deleter.execute(plan)
         assertTrue(a.exists())
         assertTrue(b.exists())
+    }
+
+    // ------------------------------------------------------------ Original + 主动删文件
+
+    @Test
+    fun `original work deletes files only when explicitly asked`() = runTest {
+        setUpDatabase()
+
+        val dir = tmp.newFolder("danbooru-bucket")
+        val image = file(dir, "abc.jpg", "img")
+        val sidecar = file(
+            dir,
+            "abc.json",
+            DanbooruPostSidecar.encode(
+                DanbooruPostSidecar(postId = 7, sha256 = "x", file = "abc.jpg"),
+            ),
+        )
+
+        val workId = insertWork(
+            ownership = Ownership.Original,
+            layout = WorkLayout.Flat,
+            folderPath = dir.absolutePath,
+            files = listOf(image),
+        )
+
+        // 默认：一个文件都不碰（这是那个"安全"的默认动作）
+        assertFalse(deleter.plan(workId)!!.deletesFiles)
+
+        // 明确要求后才删：图 + 我们写的 sidecar，目录仍保留
+        val plan = deleter.plan(workId, includeFiles = true)!!
+        assertTrue(plan.deletesFiles)
+        assertTrue("Original 永远不删目录", plan.folders.isEmpty())
+
+        deleter.execute(plan)
+        assertFalse(image.exists())
+        assertFalse("sidecar 必须一起删，否则「从磁盘恢复」会把它建回来", sidecar.exists())
+        assertTrue("目录不是我们的，必须保留", dir.isDirectory)
+    }
+
+    @Test
+    fun `json beside the image is only deleted when it is our sidecar`() = runTest {
+        setUpDatabase()
+
+        val dir = tmp.newFolder("user")
+        val image = file(dir, "photo.jpg", "img")
+        // 同名 json，但不是我们的格式 —— 可能是用户自己的元数据
+        val userJson = file(dir, "photo.json", """{"exif":"whatever"}""")
+
+        val workId = insertWork(
+            ownership = Ownership.Original,
+            layout = WorkLayout.Flat,
+            folderPath = dir.absolutePath,
+            files = listOf(image),
+        )
+
+        val plan = deleter.plan(workId, includeFiles = true)!!
+        assertEquals(1, plan.files.size) // 只认领图片
+
+        deleter.execute(plan)
+        assertFalse(image.exists())
+        assertTrue("不认识的 json 不能删", userJson.exists())
     }
 
     // ------------------------------------------------------------ Managed

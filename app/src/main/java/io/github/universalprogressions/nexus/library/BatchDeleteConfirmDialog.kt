@@ -2,6 +2,7 @@ package io.github.universalprogressions.nexus.library
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -33,17 +34,25 @@ import androidx.compose.ui.unit.sp
  * |---|---|
  * | Managed + Folder | 整个目录 |
  * | Managed + Flat | 只删文件，目录保留 |
- * | Original（就地） | 只删 DB，**文件不动** |
+ * | Original（就地） | **默认只删 DB，文件不动** |
  *
  * 而且有 blocker 的（目录里有别人的文件）**不能删**。
  *
  * 所以用户必须在动手前看到逐条结果，而不是一句「确定删除 5 个吗？」。
+ *
+ * ## 默认是"只移除"
+ *
+ * 主按钮永远是「仅从库中移除」。想连文件一起删，得走 [onDeleteFiles]
+ * 那条路 —— 它会把用户带到**第二次确认**（见 `FileDeleteConfirmDialog`）。
+ * 两步分开：先说清"删什么"，再说清"删了就没有了"。
  */
 @Composable
 fun BatchDeleteConfirmDialog(
     preview: List<PreviewItem>,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    /** 用户要求"连文件一起删"；null 时不显示该入口。 */
+    onDeleteFiles: (() -> Unit)? = null,
 ) {
     val deletable = preview.filter { it.willDelete }
     val blocked = preview.filterNot { it.willDelete }
@@ -97,20 +106,35 @@ fun BatchDeleteConfirmDialog(
         },
         confirmButton = {
             if (deletable.isNotEmpty()) {
+                // 只有当某条计划本身就会删文件时才标红 ——
+                // 「只从库中移除」不是破坏性操作，标红会吓到人。
+                val deletesFiles = deletable.any { it.fileCount > 0 }
                 Button(
                     onClick = onConfirm,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
+                    colors = if (deletesFiles) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    },
                 ) {
-                    Text("删除")
+                    Text("移除")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(if (deletable.isEmpty()) "知道了" else "取消")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onDismiss) {
+                    Text(if (deletable.isEmpty()) "知道了" else "取消")
+                }
+                // 只有"就地"的作品才需要这个入口：Managed 的默认动作已经删文件了。
+                if (onDeleteFiles != null && deletable.isNotEmpty()) {
+                    TextButton(onClick = onDeleteFiles) {
+                        Text("同时删除文件…", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         },
     )

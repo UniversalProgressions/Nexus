@@ -53,6 +53,8 @@ data class LibraryUiState(
     val deleting: Boolean = false,
     /** 待确认的批量删除预演；非 null 时界面弹确认框。 */
     val pendingBatchDelete: List<PreviewItem>? = null,
+    /** 待二次确认的「连文件一起删」预演。 */
+    val pendingFileDelete: List<PreviewItem>? = null,
     /** 批量删除结果；非 null 时界面弹汇总。 */
     val deleteReport: BatchDeleteReport? = null,
 )
@@ -90,6 +92,10 @@ data class PreviewItem(
     val title: String,
     val willDelete: Boolean,
     val detail: String,
+    /** 这次会删掉的文件数（含目录）。0 表示只移除记录。 */
+    val fileCount: Int = 0,
+    /** 抽样路径，第二次确认时给用户看「到底删哪些」。 */
+    val sampleFiles: List<String> = emptyList(),
 )
 
 /** work 详情的状态。 */
@@ -247,40 +253,14 @@ class LibraryViewModel(
         //
         // 删除不可逆，必须先让用户看到「会删什么」。
         // 批量时更甚：用户可能没意识到某个目录里还放着别的东西。
+        //
+        // 注意这里 **不删文件**：默认动作永远是「只从库中移除」。
         viewModelScope.launch {
-            val ids = state.selected.toList()
-            val titles = state.works.associate { it.id to it.title }
-
-            val preview = withContext(Dispatchers.IO) {
-                ids.map { id ->
-                    val title = titles[id]?.ifBlank { "（无标题）" } ?: id.asUuidString()
-                    val plan = runCatching { deleter.plan(id) }.getOrNull()
-
-                    when {
-                        plan == null -> PreviewItem(
-                            id = id,
-                            title = title,
-                            willDelete = false,
-                            detail = "找不到这个作品",
-                        )
-
-                        !plan.canDelete -> PreviewItem(
-                            id = id,
-                            title = title,
-                            willDelete = false,
-                            detail = plan.blockers.joinToString("；") { it.describe() },
-                        )
-
-                        else -> PreviewItem(
-                            id = id,
-                            title = title,
-                            willDelete = true,
-                            detail = describePlan(plan),
-                        )
-                    }
-                }
-            }
-
+            val preview = buildPreview(
+                ids = state.selected.toList(),
+                works = state.works,
+                includeFiles = false,
+            )
             _state.update { it.copy(pendingBatchDelete = preview) }
         }
     }
@@ -291,17 +271,89 @@ class LibraryViewModel(
     }
 
     /**
+     * 用户在第一个对话框里选了「同时删除文件」→ 准备**第二次确认**。
+     *
+     * 这里重新算一遍计划（这次带上 `includeFiles`），因为第一次的口径是
+     * 「只移除记录」，两边数字不一样，不能让用户看着旧数字点头。
+     */
+    fun prepareFileDelete() {
+        val state = _state.value
+        if (state.deleting || state.selected.isEmpty()) return
+
+        viewModelScope.launch {
+            val preview = buildPreview(
+                ids = state.selected.toList(),
+                works = state.works,
+                includeFiles = true,
+            )
+            // 一个都删不了就别弹第二次确认了，空对话框只会让人困惑。
+            if (preview.none { it.willDelete }) return@launch
+            _state.update { it.copy(pendingBatchDelete = null, pendingFileDelete = preview) }
+        }
+    }
+
+    /** 用户取消「删除文件」。 */
+    fun cancelFileDelete() {
+        _state.update { it.copy(pendingFileDelete = null) }
+    }
+
+    /** 算出预演列表。[includeFiles] 决定 Original 的作品要不要连文件一起删。 */
+    private suspend fun buildPreview(
+        ids: List<Id>,
+        works: List<WorkSummary>,
+        includeFiles: Boolean,
+    ): List<PreviewItem> = withContext(Dispatchers.IO) {
+        val titles = works.associate { it.id to it.title }
+
+        ids.map { id ->
+            val title = titles[id]?.ifBlank { "（无标题）" } ?: id.asUuidString()
+            val plan = runCatching { deleter.plan(id, includeFiles) }.getOrNull()
+
+            when {
+                plan == null -> PreviewItem(
+                    id = id,
+                    title = title,
+                    willDelete = false,
+                    detail = "找不到这个作品",
+                )
+
+                !plan.canDelete -> PreviewItem(
+                    id = id,
+                    title = title,
+                    willDelete = false,
+                    detail = plan.blockers.joinToString("；") { it.describe() },
+                )
+
+                else -> PreviewItem(
+                    id = id,
+                    title = title,
+                    willDelete = true,
+                    detail = describePlan(plan),
+                    fileCount = plan.files.size + plan.folders.size,
+                    sampleFiles = plan.files.take(5).map { it.absolutePath },
+                )
+            }
+        }
+    }
+
+    /**
      * 用户确认后真正执行。
      *
      * 预演到执行之间状态可能变化，所以这里**重新 plan** 一次，
      * 不直接拿预演结果去执行。
      */
-    fun confirmBatchDelete() {
+    fun confirmBatchDelete(includeFiles: Boolean = false) {
         val state = _state.value
         if (state.deleting || state.selected.isEmpty()) return
 
         viewModelScope.launch {
-            _state.update { it.copy(deleting = true, pendingBatchDelete = null) }
+            _state.update {
+                it.copy(
+                    deleting = true,
+                    pendingBatchDelete = null,
+                    pendingFileDelete = null,
+                )
+            }
 
             val ids = state.selected.toList()
             val titles = state.works.associate { it.id to it.title }
@@ -315,7 +367,7 @@ class LibraryViewModel(
                 ids.forEach { id ->
                     val title = titles[id]?.ifBlank { "（无标题）" } ?: id.asUuidString()
 
-                    val plan = runCatching { deleter.plan(id) }.getOrNull()
+                    val plan = runCatching { deleter.plan(id, includeFiles) }.getOrNull()
                     if (plan == null) {
                         failed += BatchDeleteReport.SkippedWork(title, "找不到这个作品")
                         return@forEach

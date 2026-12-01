@@ -85,8 +85,18 @@ fun LibraryScreen(
     state.pendingBatchDelete?.let { preview ->
         BatchDeleteConfirmDialog(
             preview = preview,
-            onConfirm = vm::confirmBatchDelete,
+            onConfirm = { vm.confirmBatchDelete() },
             onDismiss = vm::cancelBatchDelete,
+            onDeleteFiles = vm::prepareFileDelete,
+        )
+    }
+
+    // 第二次确认：用户主动要求把文件也从磁盘删掉
+    state.pendingFileDelete?.let { preview ->
+        FileDeleteConfirmDialog(
+            preview = preview,
+            onConfirm = { vm.confirmBatchDelete(includeFiles = true) },
+            onDismiss = vm::cancelFileDelete,
         )
     }
 
