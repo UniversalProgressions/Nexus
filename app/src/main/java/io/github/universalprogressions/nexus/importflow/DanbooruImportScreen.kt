@@ -29,7 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -62,6 +66,18 @@ fun DanbooruImportScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
+    // 手动入口默认收起：这一屏现在是「下载」页（进度 + 结果），
+    // 导入的主路径在采集页。需要手输链接时才展开表单。
+    var manualEntry by remember { mutableStateOf(false) }
+
+    // 但**带着链接进来**（分享、悬浮窗）时要直接把表单摆出来 ——
+    // 用户明显是来导这一条的，让他再点一次「粘贴链接导入」是多余的。
+    LaunchedEffect(state.urlInput, state.step) {
+        if (state.step == DanbooruStep.EnterUrl && state.urlInput.isNotBlank()) {
+            manualEntry = true
+        }
+    }
+
     // 大系列确认
     if (state.needsConfirmation && state.step == DanbooruStep.Confirm) {
         AlertDialog(
@@ -88,7 +104,7 @@ fun DanbooruImportScreen(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("从 Danbooru 导入") },
+                title = { Text("下载") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -110,7 +126,7 @@ fun DanbooruImportScreen(
             //
             // 从采集页的导入菜单进来时会带 autoStart —— 那边已经替用户选好范围，
             // 这一屏直接进入下载。再摆着链接框和范围单选，会让人以为还要再点一次。
-            if (state.step == DanbooruStep.EnterUrl) {
+            if (state.step == DanbooruStep.EnterUrl && manualEntry) {
                 Text(
                     text = "贴一个 Danbooru 帖子的链接。默认只导入这一张；" +
                         "如果要整棵树（父帖、子帖、同系列的其他版本），在下面选一下。",
@@ -145,14 +161,33 @@ fun DanbooruImportScreen(
 
             when (state.step) {
                 DanbooruStep.EnterUrl -> {
-                    Button(
-                        onClick = vm::fetchTree,
-                        enabled = state.urlInput.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            if (state.scope == TreeScope.Single) "导入这一张" else "获取整个系列",
-                        )
+                    if (manualEntry) {
+                        Button(
+                            onClick = vm::fetchTree,
+                            enabled = state.urlInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                if (state.scope == TreeScope.Single) "导入这一张" else "获取整个系列",
+                            )
+                        }
+                    } else {
+                        // 空态：这里是看下载的地方，不是发起导入的地方。
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "没有正在进行的下载",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = "在「采集」里浏览，看到想留的点「导入」就会开始；" +
+                                    "也可以在这里直接粘贴一个链接。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = { manualEntry = true }) {
+                                Text("粘贴链接导入")
+                            }
+                        }
                     }
                 }
 
@@ -228,6 +263,16 @@ fun DanbooruImportScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("完成")
+                        }
+
+                        // 结果留在这一屏，想接着导下一个就从这里开始。
+                        TextButton(
+                            onClick = {
+                                vm.cancel()
+                                manualEntry = true
+                            },
+                        ) {
+                            Text("再导入一个")
                         }
                     }
                 }

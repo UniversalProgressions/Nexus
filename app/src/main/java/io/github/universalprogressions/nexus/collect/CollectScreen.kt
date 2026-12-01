@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,6 +105,10 @@ fun CollectScreen(
     presetUrl: String = "",
     /** 把整页交给已有的导入流程（当前只有 danbooru 会触发），带上用户选的范围。 */
     onOpenImport: (String, TreeScope) -> Unit,
+    /** 后台是否正在导入（决定「导入」按钮显示进度还是菜单）。 */
+    importRunning: Boolean = false,
+    /** 导入进度（已处理 / 总数），仅 [importRunning] 时有意义。 */
+    importProgress: Pair<Int, Int>? = null,
     /** 全局底部导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
 ) {
@@ -302,6 +307,8 @@ fun CollectScreen(
                         canGoForward = session.canGoForward,
                         canReload = true,
                         offer = state.offer,
+                        importRunning = importRunning,
+                        importProgress = importProgress,
                         onOpenSites = { showSites = true },
                         onBack = { webView.goBack() },
                         onForward = { webView.goForward() },
@@ -404,6 +411,8 @@ private fun PageToolbar(
     canGoForward: Boolean,
     canReload: Boolean,
     offer: CollectOffer,
+    importRunning: Boolean,
+    importProgress: Pair<Int, Int>?,
     onOpenSites: () -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
@@ -450,7 +459,11 @@ private fun PageToolbar(
 
             // 目前只有 danbooru 会走到这里（LinkAnalyzer 的唯一 Supported）。
             if (offer is CollectOffer.Importable) {
-                ImportButton(onPick = { scope -> onOpenImport(offer.url, scope) })
+                ImportButton(
+                    running = importRunning,
+                    progress = importProgress,
+                    onPick = { scope -> onOpenImport(offer.url, scope) },
+                )
             }
         }
     }
@@ -465,58 +478,85 @@ private fun openInBrowser(context: Context, url: String) {
 }
 
 /**
- * 「导入」按钮：点开**向上展开**一个菜单，先选范围。
+ * 「导入」按钮：点开**向上展开**一个菜单，先选范围；选完在后台开始，**不跳页**。
  *
- * ## 为什么不直接跳去导入页再选
+ * ## 为什么不跳去导入页
  *
- * 用户在采集页已经决定了要什么，再多一跳一选纯属浪费。而且从「我看到了 → 我要这张」
+ * 用户在这里已经决定了要什么，再多一跳一选纯属浪费。而且从「我看到了 → 我要这张」
  * 到「开始下载」之间每多一步，中途放弃的概率就高一分。
+ *
+ * 跑起来之后按钮变成进度（`3/17`），不再可点 —— 同一时间只允许一个任务，
+ * 菜单还挂着只会让人以为能开第二个。
  *
  * 菜单本身**向上展开**：按钮在屏幕底部，`DropdownMenu` 下方没有空间时会自动翻上去。
  */
 @Composable
-private fun ImportButton(onPick: (TreeScope) -> Unit) {
+private fun ImportButton(
+    running: Boolean,
+    progress: Pair<Int, Int>?,
+    onPick: (TreeScope) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
 
+    // 开始跑之后把菜单收掉。
+    LaunchedEffect(running) {
+        if (running) expanded = false
+    }
+
     Box {
-        Button(onClick = { expanded = true }) {
-            Text("导入")
-            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+        Button(onClick = { expanded = true }, enabled = !running) {
+            Text(
+                when {
+                    running && progress != null -> "${progress.first}/${progress.second}"
+                    running -> "导入中"
+                    else -> "导入"
+                },
+            )
+            if (running) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+            }
         }
 
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text("只导入这一张")
-                        Text(
-                            text = "只下载当前帖子",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                onClick = {
-                    expanded = false
-                    onPick(TreeScope.Single)
-                },
-            )
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text("导入整棵树")
-                        Text(
-                            text = "含父帖、子帖、同系列；节点多时会先确认",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                onClick = {
-                    expanded = false
-                    onPick(TreeScope.WholeTree)
-                },
-            )
+        if (!running) {
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("只导入这一张")
+                            Text(
+                                text = "只下载当前帖子",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onPick(TreeScope.Single)
+                    },
+                )
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("导入整棵树")
+                            Text(
+                                text = "含父帖、子帖、同系列；节点多时会先确认",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onPick(TreeScope.WholeTree)
+                    },
+                )
+            }
         }
     }
 }

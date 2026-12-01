@@ -60,9 +60,10 @@ fun ImportHomeScreen(
             )
 
             ImportOptionCard(
-                title = "Danbooru 链接导入",
-                detail = "贴一个帖子链接，拉取整棵关系树（父帖、子帖、同系列版本）并下载。",
-                footnote = "默认只导入这一张；大系列会先问你。",
+                title = "下载",
+                detail = "看正在进行的导入进度；也可以直接粘贴一个 Danbooru 帖子链接。",
+                // 主路径已经变成「在采集页看到就点导入」，这里只是查看和兜底。
+                footnote = "在「采集」里点「导入」之后，任务会出现在这里。",
                 onClick = onDanbooruImport,
             )
         }

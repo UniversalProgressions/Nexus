@@ -109,6 +109,38 @@ fun NexusAppRoot(
         )
     }
 
+    // ── 导入任务（全局共享一份）────────────────────────────────
+    //
+    // 三处共用**同一个** VM：
+    //   - 采集页发起导入（发起后不跳页，留在原地继续浏览）
+    //   - 底栏显示「任务 N」
+    //   - 导入页显示进度与结果
+    //
+    // 放在 `Route.DanbooruImport` 分支里的话，只有那一屏看得见它 ——
+    // 采集页就无法「发起但不跳转」。
+    val danbooruVm: DanbooruImportViewModel = viewModel {
+        DanbooruImportViewModel(
+            client = AppGraph.danbooruClient(),
+            fetcher = AppGraph.danbooruTreeFetcher(),
+            treeImporter = DanbooruTreeImporter(AppGraph.database(context)),
+            writer = DanbooruLibraryWriter(Sha256Hasher()),
+            postImporter = DanbooruPostImporter(
+                database = AppGraph.database(context),
+                deviceId = AppGraph.DEVICE_ID,
+                rootId = AppGraph.ROOT_ID,
+            ),
+            root = AppGraph.libraryRoot(context),
+        )
+    }
+    val danbooruState by danbooruVm.state.collectAsStateWithLifecycle()
+    val importRunning = danbooruState.step == DanbooruStep.FetchingTree ||
+        danbooruState.step == DanbooruStep.Downloading
+
+    // 导入跑完要让库刷新，否则得手动切一次标签才看到新内容。
+    LaunchedEffect(danbooruState.step) {
+        if (danbooruState.step == DanbooruStep.Done) libraryVm.reload()
+    }
+
     // 统一的返回处理：先看栈能不能退，退不了才交还给系统。
     BackHandler(enabled = stack.canGoBack) {
         stack.pop()?.let { stack = it }
@@ -128,12 +160,11 @@ fun NexusAppRoot(
             RouteStack(listOf(base, target))
         }
     }
-    val bottomStatus = remember(stack.current) {
+    val bottomStatus = remember(stack.current, importRunning) {
         val root = AppGraph.libraryRoot(context)
         statusOf(
-            // TODO: 服务层与任务队列落地后，这里换成真实的活动任务数
-            //  （下载中 + 做种中）。现在没有 job 队列，编不出来就是 0。
-            backgroundTasks = 0,
+            // 目前只有导入这一种后台任务；服务层的做种/下载队列落地后在这里累加。
+            backgroundTasks = if (importRunning) 1 else 0,
             hasAllFilesPermission = Environment.isExternalStorageManager(),
             freeBytes = runCatching { root.usableSpace }.getOrDefault(0L),
         )
@@ -210,20 +241,8 @@ fun NexusAppRoot(
         }
 
         is Route.DanbooruImport -> {
-            val danbooruVm: DanbooruImportViewModel = viewModel {
-                DanbooruImportViewModel(
-                    client = AppGraph.danbooruClient(),
-                    fetcher = AppGraph.danbooruTreeFetcher(),
-                    treeImporter = DanbooruTreeImporter(AppGraph.database(context)),
-                    writer = DanbooruLibraryWriter(Sha256Hasher()),
-                    postImporter = DanbooruPostImporter(
-                        database = AppGraph.database(context),
-                        deviceId = AppGraph.DEVICE_ID,
-                        rootId = AppGraph.ROOT_ID,
-                    ),
-                    root = AppGraph.libraryRoot(context),
-                )
-            }
+            // VM 在顶层共享（见上），这里只负责按路由把链接灌进去。
+            //
             // 预填链接：从悬浮窗进来时带上剪贴板里的 URL，用户不用再粘。
             //
             // 从采集页的「导入」菜单进来时会带 scope + autoStart：
@@ -263,13 +282,12 @@ fun NexusAppRoot(
         is Route.Collect -> CollectScreen(
             presetUrl = current.presetUrl,
             onOpenImport = { url, scope ->
-                // 直接复用现成的 Danbooru 导入：拉关系树、写 sidecar、
-                // 按 hash 去重、写 asset/location 全都是现成的。
-                // 采集视图只负责「把用户带到正确的 URL」，不重复实现下载。
-                //
-                // autoStart：范围是采集页菜单里选的，这里不应该再让人选一遍。
-                stack = stack.push(Route.DanbooruImport(url, scope, autoStart = true))
+                // **不跳页**：导入在后台跑，用户留在当前网页继续看。
+                // 进度通过工具条按钮和底栏「任务 N」反馈。
+                danbooruVm.start(url, scope)
             },
+            importRunning = importRunning,
+            importProgress = danbooruState.progress,
             bottomBar = bottomBar,
         )
 

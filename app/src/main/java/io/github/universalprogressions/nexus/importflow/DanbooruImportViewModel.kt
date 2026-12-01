@@ -130,6 +130,25 @@ class DanbooruImportViewModel(
     }
 
     /**
+     * 从别处（采集页）发起一次导入，**不经过导入页面**。
+     *
+     * 同一时间只允许一个任务：正在跑就直接忽略 ——
+     * 否则两次「拉树」会互相覆盖 `fetched`，第二个任务拿到的是第一个的树。
+     *
+     * 上一轮停在「完成/确认」时先复位，不然新的那次会被旧状态挡住。
+     */
+    fun start(url: String, scope: TreeScope) {
+        val busy = _state.value.step == DanbooruStep.FetchingTree ||
+            _state.value.step == DanbooruStep.Downloading
+        if (busy) return
+
+        if (_state.value.step != DanbooruStep.EnterUrl) cancel()
+        setUrl(url)
+        setScope(scope)
+        fetchTree()
+    }
+
+    /**
      * 拉树。
      *
      * **只拿元数据**，不下载图片。节点数超过阈值时停在 [DanbooruStep.Confirm]
