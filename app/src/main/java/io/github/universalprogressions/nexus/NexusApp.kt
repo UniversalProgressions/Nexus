@@ -25,6 +25,7 @@ import io.github.universalprogressions.nexus.importer.DanbooruTreeImporter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importflow.DanbooruImportScreen
 import io.github.universalprogressions.nexus.importflow.DanbooruImportViewModel
+import io.github.universalprogressions.nexus.importflow.DanbooruStep
 import io.github.universalprogressions.nexus.importflow.ImportHomeScreen
 import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
@@ -223,10 +224,28 @@ fun NexusAppRoot(
                     root = AppGraph.libraryRoot(context),
                 )
             }
-            // 预填链接：从悬浮窗进来时带上剪贴板里的 URL，用户不用再粘
-            LaunchedEffect(current.presetUrl) {
-                if (current.presetUrl.isNotBlank()) {
+            // 预填链接：从悬浮窗进来时带上剪贴板里的 URL，用户不用再粘。
+            //
+            // 从采集页的「导入」菜单进来时会带 scope + autoStart：
+            // 那边的菜单已经替用户做完选择，这一屏不该再让选一遍。
+            LaunchedEffect(current.presetUrl, current.scope, current.autoStart) {
+                if (current.presetUrl.isBlank()) return@LaunchedEffect
+                if (!current.autoStart) {
                     danbooruVm.setUrl(current.presetUrl)
+                    return@LaunchedEffect
+                }
+
+                // 上一轮停在「完成」或「等你确认」时先复位，否则新的那次会被旧状态挡住。
+                // 正在拉到一半/下载中则不动它 —— 那种情况下用户该看到的是当前进度。
+                when (danbooruVm.state.value.step) {
+                    DanbooruStep.Done, DanbooruStep.Confirm -> danbooruVm.cancel()
+                    else -> Unit
+                }
+
+                danbooruVm.setUrl(current.presetUrl)
+                danbooruVm.setScope(current.scope)
+                if (danbooruVm.state.value.step == DanbooruStep.EnterUrl) {
+                    danbooruVm.fetchTree()
                 }
             }
 
@@ -243,11 +262,13 @@ fun NexusAppRoot(
 
         is Route.Collect -> CollectScreen(
             presetUrl = current.presetUrl,
-            onOpenImport = { url ->
-                // 直接复用现成的 Danbooru 导入：拉整棵关系树、写 sidecar、
+            onOpenImport = { url, scope ->
+                // 直接复用现成的 Danbooru 导入：拉关系树、写 sidecar、
                 // 按 hash 去重、写 asset/location 全都是现成的。
                 // 采集视图只负责「把用户带到正确的 URL」，不重复实现下载。
-                stack = stack.push(Route.DanbooruImport(url))
+                //
+                // autoStart：范围是采集页菜单里选的，这里不应该再让人选一遍。
+                stack = stack.push(Route.DanbooruImport(url, scope, autoStart = true))
             },
             bottomBar = bottomBar,
         )

@@ -1,5 +1,7 @@
 package io.github.universalprogressions.nexus
 
+import io.github.universalprogressions.nexus.gallerydl.TreeScope
+
 /**
  * 一屏。
  *
@@ -53,8 +55,15 @@ sealed interface Route {
      *
      * @param presetUrl 预填的链接。从悬浮窗进来时会带上剪贴板里的 URL，
      *   用户不用再粘一次。
+     * @param scope 拉多少。采集页的「导入」菜单会把它先选好再跳过来。
+     * @param autoStart 到了就**直接开始**，不再等用户点「查找」。
+     *   从采集页菜单进来时为 true —— 那边的选择已经替代了这一屏的表单。
      */
-    data class DanbooruImport(val presetUrl: String = "") : Route
+    data class DanbooruImport(
+        val presetUrl: String = "",
+        val scope: TreeScope = TreeScope.Single,
+        val autoStart: Boolean = false,
+    ) : Route
 
     /** 存储管理：库根、整理、恢复。 */
     data object Storage : Route
@@ -79,7 +88,16 @@ sealed interface Route {
         is Viewer -> "viewer:$workId:$page"
         Import -> "import"
         ImportHome -> "import-home"
-        is DanbooruImport -> "danbooru-import:$presetUrl"
+        is DanbooruImport ->
+            // 默认值（单张 + 不自动开始）保持旧格式，别让老编码失效。
+            if (scope == TreeScope.Single && !autoStart) {
+                "danbooru-import:$presetUrl"
+            } else {
+                "danbooru-import!" +
+                    (if (scope == TreeScope.WholeTree) "whole" else "single") +
+                    ":" + (if (autoStart) "1" else "0") +
+                    ":$presetUrl"
+            }
         Storage -> "storage"
         is Collect -> "collect:$presetUrl"
     }
@@ -98,6 +116,27 @@ sealed interface Route {
         fun decode(text: String): Route? = when {
             text == "import" -> Import
             text == "import-home" -> ImportHome
+            // 新格式：danbooru-import!{scope}:{autoStart}:{url}
+            //   用 `!` 而不是再塞一个冒号，是为了和旧格式一眼分开。
+            //   URL 里本来就有冒号，所以只按前两个冒号切。
+            text.startsWith("danbooru-import!") -> {
+                val rest = text.removePrefix("danbooru-import!")
+                val scopeEnd = rest.indexOf(':')
+                val autoEnd = if (scopeEnd < 0) -1 else rest.indexOf(':', scopeEnd + 1)
+                if (scopeEnd <= 0 || autoEnd <= 0) {
+                    null
+                } else {
+                    DanbooruImport(
+                        presetUrl = rest.substring(autoEnd + 1),
+                        scope = if (rest.substring(0, scopeEnd) == "whole") {
+                            TreeScope.WholeTree
+                        } else {
+                            TreeScope.Single
+                        },
+                        autoStart = rest.substring(scopeEnd + 1, autoEnd) == "1",
+                    )
+                }
+            }
             // 格式：danbooru-import:{url}。url 可能为空（从库列表进入）。
             // 只取第一个冒号之后的所有内容，因为 URL 里本来就有 `https:`。
             text.startsWith("danbooru-import:") ->

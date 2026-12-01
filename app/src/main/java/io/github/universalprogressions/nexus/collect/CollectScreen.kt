@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.universalprogressions.nexus.gallerydl.TreeScope
 
 /**
  * 采集入口。
@@ -98,8 +102,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 @Composable
 fun CollectScreen(
     presetUrl: String = "",
-    /** 把整页交给已有的导入流程（当前只有 danbooru 会触发）。 */
-    onOpenImport: (String) -> Unit,
+    /** 把整页交给已有的导入流程（当前只有 danbooru 会触发），带上用户选的范围。 */
+    onOpenImport: (String, TreeScope) -> Unit,
     /** 全局底部导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
 ) {
@@ -405,7 +409,7 @@ private fun PageToolbar(
     onForward: () -> Unit,
     onReload: () -> Unit,
     onOpenInBrowser: () -> Unit,
-    onOpenImport: (String) -> Unit,
+    onOpenImport: (String, TreeScope) -> Unit,
 ) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -446,7 +450,7 @@ private fun PageToolbar(
 
             // 目前只有 danbooru 会走到这里（LinkAnalyzer 的唯一 Supported）。
             if (offer is CollectOffer.Importable) {
-                Button(onClick = { onOpenImport(offer.url) }) { Text("导入") }
+                ImportButton(onPick = { scope -> onOpenImport(offer.url, scope) })
             }
         }
     }
@@ -457,6 +461,63 @@ private fun openInBrowser(context: Context, url: String) {
     if (url.isBlank()) return
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+}
+
+/**
+ * 「导入」按钮：点开**向上展开**一个菜单，先选范围。
+ *
+ * ## 为什么不直接跳去导入页再选
+ *
+ * 用户在采集页已经决定了要什么，再多一跳一选纯属浪费。而且从「我看到了 → 我要这张」
+ * 到「开始下载」之间每多一步，中途放弃的概率就高一分。
+ *
+ * 菜单本身**向上展开**：按钮在屏幕底部，`DropdownMenu` 下方没有空间时会自动翻上去。
+ */
+@Composable
+private fun ImportButton(onPick: (TreeScope) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        Button(onClick = { expanded = true }) {
+            Text("导入")
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+        }
+
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("只导入这一张")
+                        Text(
+                            text = "只下载当前帖子",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                onClick = {
+                    expanded = false
+                    onPick(TreeScope.Single)
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("导入整棵树")
+                        Text(
+                            text = "含父帖、子帖、同系列；节点多时会先确认",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                onClick = {
+                    expanded = false
+                    onPick(TreeScope.WholeTree)
+                },
+            )
+        }
     }
 }
 

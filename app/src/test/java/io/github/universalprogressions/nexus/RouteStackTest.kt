@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import io.github.universalprogressions.nexus.gallerydl.TreeScope
 import org.junit.Test
 
 /**
@@ -58,6 +59,28 @@ class RouteStackTest {
     fun `danbooru import without colon after type is empty preset`() {
         // 兼容旧格式（早期是 data object，编码为 "danbooru-import"）
         assertEquals(Route.DanbooruImport(), Route.decode("danbooru-import"))
+    }
+
+    @Test
+    fun `danbooru import carries scope and auto start`() {
+        val url = "https://danbooru.donmai.us/posts/12177412"
+        val route = Route.DanbooruImport(
+            presetUrl = url,
+            scope = TreeScope.WholeTree,
+            autoStart = true,
+        )
+        // 采集页菜单选完范围后跳过来，这两个字段必须活着 ——
+        // 否则进程被回收一次，回来就退化成「单张 + 不自动开始」
+        assertEquals(route, Route.decode(route.encode()))
+    }
+
+    @Test
+    fun `danbooru import legacy encoding means single and no auto start`() {
+        val url = "https://danbooru.donmai.us/posts/1"
+        val decoded = Route.decode("danbooru-import:$url") as Route.DanbooruImport
+        assertEquals(url, decoded.presetUrl)
+        assertEquals(TreeScope.Single, decoded.scope)
+        assertFalse(decoded.autoStart)
     }
 
     // ---------------------------------------------------------------- 采集入口路由

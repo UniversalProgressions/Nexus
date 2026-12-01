@@ -106,30 +106,34 @@ fun DanbooruImportScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "贴一个 Danbooru 帖子的链接。默认只导入这一张；" +
-                    "如果要整棵树（父帖、子帖、同系列的其他版本），在下面选一下。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // 表单只在「还没开始」时出现。
+            //
+            // 从采集页的导入菜单进来时会带 autoStart —— 那边已经替用户选好范围，
+            // 这一屏直接进入下载。再摆着链接框和范围单选，会让人以为还要再点一次。
+            if (state.step == DanbooruStep.EnterUrl) {
+                Text(
+                    text = "贴一个 Danbooru 帖子的链接。默认只导入这一张；" +
+                        "如果要整棵树（父帖、子帖、同系列的其他版本），在下面选一下。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
-            OutlinedTextField(
-                value = state.urlInput,
-                onValueChange = vm::setUrl,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Danbooru 链接") },
-                placeholder = { Text("https://danbooru.donmai.us/posts/…") },
-                singleLine = true,
-                enabled = state.step == DanbooruStep.EnterUrl ||
-                    state.step == DanbooruStep.FetchingTree,
-            )
+                OutlinedTextField(
+                    value = state.urlInput,
+                    onValueChange = vm::setUrl,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Danbooru 链接") },
+                    placeholder = { Text("https://danbooru.donmai.us/posts/…") },
+                    singleLine = true,
+                )
 
-            // 范围选择。只在还没开始拉的时候可选。
-            ScopeSelector(
-                scope = state.scope,
-                enabled = state.step == DanbooruStep.EnterUrl,
-                onSelect = vm::setScope,
-            )
+                // 范围选择。只在还没开始拉的时候可选。
+                ScopeSelector(
+                    scope = state.scope,
+                    enabled = true,
+                    onSelect = vm::setScope,
+                )
+            }
 
             state.error?.let { error ->
                 Text(
