@@ -104,6 +104,32 @@ sealed interface LibraryPath {
         override val isFolder: Boolean get() = multiFile
     }
 
+    /**
+     * 通用兜底：`{root}/{site}/{unknown}/` —— 站点已知、但没有作者信息。
+     *
+     * ## 为什么需要它
+     *
+     * 以前兜底分支**硬编码成 [Pixiv]**：于是「danbooru 里没有画师的帖子」
+     * 会被整理进 `pixiv/unknown/`。恢复扫描又从那个路径读回来，
+     * 看起来就像凭空多了一个 Pixiv 作品 —— 真机上就是这么困惑过。
+     *
+     * 兜底路径必须**跟着站点走**，永远不要把 A 站的内容放进 B 站的目录。
+     *
+     * 多一层 `unknown` 是为了和 `artists/{id}` / `{user_id}` 同构：
+     * 没有作者的作品不该散落在站点根目录，和别人的目录混在一起。
+     */
+    data class SiteFolder(
+        val root: File,
+        val site: String,
+        override val workId: String,
+        val multiFile: Boolean,
+    ) : LibraryPath {
+        override val parentDir: File
+            get() = File(File(root, site), DIR_UNKNOWN)
+
+        override val isFolder: Boolean get() = multiFile
+    }
+
     companion object {
         const val SITE_NHENTAI = "nhentai"
         const val SITE_DANBOORU = "danbooru"
@@ -111,6 +137,9 @@ sealed interface LibraryPath {
 
         const val DIR_POOLS = "pools"
         const val DIR_ARTISTS = "artists"
+
+        /** 没有作者信息时的目录名（见 [SiteFolder]）。 */
+        const val DIR_UNKNOWN = "unknown"
 
         /** 多文件 work 的 sidecar 文件名（隐藏文件，免得在文件管理器里很吵）。 */
         const val SIDECAR_FOLDER_NAME = ".nexus.json"

@@ -30,6 +30,39 @@ class LibraryPathTest {
     // ------------------------------------------------------------ danbooru
 
     @Test
+    fun `danbooru without artist never lands under pixiv`() {
+        // 回归：兜底分支曾经硬编码 `LibraryPath.Pixiv`，
+        // 于是没有画师的 danbooru 帖子被搬进 `pixiv/unknown/`，
+        // 恢复后看起来像凭空多了一个 Pixiv 作品。
+        val style = LibraryOrganizer.Style(
+            site = LibraryPath.SITE_DANBOORU,
+            workId = "7424449",
+            kind = "artist_post",
+            artist = null,
+        )
+        val path = style.toPath(root, multiFile = false)
+
+        assertFalse(
+            "danbooru 的作品不能出现在 pixiv 目录下：${path.workDir}",
+            path.workDir.absolutePath.contains(LibraryPath.SITE_PIXIV),
+        )
+        assertEquals(File(root, "danbooru/artists/unknown"), path.parentDir)
+    }
+
+    @Test
+    fun `unknown site falls back to its own site directory`() {
+        val style = LibraryOrganizer.Style(
+            site = "twitter",
+            workId = "999",
+            kind = "artist_post",
+            artist = null,
+        )
+        val path = style.toPath(root, multiFile = false)
+
+        assertEquals(File(root, "twitter/unknown"), path.parentDir)
+    }
+
+    @Test
     fun `danbooru pool always gets its own folder`() {
         val path = LibraryPath.DanbooruPool(root, "12345")
 

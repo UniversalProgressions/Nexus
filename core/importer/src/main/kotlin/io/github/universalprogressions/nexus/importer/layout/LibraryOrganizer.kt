@@ -316,10 +316,22 @@ class LibraryOrganizer(
                 )
             }
 
-            // 兜底：没有作者信息时，按单文件平铺到站点目录下
-            return LibraryPath.Pixiv(
+            // 兜底：没有作者信息。
+            //
+            // **必须按站点分目录**。以前这里硬编码 `LibraryPath.Pixiv`，
+            // 于是 danbooru 的无画师作品被整理进 `pixiv/unknown/` ——
+            // 恢复时又从那个路径读回来，看起来像凭空多了一个 Pixiv 作品。
+            if (site == LibraryPath.SITE_DANBOORU) {
+                return LibraryPath.DanbooruArtist(
+                    root = root,
+                    artistId = LibraryPath.DIR_UNKNOWN,
+                    workId = workId,
+                    multiFile = multiFile,
+                )
+            }
+            return LibraryPath.SiteFolder(
                 root = root,
-                userId = "unknown",
+                site = site,
                 workId = workId,
                 multiFile = multiFile,
             )
