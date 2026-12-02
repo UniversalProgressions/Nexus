@@ -11,6 +11,7 @@ import io.github.universalprogressions.nexus.model.WorkLayout
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -525,6 +526,32 @@ class LibraryRecoveryTest {
         assertEquals("不能因为重跑多建一个 work", 1, database.works.summaries().size)
     }
 
+    @Test
+    fun `重跑恢复会把“文件还在但标了 missing”的位置纠正回来`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val dir = File(root, "danbooru/aa/bb").apply { mkdirs() }
+        val image = file(dir, "fix.jpg", "fix-bytes")
+        val hash = RealHasher().hex(image.readBytes()).toHex()
+        writePostSidecar(
+            dir,
+            hash,
+            DanbooruPostSidecar(postId = 55, sha256 = hash, file = image.name),
+        )
+
+        recovery.recover(root)
+
+        val work = database.works.findBySource("danbooru", "55")!!
+        val assetId = database.works.members(work.id).single().assetId
+        val location = database.assets.locationsOf(assetId).single()
+
+        // 模拟真机上的漂移：文件明明在，DB 却标成丢了
+        database.assets.setMissing(location.id, missing = true)
+
+        recovery.recover(root)
+
+        val after = database.assets.locationsOf(assetId).single()
+        assertFalse("文件还在，重跑恢复该把 missing 纠正回来", after.isMissing)
+    }
     // ------------------------------------------------------------ helpers
 
     private fun writePostSidecar(dir: File, sha: String, post: DanbooruPostSidecar) {

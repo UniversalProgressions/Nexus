@@ -522,7 +522,8 @@ class LibraryRecovery(
             created
         }
 
-        if (database.assets.findLocation(deviceId, file.absolutePath) == null) {
+        val existing = database.assets.findLocation(deviceId, file.absolutePath)
+        if (existing == null) {
             val hasPrimary = database.assets.locationsOf(asset.id).any { it.isPrimary }
             database.assets.insertLocation(
                 AssetLocation(
@@ -539,6 +540,22 @@ class LibraryRecovery(
                     lastSeenRun = 0L,
                 ),
             )
+        } else {
+            // 位置已经在，但状态可能是旧的。
+            //
+            // 我们刚刚才把这个文件读出来算过 hash —— 它在磁盘上，
+            // 那 is_missing 就不能是 1（真机上踩过：文件在、DB 说丢了）。
+            if (existing.isMissing) {
+                database.assets.setMissing(existing.id, missing = false)
+            }
+
+            // 主位置如果指向一个已经不存在的文件，把这个**已验证存在**的顶上。
+            // 否则 work 的成员路径会一直解析到那个不存在的副本。
+            val primary = database.assets.locationsOf(asset.id).firstOrNull { it.isPrimary }
+            val primaryMissing = primary != null && !File(primary.path).isFile
+            if (!existing.isPrimary && primaryMissing) {
+                database.assets.promoteToPrimary(asset.id, existing.id)
+            }
         }
 
         return asset.id
