@@ -56,23 +56,35 @@ fun CoverImage(
 
         val result = withContext(Dispatchers.IO) {
             val file = File(path)
-            if (!file.exists()) return@withContext null
-
-            val cacheDir = Thumbnails.cacheDir(context.cacheDir)
-            val cacheFile = Thumbnails.cacheFile(cacheDir, file, targetSize)
-
-            if (cacheFile.exists()) {
-                runCatching {
-                    android.graphics.BitmapFactory.decodeFile(cacheFile.absolutePath)
-                }.getOrNull()
+            if (!file.exists()) {
+                null
             } else {
-                Thumbnails.decode(file, targetSize)?.also { decoded ->
-                    // 写缓存失败不影响显示
-                    runCatching {
-                        cacheFile.outputStream().use { out ->
-                            decoded.compress(Bitmap.CompressFormat.PNG, 90, out)
+                val cacheDir = Thumbnails.cacheDir(context.cacheDir)
+                val cacheFile = Thumbnails.cacheFile(cacheDir, file, targetSize)
+                val key = cacheFile.absolutePath
+
+                // 先看内存。滚回来时这就是全部开销 —— 一次哈希表查找。
+                val inMemory = CoverCache.get(key)
+                if (inMemory != null) {
+                    inMemory
+                } else {
+                    val decoded = if (cacheFile.exists()) {
+                        runCatching {
+                            android.graphics.BitmapFactory.decodeFile(cacheFile.absolutePath)
+                        }.getOrNull()
+                    } else {
+                        Thumbnails.decode(file, targetSize)?.also { decoded ->
+                            // 写缓存失败不影响显示
+                            runCatching {
+                                cacheFile.outputStream().use { out ->
+                                    decoded.compress(Bitmap.CompressFormat.PNG, 90, out)
+                                }
+                            }
                         }
                     }
+
+                    if (decoded != null) CoverCache.put(key, decoded)
+                    decoded
                 }
             }
         }
