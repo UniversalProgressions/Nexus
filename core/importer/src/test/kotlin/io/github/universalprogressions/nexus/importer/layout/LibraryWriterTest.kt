@@ -64,11 +64,11 @@ class LibraryWriterTest {
         assertEquals("2.jpg", result.written[1].name)
 
         // 文件真的在
-        assertEquals("aaa", File(root, "nhentai/691431/1.jpg").readText())
-        assertEquals("bbb", File(root, "nhentai/691431/2.jpg").readText())
+        assertEquals("aaa", File(root, "nhentai/691/691431/1.jpg").readText())
+        assertEquals("bbb", File(root, "nhentai/691/691431/2.jpg").readText())
 
         // sidecar 在，且记录了成员
-        val sidecarFile = File(root, "nhentai/691431/.nexus.json")
+        val sidecarFile = File(root, "nhentai/691/691431/.nexus.json")
         assertTrue(sidecarFile.isFile)
         val sidecar = LibrarySidecar.decodeOrNull(sidecarFile.readText())
         assertNotNull(sidecar)
@@ -95,14 +95,14 @@ class LibraryWriterTest {
         )
 
         val sidecar = LibrarySidecar.decodeOrNull(
-            File(root, "nhentai/1/.nexus.json").readText(),
+            File(root, "nhentai/000/1/.nexus.json").readText(),
         )!!
         val ref = sidecar.files.single()
         assertEquals("1.jpg", ref.name)
         assertEquals(7, ref.page)
         assertEquals(3L, ref.size)
         // sha256 存的是十六进制，可以直接与 sidecar 的字段对比
-        assertEquals(hasher.hash(File(root, "nhentai/1/1.jpg")).toHex(), ref.sha256)
+        assertEquals(hasher.hash(File(root, "nhentai/000/1/1.jpg")).toHex(), ref.sha256)
     }
 
     // ------------------------------------------------------------ 删源时机
@@ -189,7 +189,7 @@ class LibraryWriterTest {
         // 目录里只有一个 1.jpg（没有 _1 副本）
         assertEquals(
             listOf(".nexus.json", "1.jpg"),
-            File(root, "nhentai/1").listFiles()!!.map { it.name }.sorted(),
+            File(root, "nhentai/000/1").listFiles()!!.map { it.name }.sorted(),
         )
     }
 
@@ -218,9 +218,9 @@ class LibraryWriterTest {
 
         assertTrue(result.failures.toString(), result.ok)
         assertEquals("1_1.jpg", result.written.single().name)
-        assertEquals("zzz", File(root, "nhentai/1/1_1.jpg").readText())
+        assertEquals("zzz", File(root, "nhentai/000/1/1_1.jpg").readText())
         // 原来的没被动
-        assertEquals("aaa", File(root, "nhentai/1/1.jpg").readText())
+        assertEquals("aaa", File(root, "nhentai/000/1/1.jpg").readText())
     }
 
     // ------------------------------------------------------------ danbooru pool

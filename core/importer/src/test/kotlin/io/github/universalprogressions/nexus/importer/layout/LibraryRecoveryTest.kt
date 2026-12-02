@@ -59,7 +59,7 @@ class LibraryRecoveryTest {
     @Test
     fun `recovers an nhentai work from its sidecar`() = runTest {
         val root = tmp.newFolder("Nexus")
-        val workDir = File(root, "nhentai/691431").apply { mkdirs() }
+        val workDir = File(root, "nhentai/691/691431").apply { mkdirs() }
         val a = file(workDir, "1.jpg", "aaa")
         val b = file(workDir, "2.jpg", "bbb")
 
@@ -131,7 +131,7 @@ class LibraryRecoveryTest {
     @Test
     fun `recovers tags onto the work`() = runTest {
         val root = tmp.newFolder("Nexus")
-        val workDir = File(root, "nhentai/1").apply { mkdirs() }
+        val workDir = File(root, "nhentai/000/1").apply { mkdirs() }
         val a = file(workDir, "1.jpg", "aaa")
 
         writeSidecar(
@@ -160,7 +160,7 @@ class LibraryRecoveryTest {
     @Test
     fun `running twice does not duplicate anything`() = runTest {
         val root = tmp.newFolder("Nexus")
-        val workDir = File(root, "nhentai/1").apply { mkdirs() }
+        val workDir = File(root, "nhentai/000/1").apply { mkdirs() }
         val a = file(workDir, "1.jpg", "aaa")
 
         writeSidecar(
@@ -189,7 +189,7 @@ class LibraryRecoveryTest {
     @Test
     fun `missing member is reported but work still recovers`() = runTest {
         val root = tmp.newFolder("Nexus")
-        val workDir = File(root, "nhentai/1").apply { mkdirs() }
+        val workDir = File(root, "nhentai/000/1").apply { mkdirs() }
         val a = file(workDir, "1.jpg", "aaa")
 
         writeSidecar(
@@ -220,7 +220,7 @@ class LibraryRecoveryTest {
     @Test
     fun `content mismatch is reported and the file is not linked`() = runTest {
         val root = tmp.newFolder("Nexus")
-        val workDir = File(root, "nhentai/1").apply { mkdirs() }
+        val workDir = File(root, "nhentai/000/1").apply { mkdirs() }
         // 磁盘上的内容是 "zzz"，但 sidecar 说 sha256 是 "aaa" 的
         file(workDir, "1.jpg", "zzz")
 
@@ -254,11 +254,11 @@ class LibraryRecoveryTest {
     @Test
     fun `unreadable sidecar does not abort the whole recovery`() = runTest {
         val root = tmp.newFolder("Nexus")
-        val badDir = File(root, "nhentai/1").apply { mkdirs() }
+        val badDir = File(root, "nhentai/000/1").apply { mkdirs() }
         file(badDir, ".nexus.json", "{ this is not json")
         file(badDir, "1.jpg", "aaa")
 
-        val goodDir = File(root, "nhentai/2").apply { mkdirs() }
+        val goodDir = File(root, "nhentai/000/2").apply { mkdirs() }
         val good = file(goodDir, "1.jpg", "bbb")
         writeSidecar(
             goodDir,
@@ -483,7 +483,7 @@ class LibraryRecoveryTest {
         )
 
         // ② nhentai 的 work 级 sidecar
-        val workDir = File(root, "nhentai/555").apply { mkdirs() }
+        val workDir = File(root, "nhentai/000/555").apply { mkdirs() }
         val page = file(workDir, "01.jpg", "page-bytes")
         writeSidecar(
             workDir,

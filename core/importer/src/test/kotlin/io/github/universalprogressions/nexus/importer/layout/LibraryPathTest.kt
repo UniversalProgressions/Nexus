@@ -21,14 +21,24 @@ class LibraryPathTest {
     fun `nhentai gallery always gets its own folder`() {
         val path = LibraryPath.Nhentai(root, "691431")
 
-        assertEquals(File(root, "nhentai/691431"), path.workDir)
+        assertEquals(File(root, "nhentai/691/691431"), path.workDir)
         assertTrue(path.isFolder)
         // 多文件 work 的 sidecar 在 work 目录里
-        assertEquals(File(root, "nhentai/691431/.nexus.json"), path.sidecarFile)
+        assertEquals(File(root, "nhentai/691/691431/.nexus.json"), path.sidecarFile)
     }
 
+    @Test
+    fun `nhentai id is bucketed by thousands`() {
+        // 三位数以内落进 000 桶，不需要特例；边界 999/1000 必须分开
+        assertEquals(File(root, "nhentai/000/1"), LibraryPath.Nhentai(root, "1").workDir)
+        assertEquals(File(root, "nhentai/000/999"), LibraryPath.Nhentai(root, "999").workDir)
+        assertEquals(File(root, "nhentai/001/1000"), LibraryPath.Nhentai(root, "1000").workDir)
+        assertEquals(
+            File(root, "nhentai/656/656189"),
+            LibraryPath.Nhentai(root, "656189").workDir,
+        )
+    }
     // ------------------------------------------------------------ danbooru
-
     @Test
     fun `danbooru without artist never lands under pixiv`() {
         // 回归：兜底分支曾经硬编码 `LibraryPath.Pixiv`，
