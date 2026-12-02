@@ -6,6 +6,7 @@ import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.WorkMember
 import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.importer.WorkDeleter
+import io.github.universalprogressions.nexus.importer.WorkMemberDeleter
 import io.github.universalprogressions.nexus.model.Id
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -133,6 +134,8 @@ class LibraryViewModel(
     private val database: NexusDatabase,
     private val refresher: WorkRefresher,
     private val deleter: WorkDeleter,
+    /** 删作品里的单张图片（查看器里的「删除本页」）。 */
+    private val memberDeleter: WorkMemberDeleter,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -580,6 +583,27 @@ class LibraryViewModel(
      * @param keepMessage 保留当前的刷新提示。
      *   刷新完需要重读数据，但不能把刚算出来的「已刷新 N 项」冲掉。
      */
+    /**
+     * 删掉当前作品里的一页（查看器的「删除本页」）。
+     *
+     * 刷新策略：删完重新 openWork —— 页列表、封面、成员数全是从这里来的，
+     * 不重读的话查看器还显示着已经不存在的页。
+     */
+    fun deleteMember(workId: Id, assetId: Id) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { memberDeleter.delete(workId, assetId) }.getOrNull()
+            }
+            // 失败也要重开：文件可能已经没了，界面该反映真实状态。
+            openWork(workId)
+            if (result == null || !result.deleted) {
+                _detail.update {
+                    it.copy(error = result?.reason ?: "删除这一页失败")
+                }
+            }
+            reload()
+        }
+    }
     fun openWork(id: Id, keepMessage: Boolean = false) {
         viewModelScope.launch {
             val previousMessage = if (keepMessage) _detail.value.refreshMessage else null

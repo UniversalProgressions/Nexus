@@ -16,7 +16,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.universalprogressions.nexus.database.WorkMember
+import io.github.universalprogressions.nexus.model.Id
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,6 +95,8 @@ import androidx.compose.foundation.Image
 fun PageViewerScreen(
     /** 每一页的文件路径；null 表示文件不可用。 */
     paths: List<String?>,
+    /** 与 [paths] 一一对应的 assetId —— 删「本页」时按它定位。 */
+    pageAssetIds: List<Id> = emptyList(),
     initialIndex: Int,
     onBack: () -> Unit,
     /**
@@ -115,6 +120,8 @@ fun PageViewerScreen(
      * null 表示还在加载 —— 浮层里会显示「还在加载…」，而不是空白。
      */
     metadata: WorkMetadataUi? = null,
+    /** 删掉某一页（广告页、多余封面）。null 表示不支持。 */
+    onDeletePage: ((Id) -> Unit)? = null,
 ) {
     val pagerState = rememberPagerState(
         initialPage = initialIndex.coerceIn(0, (paths.size - 1).coerceAtLeast(0)),
@@ -125,6 +132,9 @@ fun PageViewerScreen(
     // 元数据浮层。入口在「点中间唤出的底部菜单」里；
     // 沉浸模式下工具栏整体隐藏，所以那时候也进不来 —— 符合预期。
     var showMetadata by remember { mutableStateOf(false) }
+
+    // 待确认删除的那一页（assetId）。非 null 时弹确认框。
+    var pendingDelete by remember { mutableStateOf<Id?>(null) }
 
     // 用协程翻页：`animateScrollToPage` 是 suspend 的，而 onTap 不是。
     val scope = rememberCoroutineScope()
@@ -321,6 +331,26 @@ fun PageViewerScreen(
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f).padding(start = 8.dp),
                     )
+
+                    // 删本页。只有多页作品才给 —— 单页删了就空了，
+                    // 那种情况应该去库里删整个作品（那里能看到"会删什么"）。
+                    val currentAssetId = pageAssetIds.getOrNull(pagerState.currentPage)
+                    if (onDeletePage != null && paths.size > 1 && currentAssetId != null) {
+                        TextButton(onClick = { pendingDelete = currentAssetId }) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                            Text(
+                                text = "删除本页",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                    }
+
                     TextButton(onClick = { showMetadata = true }) {
                         Icon(
                             imageVector = Icons.Default.Info,
@@ -353,6 +383,28 @@ fun PageViewerScreen(
             WorkMetadataSheet(
                 metadata = metadata,
                 onDismiss = { showMetadata = false },
+            )
+        }
+
+        // 删「本页」的确认。和删整个作品的规矩一致：先说清后果，再动手。
+        pendingDelete?.let { assetId ->
+            AlertDialog(
+                onDismissRequest = { pendingDelete = null },
+                title = { Text("删除这一页？") },
+                text = { Text("文件会从磁盘上删掉，无法恢复。想删整个作品请回库里操作。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingDelete = null
+                            onDeletePage?.invoke(assetId)
+                        },
+                    ) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+                },
             )
         }
     }

@@ -22,6 +22,7 @@ import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.DanbooruPostImporter
 import io.github.universalprogressions.nexus.importer.DanbooruTreeImporter
+import io.github.universalprogressions.nexus.importer.WorkMemberDeleter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importflow.DanbooruImportScreen
 import io.github.universalprogressions.nexus.importflow.DanbooruImportViewModel
@@ -107,6 +108,7 @@ fun NexusAppRoot(
             database = AppGraph.database(context),
             refresher = AppGraph.workRefresher(context),
             deleter = AppGraph.workDeleter(context),
+            memberDeleter = WorkMemberDeleter(AppGraph.database(context)),
         )
     }
 
@@ -374,12 +376,17 @@ fun NexusAppRoot(
 
             PageViewerScreen(
                 paths = detail.members.map { it.path },
+                // 每一页对应的 assetId：删「本页」时要按 asset 定位，光有路径不够。
+                pageAssetIds = detail.members.map { it.assetId },
                 initialIndex = current.page,
                 onBack = { stack.pop()?.let { stack = it } },
                 workPosition = position,
                 // 元数据在 openWork() 时已经取回来了，这里只是排版；
                 // detail 还没加载完时是 null，浮层会显示「还在加载…」。
                 metadata = detail.toMetadataUi(),
+                onDeletePage = { assetId ->
+                    workId?.let { libraryVm.deleteMember(it, assetId) }
+                },
                 onNextWork = goNext,
                 onPreviousWork = goPrevious,
             )

@@ -50,6 +50,15 @@ SELECT COUNT(*) FROM work;
 insertWorkAsset:
 INSERT OR IGNORE INTO work_asset(work_id, asset_id, role) VALUES (?, ?, ?);
 
+/**
+ * 把一个 asset 从 work 的成员里摘掉。
+ *
+ * 只删关系，不删 asset 本身 —— 同一份内容可能还被别的 work 引用。
+ * 调用方负责判断"没人用了"之后再清 asset / location / 文件。
+ */
+deleteWorkAsset:
+DELETE FROM work_asset WHERE work_id = ? AND asset_id = ?;
+
 -- ---------------------------------------------------------------- DAG 边
 
 /**

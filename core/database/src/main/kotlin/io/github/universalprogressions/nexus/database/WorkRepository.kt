@@ -81,6 +81,16 @@ class WorkRepository(private val db: NexusDb) {
     }
 
     /**
+     * 把一个 asset 从 work 的成员里摘掉。
+     *
+     * 只删关系。asset / location / 文件由调用方在确认「没有别的 work 引用它」
+     * 之后再清理 —— 同一份内容可能被多个 work 共享。
+     */
+    fun removeAsset(workId: Id, assetId: Id) {
+        queries.deleteWorkAsset(workId.toBytes(), assetId.toBytes())
+    }
+
+    /**
      * 改归属与位置 —— 「整理」成功后调用（storage-layout.md §6）。
      *
      * 只动 `ownership` / `layout` / 两个路径，**不动 title / kind / source**。
