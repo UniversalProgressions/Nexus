@@ -8,6 +8,7 @@ import io.github.universalprogressions.nexus.storage.FileStorage
 import io.github.universalprogressions.nexus.storage.ScanOutcome
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -100,6 +101,25 @@ class LibraryScannerTest {
         assertEquals(3L, db.assets.count())
     }
 
+    @Test
+    fun `partial scan without sweep never marks other locations missing`() = runTest {
+        val root = library(
+            "work-a/1.png" to "aaa",
+            "work-b/1.png" to "bbb",
+        )
+
+        // 完整扫描一次，两个位置都是 present
+        scanner.scan(root, runId = 1)
+
+        // 模拟 WorkRefresher：只扫 work-a 的目录，且不做清扫
+        val result = scanner.scan(File(root, "work-a"), runId = 2, sweepMissing = false)
+
+        assertEquals("局部扫描不该标任何 missing", 0, result.markedMissing)
+
+        val b = db.assets.findLocation("test-device", File(root, "work-b/1.png").absolutePath)
+        assertTrue(b != null)
+        assertFalse("别的作品的文件不能因为没扫到就被标成丢了", b!!.isMissing)
+    }
     // ---------------------------------------------------------------- 重扫
 
     @Test

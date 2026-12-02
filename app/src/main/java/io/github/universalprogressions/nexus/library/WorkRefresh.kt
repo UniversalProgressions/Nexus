@@ -85,7 +85,10 @@ class WorkRefresher(
             }
 
             val runId = database.scanRuns.next()
-            val result = scanner.scan(folder, runId)
+            // **sweepMissing = false**：这里只扫了一个作品的目录，
+            // 而清扫是按整个 root 判定的 —— 开着它会把别的作品的
+            // 位置全标成 missing（真机上出现过 16 个假丢失）。
+            val result = scanner.scan(folder, runId, sweepMissing = false)
 
             // 只统计**属于这个 work** 的变化，而不是整个目录的
             totalUpdated += result.updated

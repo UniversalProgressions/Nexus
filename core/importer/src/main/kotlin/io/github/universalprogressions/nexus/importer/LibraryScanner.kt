@@ -63,6 +63,20 @@ class LibraryScanner(
     suspend fun scan(
         root: File,
         runId: Long,
+        /**
+         * 扫完要不要做「missing 清扫」。
+         *
+         * **只有完整的库根扫描才能传 true**。清扫是按 rootId 做的：
+         * 本次没看到的位置一律标 missing。如果只扫了某一个作品的目录
+         * （`WorkRefresher` 就是这样），清扫会把**其他所有作品**的文件
+         * 全标成丢失 —— 真机上出现过 16 个假 missing。
+         *
+         * 局部扫描时传 false：文件没被看到不代表它没了。
+         *
+         * 注意顺序：它在 `onProgress` **之前**，这样尾随 lambda 仍然绑定
+         * 到 `onProgress`（放在最后会被当成 Boolean 的参数）。
+         */
+        sweepMissing: Boolean = true,
         onProgress: (Long) -> Unit = {},
     ): ScanResult = withContext(Dispatchers.IO) {
         val started = clock()
@@ -187,7 +201,7 @@ class LibraryScanner(
         //    RootUnavailable 时标 missing 会把整卷文件误判成删除
         //    （docs/spec/core-storage.md §5）。
         var markedMissing = 0
-        if (finalOutcome is ScanOutcome.Completed) {
+        if (sweepMissing && finalOutcome is ScanOutcome.Completed) {
             markedMissing = database.inTransaction {
                 val before = database.assets.countMissingUnderRoot(rootId)
                 database.assets.markStaleLocationsMissing(rootId, runId)
