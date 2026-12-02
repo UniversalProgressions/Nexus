@@ -229,6 +229,8 @@ fun NexusAppRoot(
                 ImportViewModel(
                     browser = AppGraph.browser(),
                     importer = AppGraph.importer(context),
+                    organizer = AppGraph.libraryOrganizer(context),
+                    root = AppGraph.libraryRoot(context),
                 )
             }
             ResumeEffect { importVm.refreshPermission() }

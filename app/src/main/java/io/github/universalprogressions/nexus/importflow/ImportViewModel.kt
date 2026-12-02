@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.browse.DirectoryBrowser
 import io.github.universalprogressions.nexus.importer.GalleryImporter
+import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
+import io.github.universalprogressions.nexus.importer.layout.LibraryPath
+import io.github.universalprogressions.nexus.importer.layout.LibrarySidecar
 import io.github.universalprogressions.nexus.importer.ImportResult
 import io.github.universalprogressions.nexus.nhentai.NhentaiClient
 import io.github.universalprogressions.nexus.nhentai.NhentaiException
@@ -106,6 +109,10 @@ data class ImportUiState(
 class ImportViewModel(
     val browser: DirectoryBrowser,
     private val importer: GalleryImporter,
+    /** 导入成功后把作品**搬进** Nexus 布局（导入 = 移动，不是只登记）。 */
+    private val organizer: LibraryOrganizer,
+    /** Nexus 库根。 */
+    private val root: File,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ImportUiState())
@@ -332,6 +339,49 @@ class ImportViewModel(
 
             outcome.fold(
                 onSuccess = { result ->
+                    // 导入成功 → 立刻搬进库。
+                    //
+                    // **这一步才是"导入即移动"**：以前只写了一条记录，
+                    // 文件留在用户的文件夹里、没有 sidecar，数据库一丢就恢复不出来。
+                    // 现在 copy-first 复制进布局、校验 sha256、成功后才删源。
+                    _state.update { it.copy(progressLabel = "正在搬进库…") }
+
+                    val organizeResult = withContext(Dispatchers.IO) {
+                        runCatching {
+                            organizer.organize(
+                                workId = result.workId,
+                                root = root,
+                                style = LibraryOrganizer.Style(
+                                    site = LibraryPath.SITE_NHENTAI,
+                                    workId = gallery.galleryId.toString(),
+                                    kind = "gallery",
+                                    tags = gallery.tags.map {
+                                        LibrarySidecar.Tag(
+                                            name = it.name,
+                                            category = it.category.wireName,
+                                        )
+                                    },
+                                    url = gallery.canonicalUrl,
+                                ),
+                                // 只有整理成功、校验通过，writer 才会删源。
+                                deleteSource = true,
+                            )
+                        }
+                    }
+
+                    organizeResult.exceptionOrNull()?.let { e ->
+                        // 文件已经进库了，只是"搬"这步失败 —— 告诉用户，别当成功。
+                        _state.update {
+                            it.copy(
+                                step = ImportStep.Done,
+                                progressLabel = null,
+                                importResult = result,
+                                error = "已登记，但搬进库失败：${e.message}",
+                            )
+                        }
+                        return@launch
+                    }
+
                     _state.update {
                         it.copy(
                             step = ImportStep.Done,

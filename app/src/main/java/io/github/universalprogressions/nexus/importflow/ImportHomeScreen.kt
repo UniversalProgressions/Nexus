@@ -53,9 +53,9 @@ fun ImportHomeScreen(
         ) {
             ImportOptionCard(
                 title = "本地文件夹登记",
-                detail = "已经在手机上的文件夹，选目录 + 贴来源链接，就地登记。",
-                // 说明代价：这不是「下载」，别让人以为点了就会去网上拉。
-                footnote = "不会移动或复制你的文件。",
+                detail = "选一个已经在手机上的文件夹，贴来源链接，导入后**搬进库**并写 sidecar。",
+                // 现在真的会移动文件了，必须说清楚——这决定了用户还能不能找回原位置。
+                footnote = "复制并校验通过后，原文件夹里的图片会被删除。",
                 onClick = onLocalImport,
             )
 
