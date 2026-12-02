@@ -23,6 +23,7 @@ import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.DanbooruPostImporter
 import io.github.universalprogressions.nexus.importer.DanbooruTreeImporter
 import io.github.universalprogressions.nexus.importer.WorkMemberDeleter
+import io.github.universalprogressions.nexus.importer.StaleRecordCleaner
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importflow.DanbooruImportScreen
 import io.github.universalprogressions.nexus.importflow.DanbooruImportViewModel
@@ -301,6 +302,7 @@ fun NexusAppRoot(
                     organizer = AppGraph.libraryOrganizer(context),
                     recovery = AppGraph.libraryRecovery(context),
                     doctor = AppGraph.doctorChecker(context),
+                    staleCleaner = StaleRecordCleaner(AppGraph.database(context)),
                     root = AppGraph.libraryRoot(context),
                 )
             }

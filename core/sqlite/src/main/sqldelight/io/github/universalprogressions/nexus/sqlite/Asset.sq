@@ -46,6 +46,24 @@ SELECT * FROM asset_location WHERE asset_id = ? ORDER BY is_primary DESC, path;
 selectLocationByDevicePath:
 SELECT * FROM asset_location WHERE device_id = ? AND path = ?;
 
+/**
+ * 全部位置。
+ *
+ * 只给「无效记录盘点」用 —— 量级等于库里的文件数，
+ * 不要放进任何会被频繁调用的路径。
+ */
+selectAllLocations:
+SELECT * FROM asset_location ORDER BY path;
+
+/**
+ * 没有被任何 work 引用的 asset（孤儿）。
+ *
+ * 典型来源：work 被删了，但 asset / location 行没跟着清。
+ */
+selectOrphanAssets:
+SELECT a.* FROM asset a
+WHERE NOT EXISTS (SELECT 1 FROM work_asset wa WHERE wa.asset_id = a.id);
+
 /** 触摸：本次扫描看到了它，更新 run 与文件属性。 */
 touchLocation:
 UPDATE asset_location

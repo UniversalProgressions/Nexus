@@ -70,6 +70,14 @@ class AssetRepository(private val db: NexusDb) {
     fun locationsOf(assetId: Id): List<AssetLocation> =
         queries.selectLocationsByAsset(assetId.toBytes()).executeAsList().map { it.toModel() }
 
+    /** 全库的位置。盘点「无效记录」时用，别放进高频路径。 */
+    fun allLocations(): List<AssetLocation> =
+        queries.selectAllLocations().executeAsList().map { it.toModel() }
+
+    /** 没有被任何 work 引用的 asset。 */
+    fun orphanAssets(): List<Asset> =
+        queries.selectOrphanAssets().executeAsList().map { it.toModel() }
+
     fun findLocation(deviceId: String, path: String): AssetLocation? =
         queries.selectLocationByDevicePath(deviceId, path).executeAsOneOrNull()?.toModel()
 

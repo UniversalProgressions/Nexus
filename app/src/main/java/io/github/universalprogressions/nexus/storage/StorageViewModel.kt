@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.importer.StaleRecordCleaner
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryPath
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
@@ -62,6 +63,14 @@ data class StorageUiState(
     /** 检查结果；null 表示还没跑过。 */
     val doctorReport: DoctorChecker.Report? = null,
     val doctorError: String? = null,
+
+    // ── 无效记录 ──────────────────────────────────────────
+    /** 正在盘点。 */
+    val staleScanning: Boolean = false,
+    /** 盘点结果；null 表示还没跑过。 */
+    val staleReport: StaleRecordCleaner.Report? = null,
+    /** 清理结果文案，展示后清空。 */
+    val staleMessage: String? = null,
 )
 
 /**
@@ -98,6 +107,8 @@ class StorageViewModel(
     private val organizer: LibraryOrganizer,
     private val recovery: LibraryRecovery,
     private val doctor: DoctorChecker,
+    /** 盘点 / 清理「数据库里有、磁盘上没有」的记录。 */
+    private val staleCleaner: StaleRecordCleaner,
     /** 库根。由 `AppGraph.libraryRoot(context)` 给出。 */
     private val root: File,
 ) : ViewModel() {
@@ -347,6 +358,65 @@ class StorageViewModel(
      * **只读**，不会改任何数据。发现问题后该怎么做由用户决定
      * （通常是跑一次「从磁盘恢复」）。
      */
+    // ------------------------------------------------------------ 无效记录
+
+    /**
+     * 盘点「数据库里有、磁盘上没有」的记录。
+     *
+     * **只读，不删**。让用户先看到有哪些，再决定清不清。
+     */
+    fun inspectStale() {
+        if (_state.value.staleScanning) return
+
+        viewModelScope.launch {
+            _state.update { it.copy(staleScanning = true, staleMessage = null) }
+
+            val report = withContext(Dispatchers.IO) {
+                runCatching { staleCleaner.inspect() }.getOrNull()
+            }
+
+            _state.update {
+                it.copy(
+                    staleScanning = false,
+                    staleReport = report,
+                    staleMessage = if (report == null) "盘点失败" else it.staleMessage,
+                )
+            }
+        }
+    }
+
+    /**
+     * 清理盘点出来的记录。**只删 DB 行，不碰磁盘**。
+     *
+     * 执行时会重新算一遍，不拿旧报告当依据。
+     */
+    fun cleanStale() {
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                runCatching { staleCleaner.clean() }.getOrNull()
+            }
+
+            val report = withContext(Dispatchers.IO) {
+                runCatching { staleCleaner.inspect() }.getOrNull()
+            }
+
+            _state.update {
+                it.copy(
+                    staleReport = report,
+                    staleMessage = if (removed == null) {
+                        "清理失败"
+                    } else {
+                        "已清理 " + removed + " 条记录"
+                    },
+                )
+            }
+        }
+    }
+
+    /** 关掉清理结果提示。 */
+    fun dismissStaleMessage() {
+        _state.update { it.copy(staleMessage = null) }
+    }
     fun runDoctor() {
         if (_state.value.checking) return
 

@@ -9,14 +9,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +38,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -110,6 +119,14 @@ fun StorageScreen(
                 item { RecoverCard(state = state, onRecover = vm::recover) }
 
                 item { DoctorCard(state = state, onCheck = vm::runDoctor) }
+
+                item {
+                    StaleCard(
+                        state = state,
+                        onInspect = vm::inspectStale,
+                        onClean = vm::cleanStale,
+                    )
+                }
 
                 if (state.organizable.isNotEmpty()) {
                     item {
@@ -383,6 +400,119 @@ private fun DoctorCard(state: StorageUiState, onCheck: () -> Unit) {
     }
 }
 
+/**
+ * 无效记录：DB 里有、磁盘上没有。
+ *
+ * 刻意把「盘点」和「清理」分成两步：先看清楚有多少、是哪些，
+ * 再决定删不删。**只删记录，不动文件** —— 文件本来就不在了，
+ * 唯一的风险是卷没挂载时把整库误判成不存在。
+ */
+@Composable
+private fun StaleCard(
+    state: StorageUiState,
+    onInspect: () -> Unit,
+    onClean: () -> Unit,
+) {
+    var showAll by remember { mutableStateOf(false) }
+    val report = state.staleReport
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("无效记录", style = MaterialTheme.typography.titleSmall)
+
+            Text(
+                text = "数据库里记着、磁盘上却找不到的文件；以及没有被任何作品引用的残留记录。" +
+                    "清理只删记录，不会碰文件。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (report != null) {
+                if (report.isEmpty) {
+                    Text(
+                        text = "✓ 没有发现无效记录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    Text(
+                        text = "文件不存在：" + report.missingFiles.size + " 条",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    if (report.orphanAssets > 0) {
+                        Text(
+                            text = "孤儿记录：" + report.orphanAssets + " 个资产 / " + report.orphanLocations + " 条位置",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            state.staleMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            if (state.staleScanning) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onInspect) {
+                        Text(if (report == null) "检查" else "重新检查")
+                    }
+                    if (report != null && report.missingFiles.isNotEmpty()) {
+                        TextButton(onClick = { showAll = true }) {
+                            Text("查看全部（" + report.missingFiles.size + "）")
+                        }
+                    }
+                    if (report != null && !report.isEmpty) {
+                        Button(
+                            onClick = onClean,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) {
+                            Text("清理")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAll && report != null) {
+        AlertDialog(
+            onDismissRequest = { showAll = false },
+            title = { Text("不存在的文件（" + report.missingFiles.size + "）") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    report.missingFiles.forEach { broken ->
+                        Text(
+                            text = broken.path,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAll = false }) { Text("关闭") }
+            },
+        )
+    }
+}
 @Composable
 private fun RecoveryReportDialog(report: RecoveryReport, onDismiss: () -> Unit) {
     AlertDialog(
