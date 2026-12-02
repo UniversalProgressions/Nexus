@@ -161,8 +161,49 @@ class LibraryOrganizerTest {
         )
     }
 
-    // ------------------------------------------------------------ 幂等 / 冲突
+    @Test
+    fun `old managed copy is not marked missing while the file still exists`() = runTest {
+        val source = tmp.newFolder("bucket")
+        val a = file(source, "abc.jpg", "aaa")
 
+        // 已经在托管布局里、但位置是“历史错误”的那种：
+        // 整理器兜底曾经把 danbooru 作品放进 pixiv/unknown。
+        //
+        // 注意 ownership 仍是 Original —— 已经 managed 的作品 organize 会直接
+        // 返回 AlreadyManaged，不会走到位置迁移。这里要复现的是
+        // 「danbooru 导入的 location 是 Managed，但 work 还没整理」的状态。
+        val workId = insertWork(
+            ownership = Ownership.Original,
+            layout = WorkLayout.Flat,
+            folderPath = source.absolutePath,
+            files = listOf(a),
+            locationKind = LocationKind.Managed,
+        )
+
+        val root = tmp.newFolder("Nexus")
+        organizer.organize(
+            workId = workId,
+            root = root,
+            style = LibraryOrganizer.Style(
+                site = "danbooru",
+                workId = "7424449",
+                kind = "artist_post",
+            ),
+        )
+
+        val assetId = database.works.members(workId).single().assetId
+        val locations = database.assets.locationsOf(assetId)
+
+        // copy-first 不删源：文件还在磁盘上，那就不能标 missing，
+        // 否则一致性检查会一直报一个并不存在的坏数据。
+        val old = locations.first { it.path == a.absolutePath }
+        assertFalse("源文件还在，不能标 missing", old.isMissing)
+
+        // 新位置必须是 primary，否则 work 的成员路径还会解析到旧那份。
+        val primary = locations.single { it.isPrimary }
+        assertTrue("primary 应该是新位置：${'$'}{primary.path}", primary.path != a.absolutePath)
+    }
+    // ------------------------------------------------------------ 幂等 / 冲突
     @Test
     fun `already managed work is a no-op`() = runTest {
         val source = tmp.newFolder("user")
@@ -341,6 +382,7 @@ class LibraryOrganizerTest {
         layout: WorkLayout,
         folderPath: String?,
         files: List<File>,
+        locationKind: LocationKind = LocationKind.Original,
     ): Id {
         val workId = IdFactory.random()
         database.works.insert(
@@ -372,7 +414,7 @@ class LibraryOrganizerTest {
                     deviceId = "local",
                     path = f.absolutePath,
                     rootId = "shared",
-                    kind = LocationKind.Original,
+                    kind = locationKind,
                     isPrimary = true,
                     isMissing = false,
                     size = f.length(),

@@ -52,6 +52,17 @@ UPDATE asset_location
 SET last_seen_run = ?, is_missing = 0, size = ?, mtime_sec = ?
 WHERE id = ?;
 
+/**
+ * 显式设置某个位置的 missing 标记。
+ *
+ * 用于「整理」之后：copy-first 默认不删源，源文件还在磁盘上，
+ * 那它就没有丢 —— 不能被清扫标成 missing（否则一致性检查报假警报）。
+ */
+setLocationMissing:
+UPDATE asset_location
+SET is_missing = ?
+WHERE id = ?;
+
 /** 清扫：完整扫描走完后，把本 root 下没被看到的位置标 missing。 */
 markStaleLocationsMissing:
 UPDATE asset_location

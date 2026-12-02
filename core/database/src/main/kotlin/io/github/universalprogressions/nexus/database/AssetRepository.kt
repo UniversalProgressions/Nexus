@@ -123,4 +123,14 @@ class AssetRepository(private val db: NexusDb) {
     fun deleteLocation(id: Id) {
         queries.deleteLocation(id.toBytes())
     }
+
+    /**
+     * 显式设置 missing 标记。
+     *
+     * 比 `touchLocation` 精确：只改这一个标记，不动 `last_seen_run` ——
+     * 后者一旦被写成旧 runId，下一次清扫又会把它标回 missing。
+     */
+    fun setMissing(id: Id, missing: Boolean) {
+        queries.setLocationMissing(if (missing) 1L else 0L, id.toBytes())
+    }
 }

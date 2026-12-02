@@ -172,17 +172,32 @@ class LibraryOrganizer(
             val hash = hasherHash(file.sha256) ?: return@forEach
             val asset = database.assets.findByHash(hash) ?: return@forEach
 
-            // 旧的 original location：同一 asset、路径是来源位置之一
+            // 旧位置：不在新 work 目录下的那些。分三种情况，**不能一律删行**：
+            // - Original（就地的源）：整理完就不属于这个 work 了，删行、不动文件；
+            // - 托管的旧副本、文件还在：留着，且**不能标 missing** ——
+            //   文件明明在，标 missing 会让一致性检查一直报假警报；
+            // - 文件真没了：删行。
             database.assets.locationsOf(asset.id)
-                .filter { it.kind == LocationKind.Original && !isUnder(text = it.path, dir = target.workDir) }
-                .forEach { database.assets.deleteLocation(it.id) }
+                .filter { !isUnder(text = it.path, dir = target.workDir) }
+                .forEach { old ->
+                    when {
+                        old.kind == LocationKind.Original ->
+                            database.assets.deleteLocation(old.id)
+
+                        File(old.path).isFile ->
+                            database.assets.setMissing(old.id, missing = false)
+
+                        else -> database.assets.deleteLocation(old.id)
+                    }
+                }
 
             // 新位置可能已经存在（幂等重跑），先查再插
-            if (database.assets.findLocation(DEVICE_ID, file.file.absolutePath) == null) {
-                val hasPrimary = database.assets.locationsOf(asset.id).any { it.isPrimary }
+            val existing = database.assets.findLocation(DEVICE_ID, file.file.absolutePath)
+            if (existing == null) {
+                val newLocationId = IdFactory.random()
                 database.assets.insertLocation(
                     AssetLocation(
-                        id = IdFactory.random(),
+                        id = newLocationId,
                         assetId = asset.id,
                         deviceId = DEVICE_ID,
                         path = file.file.absolutePath,
@@ -190,11 +205,14 @@ class LibraryOrganizer(
                         size = file.size,
                         mtimeSeconds = file.file.lastModified() / 1000L,
                         kind = LocationKind.Managed,
-                        isPrimary = !hasPrimary,
+                        isPrimary = false,
                         isMissing = false,
                         lastSeenRun = 0L,
                     ),
                 )
+                // 必须显式提为主位置：旧位置（源文件还在）可能还留着 primary，
+                // 不提的话 work 的成员路径还会解析到��的那份。
+                database.assets.promoteToPrimary(asset.id, newLocationId)
                 moved++
             }
         }
