@@ -159,7 +159,7 @@ class WorkRepository(private val db: NexusDb) {
         // external_ref 子查询（它们比 work 表的新列更早存在），
         // 加列后重名，SQLDelight 自动加了尾随下划线。
         // 我们只用 work 表上的 source_site / source_post，这两列忽略。
-        val rows = queries.selectWorkSummaries { workId, title, kind, createdAt, sourceSite,
+        return queries.selectWorkSummaries { workId, title, kind, createdAt, sourceSite,
             sourcePost, ownership, layout, folderPath, sidecarPath, memberCount, coverPath,
             _, _ ->
             WorkSummary(
@@ -176,20 +176,6 @@ class WorkRepository(private val db: NexusDb) {
                 sidecarPath = sidecarPath,
             )
         }.executeAsList()
-
-        // 同一来源的副本数单独查。
-        //
-        // 不塞进 summaries 的 SQL：那需要自连接子查询，既绕又容易
-        // 让 SQLDelight 推断错类型（之前就因此 NPE 过）。
-        val counts = HashMap<Pair<String, String>, Long>()
-        return rows.map { summary ->
-            val source = summary.source ?: return@map summary
-            val key = source.site to source.post
-            val count = counts.getOrPut(key) {
-                db.workQueries.countWorksBySource(source.site, source.post).executeAsOne()
-            }
-            summary.copy(sameSourceCount = count)
-        }
     }
 
     /** work 的标签（已审核通过的）。 */
@@ -325,17 +311,7 @@ data class WorkSummary(
     val folderPath: String? = null,
     /** sidecar 文件路径；整理时读它拿 artist / tags / url。 */
     val sidecarPath: String? = null,
-    /**
-     * 同一来源被导入了几次。`>1` 说明库里不止这一份。
-     *
-     * **不是自动去重的依据** —— 不同文件夹确实是不同副本，
-     * 是否清理交给用户判断（docs/spec/importer.md §3）。
-     */
-    val sameSourceCount: Long = 0,
-) {
-    /** 库里还有同一来源的其他副本。 */
-    val hasDuplicates: Boolean get() = sameSourceCount > 1
-}
+)
 
 
 

@@ -140,17 +140,7 @@ LEFT JOIN external_ref AS er ON er.asset_id = wa.asset_id AND er.page = 0
 GROUP BY w.id
 ORDER BY w.created_at DESC, w.id DESC;
 
-/**
- * 同一 (site, post) 被几个 work 引用。
- *
- * 单独一条查询，比塞进 summaries 简单得多 —— 后者要写自连接子查询，
- * 既绕又难以让 SQLDelight 正确推断类型。
- */
-countWorksBySource:
-SELECT COUNT(DISTINCT wa.work_id)
-FROM work_asset AS wa
-JOIN external_ref AS er ON er.asset_id = wa.asset_id AND er.page = 0
-WHERE er.site = ? AND er.post = ?;
+
 
 /** work 上所有可搜索的标签，带分类。 */
 selectWorkTags:

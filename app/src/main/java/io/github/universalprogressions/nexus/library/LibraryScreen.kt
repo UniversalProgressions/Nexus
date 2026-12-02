@@ -439,25 +439,6 @@ private fun WorkCard(
                             .size(22.dp),
                     )
                 }
-
-                // 重复标记：同一 gallery 已在库里有多份。
-                // 不做自动去重 —— 不同文件夹确实是不同副本，交给用户判断。
-                if (work.hasDuplicates && !selecting) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp),
-                        shape = RoundedCornerShape(4.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                    ) {
-                        Text(
-                            text = "已导入 ${work.sameSourceCount} 次",
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                    }
-                }
             }
 
             Column(Modifier.padding(8.dp)) {
