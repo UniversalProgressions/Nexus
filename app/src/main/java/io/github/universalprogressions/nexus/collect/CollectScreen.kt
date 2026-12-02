@@ -130,123 +130,109 @@ fun CollectScreen(
 
     val context = LocalContext.current
 
-    // WebView 只创建一次，配置全部在这里定死（见 ADR-AND-019 补记的边界）。
-    val webView = remember {
-        WebView(context).apply {
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                // 只允许网络资源：不读本地文件、不访问 content:// 提供者。
-                // 第三方页面拿到这两种能力会放大攻击面。
-                allowFileAccess = false
-                allowContentAccess = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                mediaPlaybackRequiresUserGesture = true
-                setSupportZoom(true)
-                builtInZoomControls = true
-                displayZoomControls = false
-                useWideViewPort = true
-                loadWithOverviewMode = true
+    // WebView **跨组合存活**：切标签、换路由都不销毁，回来还是原来那一页。
+    //
+    // 设置项在 `CollectWebViewModel` 里（它活在 Activity 的 ViewModelStore 上）；
+    // 这里每次进组合只重挂 client —— client 闭包了 `vm`，不能跟着 WebView 一起长寿。
+    val webVm: CollectWebViewModel = viewModel {
+        CollectWebViewModel(context.applicationContext)
+    }
+    val webView = webVm.webView
+
+    val webClient = remember(vm) {
+        object : WebViewClient() {
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                url?.let(vm::onPageStarted)
             }
 
-            webViewClient = object : WebViewClient() {
-
-                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    url?.let(vm::onPageStarted)
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    if (view == null) return
-                    vm.onPageFinished(url ?: "", view.canGoBack(), view.canGoForward())
-                }
-
-                /**
-                 * 重定向与 `pushState` 之后真正生效的地址。
-                 *
-                 * `onPageStarted` 拿到的可能是跳转前那个，所以页面识别
-                 * 以这里为准 —— 否则会出现「地址栏是对的，但识别结果还是上一页」。
-                 */
-                override fun doUpdateVisitedHistory(
-                    view: WebView?,
-                    url: String?,
-                    isReload: Boolean,
-                ) {
-                    if (view == null || url == null) return
-                    vm.onVisited(url, view.canGoBack(), view.canGoForward())
-                }
-
-                /**
-                 * 只处理**主框架**错误。
-                 *
-                 * 子资源（图片、字体、统计脚本）失败是网页常态，
-                 * 拿它们弹错会让正常页面看起来像坏了。
-                 */
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?,
-                ) {
-                    if (request?.isForMainFrame != true) return
-                    vm.onMainFrameError(error?.description?.toString() ?: "页面加载失败")
-                }
-
-                /**
-                 * 只放行 http(s)。
-                 *
-                 * `intent://`、`market://`、`tel:` 这些会让 WebView 试图
-                 * 拉起别的应用；在这个场景里既没用又不可控，直接挡掉。
-                 */
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                ): Boolean {
-                    val target = request?.url?.toString() ?: return true
-                    val allowed = target.startsWith("http://") || target.startsWith("https://")
-                    // 拦下之后那次加载不会再有结束回调，必须主动复位加载态，
-                    // 否则进度条会一直挂着。
-                    if (!allowed) vm.onNavigationBlocked()
-                    return !allowed
-                }
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (view == null) return
+                vm.onPageFinished(url ?: "", view.canGoBack(), view.canGoForward())
             }
 
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    vm.onProgress(newProgress)
-                }
+            /**
+             * 重定向与 `pushState` 之后真正生效的地址。
+             *
+             * `onPageStarted` 拿到的可能是跳转前那个，所以页面识别
+             * 以这里为准 —— 否则会出现「地址栏是对的，但识别结果还是上一页」。
+             */
+            override fun doUpdateVisitedHistory(
+                view: WebView?,
+                url: String?,
+                isReload: Boolean,
+            ) {
+                if (view == null || url == null) return
+                vm.onVisited(url, view.canGoBack(), view.canGoForward())
+            }
 
-                override fun onReceivedTitle(view: WebView?, title: String?) {
-                    vm.onTitle(title)
-                }
+            /**
+             * 只处理**主框架**错误。
+             *
+             * 子资源（图片、字体、统计脚本）失败是网页常态，
+             * 拿它们弹错会让正常页面看起来像坏了。
+             */
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame != true) return
+                vm.onMainFrameError(error?.description?.toString() ?: "页面加载失败")
+            }
+
+            /**
+             * 只放行 http(s)。
+             *
+             * `intent://`、`market://`、`tel:` 这些会让 WebView 试图
+             * 拉起别的应用；在这个场景里既没用又不可控，直接挡掉。
+             */
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): Boolean {
+                val target = request?.url?.toString() ?: return true
+                val allowed = target.startsWith("http://") || target.startsWith("https://")
+                // 拦下之后那次加载不会再有结束回调，必须主动复位加载态，
+                // 否则进度条会一直挂着。
+                if (!allowed) vm.onNavigationBlocked()
+                return !allowed
             }
         }
     }
 
-    // 加载目标：优先用预填链接，否则**恢复上次的地址**。
-    //
-    // ## 为什么需要恢复
-    //
-    // `viewModel` 在离开这个分支后仍然存活（它挂在 Activity 的
-    // ViewModelStore 上，不随组合销毁），所以回到这一屏时 `session.url`
-    // 还在；但 `remember` 出来的 WebView 已经随组合被销毁了。
-    //
-    // 只认 `presetUrl` 的话，从上一条路径（库 → 浏览，presetUrl 为空）
-    // 回来会是一片白茫茫的 WebView —— 既不是页面也不是起始页。
-    // 真机上踩到过一次。
-    //
-    // 代价是回来要重新加载（滚动位置丢失）。会话级保留留给多标签那一期。
-    LaunchedEffect(Unit) {
-        val target = presetUrl.ifBlank { vm.state.value.session.url }
-        CollectUrl.normalize(target)?.let { webView.loadUrl(it) }
+    val chromeClient = remember(vm) {
+        object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                vm.onProgress(newProgress)
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                vm.onTitle(title)
+            }
+        }
     }
 
-    DisposableEffect(webView) {
+    DisposableEffect(webView, webClient, chromeClient) {
+        webView.webViewClient = webClient
+        webView.webChromeClient = chromeClient
         onDispose {
-            // 先摘掉 client 再 destroy：直接销毁仍挂在窗口上的 WebView
-            // 在部分机型上会炸在 native 层。
-            webView.stopLoading()
-            webView.webViewClient = WebViewClient()
+            // **不销毁**。寿命交给 CollectWebViewModel：
+            // 只有 Activity 真的结束才走它的 onCleared。
+            // 这里只摘掉 client，避免它继续引用已经离开的 vm。
             webView.webChromeClient = null
-            webView.destroy()
+        }
+    }
+
+    // 只有「带新链接进来」或「还没加载过」时才 loadUrl。
+    //
+    // 已经加载过就别再调 —— 那会把前进后退历史和滚动位置全清掉，
+    // 用户的感受就是"切个标签回来页面重开了一遍"。
+    LaunchedEffect(presetUrl) {
+        val target = CollectUrl.normalize(presetUrl)
+            ?: CollectUrl.normalize(vm.state.value.session.url)
+        if (target != null && webView.url != target) {
+            webView.loadUrl(target)
         }
     }
 
