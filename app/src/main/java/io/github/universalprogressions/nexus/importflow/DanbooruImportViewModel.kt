@@ -79,6 +79,15 @@ class DanbooruImportViewModel(
     private val _queue = MutableStateFlow<List<ImportTask>>(emptyList())
     val queue: StateFlow<List<ImportTask>> = _queue.asStateFlow()
 
+    /**
+     * 已结束的任务数（成功或失败都算）。
+     *
+     * 单独一个计数器，而不是从 [queue] 里数 —— 成功的任务会被**移出队列**，
+     * 数不到了；但调用方（库刷新）仍然需要知道"有东西跑完了"。
+     */
+    private val _finished = MutableStateFlow(0)
+    val finishedCount: StateFlow<Int> = _finished.asStateFlow()
+
     /** 负责串行执行的 worker；同一时间只有一个。 */
     private var worker: Job? = null
 
@@ -170,6 +179,14 @@ class DanbooruImportViewModel(
         }
 
         update(task.id) { it.copy(status = TaskStatus.Done, failed = failures.toList()) }
+        _finished.update { it + 1 }
+
+        // **全部成功 → 直接出队**。正常跑完的任务没有回头看的价值，
+        // 留着只会让队列越来越长。
+        // 有失败（哪怕只失败一张）才留下 —— 那是用户要重试的东西。
+        if (failures.isEmpty()) {
+            _queue.update { list -> list.filterNot { it.id == task.id } }
+        }
     }
 
     /**
@@ -217,6 +234,7 @@ class DanbooruImportViewModel(
                 error = error,
             )
         }
+        _finished.update { it + 1 }
     }
 
     private fun describeError(e: Throwable): String = when (e) {

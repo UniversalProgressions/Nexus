@@ -140,7 +140,8 @@ fun NexusAppRoot(
     val importRunning = importQueue.any { it.isActive }
 
     // 有任务结束就让库刷新，否则得手动切一次标签才看到新内容。
-    val finishedCount = importQueue.count { !it.isActive }
+    // 用 VM 的计数器而不是从队列里数 —— 成功的任务会被移出队列，数不到了。
+    val finishedCount by danbooruVm.finishedCount.collectAsStateWithLifecycle()
     LaunchedEffect(finishedCount) {
         if (finishedCount > 0) libraryVm.reload()
     }
