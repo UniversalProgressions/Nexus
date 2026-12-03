@@ -105,10 +105,8 @@ fun CollectScreen(
     presetUrl: String = "",
     /** 把整页交给已有的导入流程（当前只有 danbooru 会触发），带上用户选的范围。 */
     onOpenImport: (String, TreeScope) -> Unit,
-    /** 后台是否正在导入（决定「导入」按钮显示进度还是菜单）。 */
-    importRunning: Boolean = false,
-    /** 导入进度（已处理 / 总数），仅 [importRunning] 时有意义。 */
-    importProgress: Pair<Int, Int>? = null,
+    /** 队列里还没跑完的条数（排队中 + 正在跑）。只用来提示，不拦操作。 */
+    queuedCount: Int = 0,
     /** 全局底部导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
 ) {
@@ -293,8 +291,7 @@ fun CollectScreen(
                         canGoForward = session.canGoForward,
                         canReload = true,
                         offer = state.offer,
-                        importRunning = importRunning,
-                        importProgress = importProgress,
+                        queuedCount = queuedCount,
                         onOpenSites = { showSites = true },
                         onBack = { webView.goBack() },
                         onForward = { webView.goForward() },
@@ -397,8 +394,7 @@ private fun PageToolbar(
     canGoForward: Boolean,
     canReload: Boolean,
     offer: CollectOffer,
-    importRunning: Boolean,
-    importProgress: Pair<Int, Int>?,
+    queuedCount: Int,
     onOpenSites: () -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
@@ -446,8 +442,7 @@ private fun PageToolbar(
             // 目前只有 danbooru 会走到这里（LinkAnalyzer 的唯一 Supported）。
             if (offer is CollectOffer.Importable) {
                 ImportButton(
-                    running = importRunning,
-                    progress = importProgress,
+                    queuedCount = queuedCount,
                     onPick = { scope -> onOpenImport(offer.url, scope) },
                 )
             }
@@ -478,38 +473,19 @@ private fun openInBrowser(context: Context, url: String) {
  */
 @Composable
 private fun ImportButton(
-    running: Boolean,
-    progress: Pair<Int, Int>?,
+    queuedCount: Int,
     onPick: (TreeScope) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    // 开始跑之后把菜单收掉。
-    LaunchedEffect(running) {
-        if (running) expanded = false
-    }
-
     Box {
-        Button(onClick = { expanded = true }, enabled = !running) {
-            Text(
-                when {
-                    running && progress != null -> "${progress.first}/${progress.second}"
-                    running -> "导入中"
-                    else -> "导入"
-                },
-            )
-            if (running) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-            }
+        // **永远可点**。队列在后台串行跑，用户不需要等上一条下载完。
+        Button(onClick = { expanded = true }) {
+            Text(if (queuedCount > 0) "导入 · $queuedCount" else "导入")
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
         }
 
-        if (!running) {
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 DropdownMenuItem(
                     text = {
                         Column {
@@ -542,7 +518,6 @@ private fun ImportButton(
                         onPick(TreeScope.WholeTree)
                     },
                 )
-            }
         }
     }
 }

@@ -27,7 +27,6 @@ import io.github.universalprogressions.nexus.importer.StaleRecordCleaner
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importflow.DanbooruImportScreen
 import io.github.universalprogressions.nexus.importflow.DanbooruImportViewModel
-import io.github.universalprogressions.nexus.importflow.DanbooruStep
 import io.github.universalprogressions.nexus.importflow.ImportHomeScreen
 import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
@@ -136,13 +135,14 @@ fun NexusAppRoot(
             root = AppGraph.libraryRoot(context),
         )
     }
-    val danbooruState by danbooruVm.state.collectAsStateWithLifecycle()
-    val importRunning = danbooruState.step == DanbooruStep.FetchingTree ||
-        danbooruState.step == DanbooruStep.Downloading
+    val importQueue by danbooruVm.queue.collectAsStateWithLifecycle()
+    // 排队中 + 正在跑的，都算「在做」—— 底栏和采集页按钮都用它
+    val importRunning = importQueue.any { it.isActive }
 
-    // 导入跑完要让库刷新，否则得手动切一次标签才看到新内容。
-    LaunchedEffect(danbooruState.step) {
-        if (danbooruState.step == DanbooruStep.Done) libraryVm.reload()
+    // 有任务结束就让库刷新，否则得手动切一次标签才看到新内容。
+    val finishedCount = importQueue.count { !it.isActive }
+    LaunchedEffect(finishedCount) {
+        if (finishedCount > 0) libraryVm.reload()
     }
 
     // 统一的返回处理：先看栈能不能退，退不了才交还给系统。
@@ -164,11 +164,11 @@ fun NexusAppRoot(
             RouteStack(listOf(base, target))
         }
     }
-    val bottomStatus = remember(stack.current, importRunning) {
+    val bottomStatus = remember(stack.current, importQueue) {
         val root = AppGraph.libraryRoot(context)
         statusOf(
-            // 目前只有导入这一种后台任务；服务层的做种/下载队列落地后在这里累加。
-            backgroundTasks = if (importRunning) 1 else 0,
+            // 排队中 + 正在跑的条数。服务层的做种/下载队列落地后在这里累加。
+            backgroundTasks = importQueue.count { it.isActive },
             hasAllFilesPermission = Environment.isExternalStorageManager(),
             freeBytes = runCatching { root.usableSpace }.getOrDefault(0L),
         )
@@ -252,25 +252,11 @@ fun NexusAppRoot(
             // 预填链接：从悬浮窗进来时带上剪贴板里的 URL，用户不用再粘。
             //
             // 从采集页的「导入」菜单进来时会带 scope + autoStart：
-            // 那边的菜单已经替用户做完选择，这一屏不该再让选一遍。
+            // 带链接且要求自动开始时直接入队（分享、悬浮窗那条路）。
+            // 采集页现在是**自己入队**的，不走这条。
             LaunchedEffect(current.presetUrl, current.scope, current.autoStart) {
-                if (current.presetUrl.isBlank()) return@LaunchedEffect
-                if (!current.autoStart) {
-                    danbooruVm.setUrl(current.presetUrl)
-                    return@LaunchedEffect
-                }
-
-                // 上一轮停在「完成」或「等你确认」时先复位，否则新的那次会被旧状态挡住。
-                // 正在拉到一半/下载中则不动它 —— 那种情况下用户该看到的是当前进度。
-                when (danbooruVm.state.value.step) {
-                    DanbooruStep.Done, DanbooruStep.Confirm -> danbooruVm.cancel()
-                    else -> Unit
-                }
-
-                danbooruVm.setUrl(current.presetUrl)
-                danbooruVm.setScope(current.scope)
-                if (danbooruVm.state.value.step == DanbooruStep.EnterUrl) {
-                    danbooruVm.fetchTree()
+                if (current.autoStart && current.presetUrl.isNotBlank()) {
+                    danbooruVm.enqueue(current.presetUrl, current.scope)
                 }
             }
 
@@ -281,6 +267,7 @@ fun NexusAppRoot(
                     libraryVm.reload()
                     stack = stack.resetToRoot()
                 },
+                presetUrl = current.presetUrl,
                 bottomBar = bottomBar,
             )
         }
@@ -288,12 +275,11 @@ fun NexusAppRoot(
         is Route.Collect -> CollectScreen(
             presetUrl = current.presetUrl,
             onOpenImport = { url, scope ->
-                // **不跳页**：导入在后台跑，用户留在当前网页继续看。
-                // 进度通过工具条按钮和底栏「任务 N」反馈。
-                danbooruVm.start(url, scope)
+                // **入队**，不是立刻下载：用户可以连着排好几条，
+                // 队列在后台串行跑，页面不阻塞。
+                danbooruVm.enqueue(url, scope)
             },
-            importRunning = importRunning,
-            importProgress = danbooruState.progress,
+            queuedCount = importQueue.count { it.isActive },
             bottomBar = bottomBar,
         )
 
