@@ -1,5 +1,7 @@
 package io.github.universalprogressions.nexus.importflow
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,8 +13,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -59,14 +63,48 @@ fun DanbooruImportScreen(
     var urlInput by remember(presetUrl) { mutableStateOf(presetUrl) }
     var scope by remember { mutableStateOf(TreeScope.Single) }
 
+    // 多选：长按进入，点选切换，顶栏删除。
+    //
+    // 为什么需要：失败的任务不一定都想重试 —— 有的就是永远跑不通
+    //（比如粘错了链接）。一条条删很累，得能批量清。
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    fun exitSelection() {
+        selecting = false
+        selected = emptySet()
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("下载") },
+                title = { Text(if (selecting) "已选 ${selected.size}" else "下载") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    IconButton(
+                        onClick = { if (selecting) exitSelection() else onBack() },
+                    ) {
+                        Icon(
+                            if (selecting) {
+                                Icons.Default.Close
+                            } else {
+                                Icons.AutoMirrored.Filled.ArrowBack
+                            },
+                            contentDescription = if (selecting) "退出选择" else "返回",
+                        )
+                    }
+                },
+                actions = {
+                    if (selecting) {
+                        IconButton(
+                            onClick = {
+                                vm.remove(selected)
+                                exitSelection()
+                            },
+                            enabled = selected.isNotEmpty(),
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "删除所选")
+                        }
                     }
                 },
             )
@@ -142,16 +180,63 @@ fun DanbooruImportScreen(
                 }
 
                 queue.forEach { task ->
-                    TaskCard(task = task, onRemove = { vm.remove(task.id) })
+                    val canSelect = task.status != TaskStatus.Fetching &&
+                        task.status != TaskStatus.Downloading
+                    TaskCard(
+                        task = task,
+                        selecting = selecting,
+                        selected = task.id in selected,
+                        canSelect = canSelect,
+                        onRemove = { vm.remove(task.id) },
+                        onClick = {
+                            if (selecting && canSelect) {
+                                selected = if (task.id in selected) {
+                                    selected - task.id
+                                } else {
+                                    selected + task.id
+                                }
+                            }
+                        },
+                        onLongClick = {
+                            if (canSelect) {
+                                selecting = true
+                                selected = selected + task.id
+                            }
+                        },
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TaskCard(task: ImportTask, onRemove: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+private fun TaskCard(
+    task: ImportTask,
+    selecting: Boolean,
+    selected: Boolean,
+    canSelect: Boolean,
+    onRemove: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                enabled = canSelect || selecting,
+            ),
+        colors = if (selected) {
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            )
+        } else {
+            CardDefaults.cardColors()
+        },
+    ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),

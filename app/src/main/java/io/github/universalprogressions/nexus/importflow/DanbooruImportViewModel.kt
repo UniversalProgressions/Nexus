@@ -114,12 +114,25 @@ class DanbooruImportViewModel(
         if (valid) startWorker()
     }
 
-    /** 删掉一条**还没开始**的任务；正在跑的删不掉（删了也停不下来）。 */
-    fun remove(taskId: String) {
+    /**
+     * 删掉若干条任务。
+     *
+     * **正在跑的两条状态（Fetching / Downloading）删不掉** —— 删了也停不下来，
+     * 留着只会让人以为"取消成功了"。等它跑完再删。
+     */
+    fun remove(ids: Set<String>) {
+        if (ids.isEmpty()) return
         _queue.update { list ->
-            list.filterNot { it.id == taskId && it.status == TaskStatus.Queued }
+            list.filterNot { task ->
+                task.id in ids &&
+                    task.status != TaskStatus.Fetching &&
+                    task.status != TaskStatus.Downloading
+            }
         }
     }
+
+    /** 单条删除（排队中的那条用）。 */
+    fun remove(taskId: String) = remove(setOf(taskId))
 
     /** 清掉所有已结束的任务。 */
     fun clearFinished() {

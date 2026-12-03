@@ -53,7 +53,7 @@ fun ImportHomeScreen(
         ) {
             ImportOptionCard(
                 title = "本地文件夹登记",
-                detail = "选一个已经在手机上的文件夹，贴来源链接，导入后**搬进库**并写 sidecar。",
+                detail = "选一个已经在手机上的文件夹，贴来源链接，导入后搬进库并写 sidecar。",
                 // 现在真的会移动文件了，必须说清楚——这决定了用户还能不能找回原位置。
                 footnote = "复制并校验通过后，原文件夹里的图片会被删除。",
                 onClick = onLocalImport,
