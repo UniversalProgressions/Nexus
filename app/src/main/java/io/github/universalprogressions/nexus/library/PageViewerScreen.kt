@@ -595,7 +595,24 @@ private fun ZoomablePage(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(path) {
-                            detectTapGestures { path?.let(onPlay) }
+                            detectTapGestures { offset ->
+                                // 和图片页同一套语义：左 1/3 上一页、右 1/3 下一页、
+                                // 中间进播放层。
+                                //
+                                // 之前整页都是「进播放层」，视频页上按边缘翻页完全失效，
+                                // 用户翻到视频就只能滑动切换。
+                                val width = size.width
+                                val fraction = if (width > 0) {
+                                    (offset.x / width).coerceIn(0f, 1f)
+                                } else {
+                                    0.5f
+                                }
+                                when {
+                                    fraction < TAP_PREVIOUS_ZONE ||
+                                        fraction > TAP_NEXT_ZONE -> onTap(fraction, false)
+                                    path != null -> onPlay(path)
+                                }
+                            }
                         },
                 )
             }
