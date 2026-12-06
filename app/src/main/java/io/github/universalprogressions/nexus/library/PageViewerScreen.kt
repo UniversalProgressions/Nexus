@@ -30,8 +30,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +81,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.universalprogressions.nexus.database.WorkMember
@@ -1023,8 +1022,9 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
     var seekPreview by remember(path) { mutableStateOf<Long?>(null) }
     // 控制条是否可见。单击空白处切换。
     var controlsVisible by remember(path) { mutableStateOf(true) }
-    // 双指缩放倍数。
+    // 双指缩放倍数与平移量。
     var scale by remember(path) { mutableFloatStateOf(1f) }
+    var pan by remember(path) { mutableStateOf(Offset.Zero) }
 
     // 当前位置与总时长：控制条和拖动预览都要用。
     // 播放器本身不提供可观察的 time 流，只能自己轮询。
@@ -1058,61 +1058,101 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
                     val startX = down.position.x
                     val base = exoPlayer.currentPosition.coerceAtLeast(0L)
                     var dragging = false
+                    var zooming = false
                     var target: Long? = null
+                    var lastCentroid: Offset? = null
+                    var lastDistance = 0f
 
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
 
-                        if (!change.pressed) {
-                            if (dragging) {
-                                target?.let(exoPlayer::seekTo)
-                                seekPreview = null
+                        if (pressed.size >= 2) {
+                            // 双指：缩放 + 平移。
+                            //
+                            // 这一段必须在**同一处理器**里：以前用
+                            // `transformable`，双指横向张开时每根手指的 dx
+                            // 先被上面的拖动逻辑吃掉，缩放收不到 ——
+                            // 真机上就是「纵向捏合能用、横向基本失效」。
+                            zooming = true
+                            dragging = false
+                            seekPreview = null
+
+                            val centroid = pressed.fold(Offset.Zero) { acc, c ->
+                                acc + c.position
+                            } / pressed.size.toFloat()
+                            val distance = (pressed[0].position - pressed[1].position)
+                                .getDistance()
+
+                            if (lastDistance > 0f) {
+                                scale = (scale * (distance / lastDistance)).coerceIn(1f, 4f)
+                            }
+                            lastCentroid?.let { previous ->
+                                if (scale > 1f) {
+                                    pan = clampPan(pan + (centroid - previous), scale, size)
+                                }
+                            }
+                            lastCentroid = centroid
+                            lastDistance = distance
+                            pressed.forEach { it.consume() }
+                        } else {
+                            val change = pressed.first()
+                            if (!zooming) {
+                                val dx = change.position.x - startX
+                                if (!dragging &&
+                                    abs(dx) > viewConfiguration.touchSlop.toFloat()
+                                ) {
+                                    dragging = true
+                                    seekPreview = base
+                                }
+
+                                if (dragging) {
+                                    val total = exoPlayer.duration
+                                    if (total > 0L && size.width > 0) {
+                                        // 整屏宽度 ≈ min(时长, 90 秒)。
+                                        val span = minOf(total, SEEK_SPAN_MS)
+                                        target = (base + (dx / size.width) * span)
+                                            .toLong()
+                                            .coerceIn(0L, total)
+                                        seekPreview = target
+                                    }
+                                    change.consume()
+                                }
                             } else {
-                                // 单击：显示/隐藏控制条
-                                controlsVisible = !controlsVisible
+                                // 双指抬起一根后，单指继续平移
+                                lastCentroid?.let { previous ->
+                                    pan = clampPan(
+                                        pan + (change.position - previous),
+                                        scale,
+                                        size,
+                                    )
+                                }
+                                lastCentroid = change.position
+                                change.consume()
                             }
-                            break
                         }
+                    }
 
-                        val dx = change.position.x - startX
-                        if (!dragging && abs(dx) > viewConfiguration.touchSlop.toFloat()) {
-                            dragging = true
-                            seekPreview = base
+                    when {
+                        dragging -> {
+                            target?.let(exoPlayer::seekTo)
+                            seekPreview = null
                         }
-
-                        if (dragging) {
-                            val total = exoPlayer.duration
-                            if (total > 0L && size.width > 0) {
-                                // 整屏宽度 ≈ min(时长, 90 秒)。
-                                // 完全按时长比例的话，十分钟的视频滑一屏就跳完了，太糙；
-                                // 固定 90 秒对短片段又太慢（6 秒的视频滑一屏才走 1/15）。
-                                val span = minOf(total, SEEK_SPAN_MS)
-                                target = (base + (dx / size.width) * span)
-                                    .toLong()
-                                    .coerceIn(0L, total)
-                                seekPreview = target
-                            }
-                            change.consume()
-                        }
+                        !zooming && scale <= 1f -> controlsVisible = !controlsVisible
                     }
                 }
             },
     ) {
-        // 视频画面本身：双指缩放。`transformable` 只认多指，
-        // 单指的点击/拖动仍然交给上面的手势处理器。
-        val zoomState = rememberTransformableState { zoomChange, _, _ ->
-            scale = (scale * zoomChange).coerceIn(1f, 4f)
-        }
-
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
-                }
-                .transformable(zoomState),
+                    translationX = pan.x
+                    translationY = pan.y
+                },
             factory = { ctx ->
                 // 控制条由下面的 Compose 自己画。
                 // PlayerView 自带的 `PlayerControlView` 是真实子 View，
@@ -1224,3 +1264,17 @@ private fun formatTime(millis: Long): String {
  *   子 View 会收到 `ACTION_CANCEL`；
  * - 之后由本容器的 `onTouchEvent` 算目标进度，抬手时上报。
  */
+/**
+ * 把平移限制在放大后的可视范围内，避免把画面拖出屏幕。
+ *
+ * 放大到 s 倍时，内容比视口多出 `(s - 1) * 宽度`，两侧各一半可以移动。
+ */
+private fun clampPan(pan: Offset, scale: Float, size: IntSize): Offset {
+    if (scale <= 1f) return Offset.Zero
+    val maxX = size.width * (scale - 1f) / 2f
+    val maxY = size.height * (scale - 1f) / 2f
+    return Offset(
+        pan.x.coerceIn(-maxX, maxX),
+        pan.y.coerceIn(-maxY, maxY),
+    )
+}
