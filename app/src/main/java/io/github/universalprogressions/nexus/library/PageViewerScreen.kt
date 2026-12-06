@@ -601,21 +601,24 @@ private fun ZoomablePage(
                     },
                 )
 
-                // 视频页也支持双指缩放/平移。
+                // 视频页的手势：**一个处理器**处理缩放、平移和单击。
                 //
-                // 单指**不消费** —— 左右滑动要留给 pager 翻页，
-                // 所以这里只处理两指及以上的手势。
+                // 为什么不能拆成两层：上面再盖一个 `detectTapGestures` 的点击层，
+                // 它会先消费 down，下面的缩放手势永远收不到 ——
+                // 真机上表现就是「视频页双指缩放完全没反应」。
+                //
+                // 单指**不消费**（除非已放大），左右滑动仍然交给 pager 翻页。
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(path) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                if (down.isConsumed) return@awaitEachGesture
-
                                 var lastCentroid: Offset? = null
                                 var lastDistance = 0f
                                 var lastPointerCount = 0
+                                var moved = false
+                                var zoomed = false
 
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -630,49 +633,69 @@ private fun ZoomablePage(
                                         continue
                                     }
 
-                                    if (pressed.size < 2) {
-                                        // 单指：放大后平移，否则交给 pager 翻页
-                                        if (videoScale <= 1f) break
-                                        val change = pressed.first()
+                                    if (pressed.size >= 2) {
+                                        zoomed = true
+                                        val centroid = pressed.fold(Offset.Zero) { acc, c ->
+                                            acc + c.position
+                                        } / pressed.size.toFloat()
+                                        val distance =
+                                            (pressed[0].position - pressed[1].position).getDistance()
+
+                                        if (lastDistance > 0f) {
+                                            videoScale = (videoScale * (distance / lastDistance))
+                                                .coerceIn(1f, 4f)
+                                        }
                                         lastCentroid?.let { previous ->
                                             videoPan = clampPan(
-                                                videoPan + (change.position - previous),
+                                                videoPan + (centroid - previous),
                                                 videoScale,
-                                                this@pointerInput.size,
+                                                size,
                                             )
                                         }
-                                        lastCentroid = change.position
-                                        change.consume()
-                                        continue
+                                        lastCentroid = centroid
+                                        lastDistance = distance
+                                        if (videoScale <= 1f) videoPan = Offset.Zero
+                                        pressed.forEach { it.consume() }
+                                    } else {
+                                        val change = pressed.first()
+                                        if ((change.position - down.position)
+                                                .getDistance() > viewConfiguration.touchSlop
+                                        ) {
+                                            moved = true
+                                        }
+                                        if (videoScale > 1f) {
+                                            // 放大后单指平移
+                                            lastCentroid?.let { previous ->
+                                                videoPan = clampPan(
+                                                    videoPan + (change.position - previous),
+                                                    videoScale,
+                                                    size,
+                                                )
+                                            }
+                                            lastCentroid = change.position
+                                            change.consume()
+                                        }
                                     }
+                                }
 
-                                    val centroid = pressed.fold(Offset.Zero) { acc, c ->
-                                        acc + c.position
-                                    } / pressed.size.toFloat()
-                                    val distance =
-                                        (pressed[0].position - pressed[1].position).getDistance()
-
-                                    if (lastDistance > 0f) {
-                                        videoScale = (videoScale * (distance / lastDistance))
-                                            .coerceIn(1f, 4f)
+                                // 没有移动、也没缩放 → 当成单击
+                                if (!zoomed && !moved) {
+                                    val fraction = if (size.width > 0) {
+                                        (down.position.x / size.width).coerceIn(0f, 1f)
+                                    } else {
+                                        0.5f
                                     }
-                                    lastCentroid?.let { previous ->
-                                        videoPan = clampPan(
-                                            videoPan + (centroid - previous),
-                                            videoScale,
-                                            this@pointerInput.size,
-                                        )
+                                    when {
+                                        fraction < TAP_PREVIOUS_ZONE ||
+                                            fraction > TAP_NEXT_ZONE -> onTap(fraction, false)
+                                        path != null -> onPlay(path)
                                     }
-                                    lastCentroid = centroid
-                                    lastDistance = distance
-                                    if (videoScale <= 1f) videoPan = Offset.Zero
-                                    pressed.forEach { it.consume() }
                                 }
                             }
                         },
                 )
 
-                // 放大后给一个复位入口：手势只是手段，回不到原始视图会很难受。
+                // 放大后给一个复位入口：靠手势缩回去很难精确。
                 if (videoScale > 1f) {
                     TextButton(
                         onClick = {
@@ -680,38 +703,12 @@ private fun ZoomablePage(
                             videoPan = Offset.Zero
                         },
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
                     ) {
-                        Text("复位", color = Color.White)
+                        Text("复位")
                     }
                 }
-
-                // 点击层放在手势层之上：单击仍然能翻页 / 进播放层。
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(path) {
-                            detectTapGestures { offset ->
-                                // 和图片页同一套语义：左 1/3 上一页、右 1/3 下一页、
-                                // 中间进播放层。
-                                //
-                                // 之前整页都是「进播放层」，视频页上按边缘翻页完全失效，
-                                // 用户翻到视频就只能滑动切换。
-                                val width = size.width
-                                val fraction = if (width > 0) {
-                                    (offset.x / width).coerceIn(0f, 1f)
-                                } else {
-                                    0.5f
-                                }
-                                when {
-                                    fraction < TAP_PREVIOUS_ZONE ||
-                                        fraction > TAP_NEXT_ZONE -> onTap(fraction, false)
-                                    path != null -> onPlay(path)
-                                }
-                            }
-                        },
-                )
             }
-
             bmp != null -> Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "第 $pageNumber 页",
