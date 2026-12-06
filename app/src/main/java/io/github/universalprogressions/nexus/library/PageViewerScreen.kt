@@ -1,6 +1,19 @@
 package io.github.universalprogressions.nexus.library
 
 import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import java.io.File
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -16,6 +29,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
@@ -56,7 +70,6 @@ import io.github.universalprogressions.nexus.model.Id
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import androidx.compose.foundation.Image
 
 /**
@@ -135,6 +148,9 @@ fun PageViewerScreen(
 
     // 待确认删除的那一页（assetId）。非 null 时弹确认框。
     var pendingDelete by remember { mutableStateOf<Id?>(null) }
+
+    // 正在播放的视频路径。非 null 时最上层是播放层。
+    var playingPath by remember { mutableStateOf<String?>(null) }
 
     // 用协程翻页：`animateScrollToPage` 是 suspend 的，而 onTap 不是。
     val scope = rememberCoroutineScope()
@@ -261,6 +277,8 @@ fun PageViewerScreen(
             ZoomablePage(
                 path = paths.getOrNull(page),
                 pageNumber = page + 1,
+                isVideo = VideoFrames.isVideoPath(paths.getOrNull(page)),
+                onPlay = { playingPath = it },
                 onTap = { fraction, zoomed ->
                     when {
                         // 放大时单击一律只切工具栏，不翻页（见类注释）
@@ -386,6 +404,11 @@ fun PageViewerScreen(
             )
         }
 
+        // 播放层：用户点了抽帧才进到这里，关掉回到静态帧。
+        playingPath?.let { videoPath ->
+            VideoPlayerOverlay(path = videoPath, onClose = { playingPath = null })
+        }
+
         // 删「本页」的确认。和删整个作品的规矩一致：先说清后果，再动手。
         pendingDelete?.let { assetId ->
             AlertDialog(
@@ -430,6 +453,10 @@ private const val TAP_NEXT_ZONE = 2f / 3f
 private fun ZoomablePage(
     path: String?,
     pageNumber: Int,
+    /** 这一页是不是视频。视频只显示抽帧，点击进播放层。 */
+    isVideo: Boolean,
+    /** 用户点了视频的播放按钮。 */
+    onPlay: (String) -> Unit,
     /**
      * 单击回调。
      *
@@ -461,7 +488,11 @@ private fun ZoomablePage(
             failed = true
             return@LaunchedEffect
         }
-        bitmap = withContext(Dispatchers.IO) { decodeFull(path) }
+        bitmap = withContext(Dispatchers.IO) {
+            // 视频解不出静帧（BitmapFactory 对 mp4 只会返回 null），
+            // 走 MediaMetadataRetriever 抽第一帧当画面。
+            if (isVideo) VideoFrames.firstFrame(File(path), VIDEO_FRAME_MAX) else decodeFull(path)
+        }
         failed = bitmap == null
     }
 
@@ -475,6 +506,36 @@ private fun ZoomablePage(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val bmp = bitmap
         when {
+            /**
+             * 视频页：只显示抽帧 + 播放按钮。
+             *
+             * **刻意不接管翻页手势** —— 这里没有 pager 的竞争：
+             * 单击进播放层，左右滑动仍然交给 `HorizontalPager` 翻页。
+             * 以前直接在视频页铺播放器，播放进度条会和翻页抢手势；
+             * 拆成「先看帧、再进层」之后两者互不干扰。
+             */
+            bmp != null && isVideo -> {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "第 $pageNumber 页（视频）",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                )
+                Icon(
+                    imageVector = Icons.Default.PlayCircleOutline,
+                    contentDescription = "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(72.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(path) {
+                            detectTapGestures { path?.let(onPlay) }
+                        },
+                )
+            }
+
             bmp != null -> Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "第 $pageNumber 页",
@@ -599,6 +660,9 @@ private fun decodeFull(path: String): Bitmap? {
 }
 
 private const val MAX_DIMENSION = 2048
+
+/** 视频抽帧的长边：够铺满 1440p 屏幕，又不至于占太多内存。 */
+private const val VIDEO_FRAME_MAX = 1440
 
 /** 双击放大到的倍数。 */
 /** 双击放大到的倍数。 */
@@ -847,3 +911,57 @@ private class ZoomTracker {
     }
 }
 
+/**
+ * 视频播放层。
+ *
+ * 设计上**独立于翻页手势**：视频页只显示一张抽帧，用户点了才进来，
+ * 播放器独占整屏，翻页手势不会和进度条抢。
+ *
+ * 播放器实例绑在这个 composable 上，关闭即 [ExoPlayer.release] ——
+ * 不然退出后音频还在后台响。
+ */
+@Composable
+private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+
+    val exoPlayer = remember(path) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
+            prepare()
+            playWhenReady = true
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer.release() }
+    }
+
+    BackHandler { onClose() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = true
+                }
+            },
+        )
+
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                // 播放层全屏铺到状态栏下面，按钮得让开，否则点不动
+                .statusBarsPadding()
+                .padding(8.dp),
+        ) {
+            Icon(Icons.Default.Close, contentDescription = "关闭播放", tint = Color.White)
+        }
+    }
+}

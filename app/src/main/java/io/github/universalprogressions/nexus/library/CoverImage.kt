@@ -73,11 +73,18 @@ fun CoverImage(
                             android.graphics.BitmapFactory.decodeFile(cacheFile.absolutePath)
                         }.getOrNull()
                     } else {
-                        Thumbnails.decode(file, targetSize)?.also { decoded ->
+                        // 视频走抽帧：BitmapFactory 对 mp4/webm 只会返回 null，
+                        // 那样列表里就只剩「无法显示」。
+                        val fresh = if (VideoFrames.isVideoPath(path)) {
+                            VideoFrames.firstFrame(file, targetSize * 2)
+                        } else {
+                            Thumbnails.decode(file, targetSize)
+                        }
+                        fresh?.also { frame ->
                             // 写缓存失败不影响显示
                             runCatching {
                                 cacheFile.outputStream().use { out ->
-                                    decoded.compress(Bitmap.CompressFormat.PNG, 90, out)
+                                    frame.compress(Bitmap.CompressFormat.PNG, 90, out)
                                 }
                             }
                         }
