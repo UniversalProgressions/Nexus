@@ -38,7 +38,7 @@ HarmonyOS NEXT 是另一个应用模型（.hap / ArkTS），且 Go 官方没有 
 ## F-Droid（可选）
 
 - 首选 **GitHub Releases**；F-Droid 放到最后，太麻烦就不上；
-- GPL-2.0 没问题；
+- GPL/AGPL 系没问题（本项目 2026-12-06 起为 AGPL-3.0-or-later）；
 - `MANAGE_EXTERNAL_STORAGE` 可能被标记为敏感权限，需要在元数据里说明；
 - F-Droid 要求从源码构建；Go BT sidecar 要能在其构建环境里 `go build`（纯 Go，不需要 NDK）。
 

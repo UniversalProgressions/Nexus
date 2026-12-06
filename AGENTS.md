@@ -41,6 +41,15 @@ git subtree pull --prefix=repos/nhentai https://github.com/DiamondMiner88/nhenta
 > ⚠️ 上游是 GPL-2.0 的 Python 代码，我们是**独立实现的 Kotlin 复刻版**。
 > **不要逐行翻译或复制粘贴上游代码** —— 参考它的*行为*（URL 规则、API 字段、错误处理），
 > 用 Kotlin 的惯用写法重新表达。署名声明见 [`NOTICE`](NOTICE)。
+>
+> 除了"独立实现"这个工程理由，还有许可证理由：上游是 **GPL-2.0-only**，本项目是
+> **AGPL-3.0-or-later**（ADR-AND-032），两者**不兼容**。一旦把上游代码搬进 `core/`，
+> 整个 APK 就没法合法分发。`repos/` 只当参考，永不同步进构建。
+>
+> 注意"逐行翻译"也算搬运：**翻译是演绎作品，不是原创**。受版权保护的是表达
+> （变量名、控制流结构、错误处理顺序），不受保护的是行为（URL 规则、字段语义、
+> 错误码）—— 所以照 [`docs/spec/gallerydl.md`](docs/spec/gallerydl.md) 那种
+> **行为规格**来写，才是合法且正确的那条路。
 
 ### `repos/nhentai`
 

@@ -1,22 +1,25 @@
 Nexus
 Copyright (C) 2026 UniversalProgressions
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
 (at your option) any later version.
 
 This program is distributed in the hope that it will be useful,
 but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
+GNU Affero General Public License for more details.
 
-You should have received a copy of the GNU General Public License along
-with this program; if not, write to the Free Software Foundation, Inc.,
-51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+AGPL-3.0 第 13 条：如果修改后的程序支持远程网络交互，必须向这些用户提供
+获取对应源码的方式。本项目源码公开，分发时随发布页提供源码归档即可满足；
+若以后加入自建同步服务或远程 API，那台服务同样要能给出源码。
 
 ================================================================================
-第三方式代码与来源声明 / Third-Party Attribution
+第三方代码与来源声明 / Third-Party Attribution
 ================================================================================
 
 --------------------------------------------------------------------------------
@@ -50,9 +53,20 @@ with this program; if not, write to the Free Software Foundation, Inc.,
     （URL 规则、API 字段语义、错误处理策略），但不逐行翻译或复制上游代码。
     在必要处以注释标注「行为依据：repos/gallery-dl/...」以便追溯。
 
-  由于本项目的 GPL-2.0-or-later 许可证与上游的 GPL-2.0 兼容，且
-  `repos/gallery-dl/` 保留了上游完整的 LICENSE 与版权声明，分发本仓库时
-  一并分发即满足 GPL-2.0 的源码提供义务。
+  `repos/gallery-dl/` 以 git subtree 原样 vendored，保留了上游完整的 LICENSE
+  与版权声明，分发本仓库时一并分发即满足上游 GPL-2.0 的源码提供义务。
+
+  一个必须写明的边界：**AGPL-3.0 与 GPL-2.0-only 不能合并成一个作品**
+  （GPL-2.0 与 GPL-3.0 / AGPL-3.0 互不兼容）。所以上面的合规前提是：
+
+    a) `repos/gallery-dl/` 是**独立程序**，与本项目是「聚合分发」，
+       不是链接进本项目的库，也不被任何 Gradle 模块依赖；
+    b) `core/gallerydl` 是**独立编写的行为复刻**，不含上游代码，
+       也不逐行翻译上游代码。
+
+  只要 a、b 成立，GPL-2.0 的上游与本 AGPL-3.0 的项目可以安全地待在同一个
+  仓库、同一个安装包里。顺带说明：GPL-3.0 及以后版本的代码可以与 AGPL-3.0
+  合并（GPLv3 §13 与 AGPLv3 §13 互相允许），只有 GPL-2.0-only 不行。
 
   上游完整许可证文本：repos/gallery-dl/LICENSE
 
@@ -97,8 +111,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 --------------------------------------------------------------------------------
 许可证总览：
-  本项目中所有由本项目编写的代码均为 GPL-2.0-or-later。
+  本项目自写的全部代码（Kotlin / Go / Gradle / 文档中的代码片段）均为
+  GNU Affero General Public License v3.0 or later（AGPL-3.0-or-later）。
   所有 vendored 代码保留其原始许可证：
     - repos/gallery-dl/  → GPL-2.0
     - repos/nhentai/     → MIT
+
+  另：AGPL-3.0 只覆盖**代码**，不覆盖数据。本项目目前不内置任何第三方 tag
+  数据库；以后若引入 EhTagTranslation（CC BY-NC-SA 3.0）之类的数据，
+  必须在该数据文件旁单独注明其许可与署名，不能只靠本 LICENSE。
 --------------------------------------------------------------------------------

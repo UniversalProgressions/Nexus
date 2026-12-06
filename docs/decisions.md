@@ -348,3 +348,44 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
 - 约束：**无 siblings 时不露出手势**（否则滑了没反应会让人困惑）。
   不做 RTL；不做双页并排。
 - 状态：已定（2026-11-01）
+
+## ADR-AND-032 许可证改为 AGPL-3.0-or-later
+
+- 决定：本仓库自写代码的许可证从 GPL-2.0 改为 **AGPL-3.0-or-later**。
+  `LICENSE` 换成 AGPL-3.0 全文（FSF，2007-11-19 版），`NOTICE` 同步改写。
+- 背景：改之前 `LICENSE` 是 GPL-2.0 全文（正文里没有 "or later" 的声明），
+  而 `NOTICE` 写的是 `GPL-2.0-or-later` —— 两处口径本来就不一致，这次一并统一。
+- 理由：要「传染性最强」的 copyleft。AGPL-3.0 比 GPL-3.0 多一条第 13 条：
+  只要程序**支持通过网络与用户交互**，就要向这些用户提供源码；GPL-3.0 只管分发。
+- 对本项目的影响：
+  - 纯本地 Android 应用不触发 §13（没有网络交互），实际义务与 GPL-3.0 相当；
+  - 以后若加「自建同步服务 / 远程 API」，那台服务必须能给出源码；
+  - §6 的 Installation Information（反 Tivo 化）只在把软件预装进「用户产品」时触发，
+    分发 APK 给用户自装不触发；
+  - F-Droid 接受 GPL/AGPL 系；本项目不上 Play，无渠道冲突。
+- 约束：
+  - AGPL-3.0 与 **GPL-2.0-only 不兼容**：`repos/gallery-dl/` 只能作为独立程序
+    聚合分发，`core/gallerydl` 必须坚持「独立实现、不逐行翻译」（详见 NOTICE）；
+  - AGPL 只覆盖代码，不覆盖数据（tag 数据库、映射表另有许可）。
+- 状态：已定（2026-12-06）
+
+## ADR-AND-033 Pixiv 暂不实现；若实现走网页端点
+
+- 决定：
+  - **现在不做 pixiv 客户端**，可行性结论落在 [\docs/spec/pixiv.md\](spec/pixiv.md)；
+  - 将来做时走**方案 B：网页端点 + 用户自己的登录态**，不用 App API；
+  - 图片下载**必须**带 \Referer: https://www.pixiv.net/\（实测 403 vs 200）；
+  - 动图（ugoira）不在首批范围。
+- 理由：
+  - gallery-dl 走的是 app-api + OAuth refresh_token，硬编码第三方 App 的
+    client_id/secret 并伪造 App 头 —— 要用户跑 OAuth、secret 会失效、
+    而且是在冒用 App 身份（ToS 灰色）；
+  - 实测网页端点在**匿名**下就能拿到公开作品的元数据与图片，
+    合规上更干净（用户以自己的身份登录）；
+  - 动图需要 ffmpeg / MediaCodec，Android 上没有现成能力。
+- 代价：
+  - 收藏 / 关注依赖登录态，网页路径尚未验证（试过返回 404）；
+  - 画师同步是 **N+1 请求**（profile/all 只给 id），需要节流且能中断；
+  - 现有 \LibraryPath.Pixiv\ 的平铺布局在高产画师下会撞 FUSE 大目录问题，
+    实现前必须先定新布局（见规格 §5）。
+- 状态：已定（2026-12-06），待实现

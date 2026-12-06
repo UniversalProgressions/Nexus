@@ -7,7 +7,8 @@
 >
 > **Answer format for each item:** Supported / Partial / Not supported · workaround · docs or issue link · version/roadmap.
 >
-> Context (historical): Nexus is GPL-2.0-only, sideload-only, Android-only. At the time of this
+> Context (historical): Nexus was GPL-2.0-only at the time (AGPL-3.0-or-later since 2026-12-06),
+> sideload-only, Android-only. At the time of this
 > assessment the assumed stack was Go core + WebView + Wails; that was not adopted.
 > No iOS/macOS, no Play Services, minSdk 30, arm64-v8a.
 
