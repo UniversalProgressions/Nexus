@@ -2,10 +2,15 @@ package io.github.universalprogressions.nexus.library
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
@@ -14,11 +19,17 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.io.File
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +48,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -938,20 +950,132 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
 
     BackHandler { onClose() }
 
+    // 拖动时预览的进度（毫秒）。null 表示没在拖。
+    var seekPreview by remember(path) { mutableStateOf<Long?>(null) }
+    // 本次拖动开始时的播放位置 —— 每帧的位移都相对它累加。
+    var seekBase by remember(path) { mutableStateOf(0L) }
+
+    // 当前位置与总时长：控制条和拖动预览都要用。
+    // 播放器本身不提供可观察的 time 流，只能自己轮询。
+    var position by remember(path) { mutableStateOf(0L) }
+    var duration by remember(path) { mutableStateOf(0L) }
+
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            position = exoPlayer.currentPosition.coerceAtLeast(0L)
+            duration = exoPlayer.duration.coerceAtLeast(0L)
+            delay(200)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            // 浮层必须**自己吃触摸**。
+            //
+            // 它下面隔着几层就是查看器的 `HorizontalPager` —— 那个也在等
+            // 横向拖动。不在这里拦下来，滑动会被翻页逻辑吃掉，
+            // 连事件都到不了播放器（真机查了 logcat：拦截回调一次都没触发）。
+            .pointerInput(exoPlayer) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        seekBase = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        seekPreview = seekBase
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        val total = exoPlayer.duration
+                        if (total > 0L && size.width > 0) {
+                            // 整屏宽度 ≈ min(时长, 90 秒)。
+                            // 完全按时长比例的话，十分钟的视频滑一屏就跳完了，太糙；
+                            // 固定 90 秒对短片段又太慢（6 秒的视频滑一屏才走 1/15）。
+                            val span = minOf(total, SEEK_SPAN_MS)
+                            val delta = (dragAmount / size.width) * span
+                            seekPreview = ((seekPreview ?: seekBase) + delta.toLong())
+                                .coerceIn(0L, total)
+                        }
+                    },
+                    onDragEnd = {
+                        seekPreview?.let(exoPlayer::seekTo)
+                        seekPreview = null
+                    },
+                    onDragCancel = { seekPreview = null },
+                )
+            },
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
+                // 控制条由下面的 Compose 自己画。
+                // PlayerView 自带的 `PlayerControlView` 是真实子 View，
+                // 会在 View 层吃掉触摸，和 Compose 的手势互相抢 —— 关掉最省事。
                 PlayerView(ctx).apply {
                     player = exoPlayer
-                    useController = true
+                    useController = false
                 }
             },
         )
+
+        // 拖动时给个明确的落点预览
+        seekPreview?.let { target ->
+            Text(
+                text = formatTime(target) + "  /  " + formatTime(duration),
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 24.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+
+        // 中央播放/暂停
+        IconButton(
+            onClick = {
+                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+            },
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Icon(
+                imageVector = if (position >= duration && duration > 0L) {
+                    Icons.Default.Replay
+                } else if (exoPlayer.isPlaying) {
+                    Icons.Default.Pause
+                } else {
+                    Icons.Default.PlayArrow
+                },
+                contentDescription = if (exoPlayer.isPlaying) "暂停" else "播放",
+                tint = Color.White,
+                modifier = Modifier.size(64.dp),
+            )
+        }
+
+        // 底部进度：时间 + 可拖的滑条
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+        ) {
+            Slider(
+                value = (seekPreview ?: position).toFloat(),
+                onValueChange = { seekPreview = it.toLong() },
+                onValueChangeFinished = {
+                    seekPreview?.let(exoPlayer::seekTo)
+                    seekPreview = null
+                },
+                valueRange = 0f..(duration.coerceAtLeast(1L)).toFloat(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(formatTime(seekPreview ?: position), color = Color.White)
+                Text(formatTime(duration), color = Color.White)
+            }
+        }
 
         IconButton(
             onClick = onClose,
@@ -965,3 +1089,27 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
         }
     }
 }
+/** 拖动一整屏对应的时长上限。 */
+private const val SEEK_SPAN_MS = 90_000L
+
+/** 毫秒 → `m:ss`。 */
+private fun formatTime(millis: Long): String {
+    val totalSeconds = (millis / 1000).coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "$minutes:" + seconds.toString().padStart(2, '0')
+}
+
+/**
+ * 一个只会「偷横向拖动」的容器。
+ *
+ * PlayerView 内部的 `PlayerControlView` 是真实子 View，会在 View 层
+ * 吃掉触摸；Compose 的手势层叠在 `AndroidView` 上面**收不到 down**。
+ * 唯一在子 View 之前看到事件的位置就是 ViewGroup 的
+ * `onInterceptTouchEvent`：
+ *
+ * - 按下时不动手，单击/长按照常给 PlayerView；
+ * - 位移超过触摸阈值、且横向明显大于纵向 → 从下一个事件开始拦截，
+ *   子 View 会收到 `ACTION_CANCEL`；
+ * - 之后由本容器的 `onTouchEvent` 算目标进度，抬手时上报。
+ */
