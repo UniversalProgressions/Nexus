@@ -1030,11 +1030,13 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
     // 播放器本身不提供可观察的 time 流，只能自己轮询。
     var position by remember(path) { mutableStateOf(0L) }
     var duration by remember(path) { mutableStateOf(0L) }
+    var playing by remember(path) { mutableStateOf(false) }
 
     LaunchedEffect(exoPlayer) {
         while (true) {
             position = exoPlayer.currentPosition.coerceAtLeast(0L)
             duration = exoPlayer.duration.coerceAtLeast(0L)
+            playing = exoPlayer.isPlaying
             delay(200)
         }
     }
@@ -1055,6 +1057,9 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
             .pointerInput(exoPlayer) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // 子控件（按钮、滑条）已经消费了这次按下 → 不归我们管。
+                    // 否则点一下暂停按钮会**同时**触发「切换控制条」，控件瞬间消失。
+                    if (down.isConsumed) return@awaitEachGesture
                     val startX = down.position.x
                     val base = exoPlayer.currentPosition.coerceAtLeast(0L)
                     var dragging = false
@@ -1062,11 +1067,25 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
                     var target: Long? = null
                     var lastCentroid: Offset? = null
                     var lastDistance = 0f
+                    var lastPointerCount = 0
 
                     while (true) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
+
+                        // 手指数变化时**重建基准**，这一帧不做任何位移计算。
+                        //
+                        // 抬指永远不是完全同步的：双指变单指的那一瞬间，
+                        // 剩下的那根手指位置和「双指重心」差着半个指距，
+                        // 直接拿来算 pan 就是一次瞬移（真机反馈的抖动）。
+                        if (pressed.size != lastPointerCount) {
+                            lastPointerCount = pressed.size
+                            lastCentroid = null
+                            lastDistance = 0f
+                            pressed.forEach { it.consume() }
+                            continue
+                        }
 
                         if (pressed.size >= 2) {
                             // 双指：缩放 + 平移。
@@ -1181,25 +1200,26 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
             )
         }
 
-        // 中央播放/暂停
-        IconButton(
-            onClick = {
-                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-            },
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Icon(
-                imageVector = if (position >= duration && duration > 0L) {
-                    Icons.Default.Replay
-                } else if (exoPlayer.isPlaying) {
-                    Icons.Default.Pause
-                } else {
-                    Icons.Default.PlayArrow
-                },
-                contentDescription = if (exoPlayer.isPlaying) "暂停" else "播放",
-                tint = Color.White,
-                modifier = Modifier.size(64.dp),
-            )
+        // 中央播放按钮**只在暂停时出现**。
+        //
+        // 播放中常驻一个图标太碍事 —— 它就压在画面正中间，
+        // 用户的反馈是「屏幕中间一直有个播放状态的图标」。
+        if (!playing) {
+            IconButton(
+                onClick = { exoPlayer.play() },
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Icon(
+                    imageVector = if (position >= duration && duration > 0L) {
+                        Icons.Default.Replay
+                    } else {
+                        Icons.Default.PlayArrow
+                    },
+                    contentDescription = "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(64.dp),
+                )
+            }
         }
 
         // 底部进度：时间 + 可拖的滑条
@@ -1221,8 +1241,29 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(formatTime(seekPreview ?: position), color = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 播放/暂停放在这里，而不是画面正中。
+                    // 中央那个图标只在暂停时露出来（播放中压着画面太碍事），
+                    // 所以暂停/继续必须有一个常驻入口。
+                    IconButton(
+                        onClick = {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (playing) {
+                                Icons.Default.Pause
+                            } else {
+                                Icons.Default.PlayArrow
+                            },
+                            contentDescription = if (playing) "暂停" else "播放",
+                            tint = Color.White,
+                        )
+                    }
+                    Text(formatTime(seekPreview ?: position), color = Color.White)
+                }
                 Text(formatTime(duration), color = Color.White)
             }
         }
