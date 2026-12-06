@@ -64,7 +64,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -173,7 +172,6 @@ fun PageViewerScreen(
     var playingPath by remember { mutableStateOf<String?>(null) }
 
     // 用协程翻页：`animateScrollToPage` 是 suspend 的，而 onTap 不是。
-    val scope = rememberCoroutineScope()
 
     /**
      * 加载完成后跳到 `initialIndex` 指定的页。
@@ -198,31 +196,6 @@ fun PageViewerScreen(
             // 不用 animateScrollToPage：
             // 首帧就位不要动画，否则会看到从第 1 页滑过去的错觉。
             pagerState.scrollToPage(target)
-        }
-    }
-
-    /**
-     * 翻页。到边界时**跳到相邻的 work**（而不是停住不动）。
-     *
-     * 边界**不循环**：到头了就什么都不做，而不是绕回另一端。
-     *
-     * ## 空列表的陷阱
-     *
-     * `paths` 为空时（detail 还没加载完），`page >= paths.size` 恒为 true
-     * （`0 >= 0`），于是**任何翻页动作都会跳到下一个 work**。
-     * 用户刚进来时手一抖就跳到别的作品了。
-     *
-     * 所以在源头直接返回：没有页就没有「翻页」这回事。
-     * 这比靠调用方传 null 回调更可靠 —— 那需要调用方每次都记得判。
-     */
-    fun goTo(page: Int) {
-        if (paths.isEmpty()) return
-
-        when {
-            page < 0 -> onPreviousWork?.invoke()
-            page >= paths.size -> onNextWork?.invoke()
-            page == pagerState.currentPage -> Unit
-            else -> scope.launch { pagerState.animateScrollToPage(page) }
         }
     }
 
@@ -676,7 +649,7 @@ private fun ZoomablePage(
                                 // 没有移动、也没缩放 → 单击进播放层。
                                 // 边缘点击翻页已经取消，翻页只走滑动。
                                 if (!zoomed && !moved) {
-                                    path?.let(onPlay)
+                                    onPlay(path)
                                 }
                             }
                         },
@@ -1200,7 +1173,7 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
                             if (!zooming) {
                                 val dx = change.position.x - startX
                                 if (!dragging &&
-                                    abs(dx) > viewConfiguration.touchSlop.toFloat()
+                                    abs(dx) > viewConfiguration.touchSlop
                                 ) {
                                     dragging = true
                                     seekPreview = base
