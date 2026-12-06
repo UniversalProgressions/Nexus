@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -528,6 +529,9 @@ private fun ZoomablePage(
      * 不会因为状态变化触发重组与重新布局。
      */
     var transform by remember(path) { mutableStateOf(Transform()) }
+    // 视频页自己的缩放/平移（图片页用上面那套 transform）。
+    var videoScale by remember(path) { mutableFloatStateOf(1f) }
+    var videoPan by remember(path) { mutableStateOf(Offset.Zero) }
 
     // 当前页全解
     LaunchedEffect(path) {
@@ -581,7 +585,14 @@ private fun ZoomablePage(
                 }
 
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = videoScale
+                            scaleY = videoScale
+                            translationX = videoPan.x
+                            translationY = videoPan.y
+                        },
                     factory = { ctx ->
                         PlayerView(ctx).apply {
                             player = inlinePlayer
@@ -590,6 +601,91 @@ private fun ZoomablePage(
                     },
                 )
 
+                // 视频页也支持双指缩放/平移。
+                //
+                // 单指**不消费** —— 左右滑动要留给 pager 翻页，
+                // 所以这里只处理两指及以上的手势。
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(path) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (down.isConsumed) return@awaitEachGesture
+
+                                var lastCentroid: Offset? = null
+                                var lastDistance = 0f
+                                var lastPointerCount = 0
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+
+                                    if (pressed.size != lastPointerCount) {
+                                        lastPointerCount = pressed.size
+                                        lastCentroid = null
+                                        lastDistance = 0f
+                                        pressed.forEach { it.consume() }
+                                        continue
+                                    }
+
+                                    if (pressed.size < 2) {
+                                        // 单指：放大后平移，否则交给 pager 翻页
+                                        if (videoScale <= 1f) break
+                                        val change = pressed.first()
+                                        lastCentroid?.let { previous ->
+                                            videoPan = clampPan(
+                                                videoPan + (change.position - previous),
+                                                videoScale,
+                                                this@pointerInput.size,
+                                            )
+                                        }
+                                        lastCentroid = change.position
+                                        change.consume()
+                                        continue
+                                    }
+
+                                    val centroid = pressed.fold(Offset.Zero) { acc, c ->
+                                        acc + c.position
+                                    } / pressed.size.toFloat()
+                                    val distance =
+                                        (pressed[0].position - pressed[1].position).getDistance()
+
+                                    if (lastDistance > 0f) {
+                                        videoScale = (videoScale * (distance / lastDistance))
+                                            .coerceIn(1f, 4f)
+                                    }
+                                    lastCentroid?.let { previous ->
+                                        videoPan = clampPan(
+                                            videoPan + (centroid - previous),
+                                            videoScale,
+                                            this@pointerInput.size,
+                                        )
+                                    }
+                                    lastCentroid = centroid
+                                    lastDistance = distance
+                                    if (videoScale <= 1f) videoPan = Offset.Zero
+                                    pressed.forEach { it.consume() }
+                                }
+                            }
+                        },
+                )
+
+                // 放大后给一个复位入口：手势只是手段，回不到原始视图会很难受。
+                if (videoScale > 1f) {
+                    TextButton(
+                        onClick = {
+                            videoScale = 1f
+                            videoPan = Offset.Zero
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                    ) {
+                        Text("复位", color = Color.White)
+                    }
+                }
+
+                // 点击层放在手势层之上：单击仍然能翻页 / 进播放层。
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1265,6 +1361,25 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
                     Text(formatTime(seekPreview ?: position), color = Color.White)
                 }
                 Text(formatTime(duration), color = Color.White)
+            }
+        }
+
+        // 放大后给一个复位入口：靠手势缩回去很难精确，也不一定想得起来。
+        // 放在底部中间偏上，避开滑条；不受控制条显隐影响 ——
+        // 控制条隐藏时更需要它。
+        if (scale > 1f) {
+            TextButton(
+                onClick = {
+                    scale = 1f
+                    pan = Offset.Zero
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 96.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+            ) {
+                Text("复位")
             }
         }
 
