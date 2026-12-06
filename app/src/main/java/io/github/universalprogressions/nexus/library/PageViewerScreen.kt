@@ -325,14 +325,11 @@ fun PageViewerScreen(
                 isVideo = VideoFrames.isVideoPath(paths.getOrNull(page)),
                 isCurrent = pagerState.currentPage == page,
                 onPlay = { playingPath = it },
-                onTap = { fraction, zoomed ->
-                    when {
-                        // 放大时单击一律只切工具栏，不翻页（见类注释）
-                        zoomed -> immersive = !immersive
-                        fraction < TAP_PREVIOUS_ZONE -> goTo(page - 1)
-                        fraction > TAP_NEXT_ZONE -> goTo(page + 1)
-                        else -> immersive = !immersive
-                    }
+                onTap = { _, _ ->
+                    // 单击只切换工具栏。
+                    // 以前还按左右 1/3 翻页，但翻页本身已经有滑动，
+                    // 边缘点击属于重复入口，容易误触。
+                    immersive = !immersive
                 },
                 prefetchPaths = listOfNotNull(
                     paths.getOrNull(page - 1),
@@ -486,8 +483,6 @@ fun PageViewerScreen(
  * 中间区域留得够宽，因为「切工具栏」是高频操作，
  * 而翻页本身也可以用滑动完成。
  */
-private const val TAP_PREVIOUS_ZONE = 1f / 3f
-private const val TAP_NEXT_ZONE = 2f / 3f
 
 /**
  * 单页：解码 + 缩放。
@@ -678,18 +673,10 @@ private fun ZoomablePage(
                                     }
                                 }
 
-                                // 没有移动、也没缩放 → 当成单击
+                                // 没有移动、也没缩放 → 单击进播放层。
+                                // 边缘点击翻页已经取消，翻页只走滑动。
                                 if (!zoomed && !moved) {
-                                    val fraction = if (size.width > 0) {
-                                        (down.position.x / size.width).coerceIn(0f, 1f)
-                                    } else {
-                                        0.5f
-                                    }
-                                    when {
-                                        fraction < TAP_PREVIOUS_ZONE ||
-                                            fraction > TAP_NEXT_ZONE -> onTap(fraction, false)
-                                        path != null -> onPlay(path)
-                                    }
+                                    path?.let(onPlay)
                                 }
                             }
                         },
