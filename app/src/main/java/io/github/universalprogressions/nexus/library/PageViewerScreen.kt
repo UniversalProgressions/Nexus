@@ -13,17 +13,25 @@ import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -276,10 +284,35 @@ fun PageViewerScreen(
         }
     }
 
+    // ── 换 work 的入场动效 ──────────────────────────────────────
+    //
+    // 切换相邻 work 走的是 `replaceTop`（换路由），内容被**瞬间替换**：
+    // 图片一点位移都没有，用户不知道刚才那一下到底翻过去了没有。
+    //
+    // 这里在新 work 出现时给一个短促的横向滑入，方向按库里的顺序判断
+    // （`workPosition` 的第一位就是当前 work 在筛选列表里的下标）。
+    val slide = remember { Animatable(0f) }
+    val screenWidthPx = with(LocalDensity.current) {
+        LocalConfiguration.current.screenWidthDp.dp.toPx()
+    }
+    var previousWorkIndex by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(workPosition?.first, paths) {
+        val current = workPosition?.first
+        val previous = previousWorkIndex
+        if (current != null && previous != null && current != previous) {
+            val forward = current > previous
+            slide.snapTo(if (forward) screenWidthPx else -screenWidthPx)
+            slide.animateTo(0f, animationSpec = tween(durationMillis = 220))
+        }
+        previousWorkIndex = current
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .graphicsLayer { translationX = slide.value }
             .nestedScroll(boundaryScroll),
     ) {
         HorizontalPager(
@@ -290,6 +323,7 @@ fun PageViewerScreen(
                 path = paths.getOrNull(page),
                 pageNumber = page + 1,
                 isVideo = VideoFrames.isVideoPath(paths.getOrNull(page)),
+                isCurrent = pagerState.currentPage == page,
                 onPlay = { playingPath = it },
                 onTap = { fraction, zoomed ->
                     when {
@@ -465,8 +499,10 @@ private const val TAP_NEXT_ZONE = 2f / 3f
 private fun ZoomablePage(
     path: String?,
     pageNumber: Int,
-    /** 这一页是不是视频。视频只显示抽帧，点击进播放层。 */
+    /** 这一页是不是视频。视频在页内直接循环播放，点击进播放层。 */
     isVideo: Boolean,
+    /** 是否当前页。相邻页只预解码不播放。 */
+    isCurrent: Boolean,
     /** 用户点了视频的播放按钮。 */
     onPlay: (String) -> Unit,
     /**
@@ -519,26 +555,42 @@ private fun ZoomablePage(
         val bmp = bitmap
         when {
             /**
-             * 视频页：只显示抽帧 + 播放按钮。
+             * 视频页：**直接循环播放**。
              *
-             * **刻意不接管翻页手势** —— 这里没有 pager 的竞争：
-             * 单击进播放层，左右滑动仍然交给 `HorizontalPager` 翻页。
-             * 以前直接在视频页铺播放器，播放进度条会和翻页抢手势；
-             * 拆成「先看帧、再进层」之后两者互不干扰。
+             * 纯静态帧太单调 —— 用户翻到这里就是想看动的东西。
+             * 相邻页也会被 pager 组合出来，所以只在 [isCurrent] 时播放，
+             * 否则两边会同时出声。
+             *
+             * 点一下进播放层（有控制条、可拖进度）。
              */
-            bmp != null && isVideo -> {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "第 $pageNumber 页（视频）",
+            isVideo && path != null -> {
+                val playerContext = LocalContext.current
+                val inlinePlayer = remember(path) {
+                    ExoPlayer.Builder(playerContext).build().apply {
+                        setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        prepare()
+                    }
+                }
+
+                LaunchedEffect(inlinePlayer, isCurrent) {
+                    inlinePlayer.playWhenReady = isCurrent
+                }
+
+                DisposableEffect(inlinePlayer) {
+                    onDispose { inlinePlayer.release() }
+                }
+
+                AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = inlinePlayer
+                            useController = false
+                        }
+                    },
                 )
-                Icon(
-                    imageVector = Icons.Default.PlayCircleOutline,
-                    contentDescription = "播放",
-                    tint = Color.White,
-                    modifier = Modifier.size(72.dp),
-                )
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -952,8 +1004,10 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
 
     // 拖动时预览的进度（毫秒）。null 表示没在拖。
     var seekPreview by remember(path) { mutableStateOf<Long?>(null) }
-    // 本次拖动开始时的播放位置 —— 每帧的位移都相对它累加。
-    var seekBase by remember(path) { mutableStateOf(0L) }
+    // 控制条是否可见。单击空白处切换。
+    var controlsVisible by remember(path) { mutableStateOf(true) }
+    // 双指缩放倍数。
+    var scale by remember(path) { mutableFloatStateOf(1f) }
 
     // 当前位置与总时长：控制条和拖动预览都要用。
     // 播放器本身不提供可观察的 time 流，只能自己轮询。
@@ -977,34 +1031,71 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
             // 它下面隔着几层就是查看器的 `HorizontalPager` —— 那个也在等
             // 横向拖动。不在这里拦下来，滑动会被翻页逻辑吃掉，
             // 连事件都到不了播放器（真机查了 logcat：拦截回调一次都没触发）。
+            //
+            // 手势合并成一个处理器，而不是两个 `pointerInput`：
+            // `detectTapGestures` 会先消费 down，导致横向拖动收不到起始事件
+            // （试过，拖动彻底失效）。这里自己分辨「拖动 / 单击」。
             .pointerInput(exoPlayer) {
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        seekBase = exoPlayer.currentPosition.coerceAtLeast(0L)
-                        seekPreview = seekBase
-                    },
-                    onHorizontalDrag = { _, dragAmount ->
-                        val total = exoPlayer.duration
-                        if (total > 0L && size.width > 0) {
-                            // 整屏宽度 ≈ min(时长, 90 秒)。
-                            // 完全按时长比例的话，十分钟的视频滑一屏就跳完了，太糙；
-                            // 固定 90 秒对短片段又太慢（6 秒的视频滑一屏才走 1/15）。
-                            val span = minOf(total, SEEK_SPAN_MS)
-                            val delta = (dragAmount / size.width) * span
-                            seekPreview = ((seekPreview ?: seekBase) + delta.toLong())
-                                .coerceIn(0L, total)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    val base = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    var dragging = false
+                    var target: Long? = null
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+
+                        if (!change.pressed) {
+                            if (dragging) {
+                                target?.let(exoPlayer::seekTo)
+                                seekPreview = null
+                            } else {
+                                // 单击：显示/隐藏控制条
+                                controlsVisible = !controlsVisible
+                            }
+                            break
                         }
-                    },
-                    onDragEnd = {
-                        seekPreview?.let(exoPlayer::seekTo)
-                        seekPreview = null
-                    },
-                    onDragCancel = { seekPreview = null },
-                )
+
+                        val dx = change.position.x - startX
+                        if (!dragging && abs(dx) > viewConfiguration.touchSlop.toFloat()) {
+                            dragging = true
+                            seekPreview = base
+                        }
+
+                        if (dragging) {
+                            val total = exoPlayer.duration
+                            if (total > 0L && size.width > 0) {
+                                // 整屏宽度 ≈ min(时长, 90 秒)。
+                                // 完全按时长比例的话，十分钟的视频滑一屏就跳完了，太糙；
+                                // 固定 90 秒对短片段又太慢（6 秒的视频滑一屏才走 1/15）。
+                                val span = minOf(total, SEEK_SPAN_MS)
+                                target = (base + (dx / size.width) * span)
+                                    .toLong()
+                                    .coerceIn(0L, total)
+                                seekPreview = target
+                            }
+                            change.consume()
+                        }
+                    }
+                }
             },
     ) {
+        // 视频画面本身：双指缩放。`transformable` 只认多指，
+        // 单指的点击/拖动仍然交给上面的手势处理器。
+        val zoomState = rememberTransformableState { zoomChange, _, _ ->
+            scale = (scale * zoomChange).coerceIn(1f, 4f)
+        }
+
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .transformable(zoomState),
             factory = { ctx ->
                 // 控制条由下面的 Compose 自己画。
                 // PlayerView 自带的 `PlayerControlView` 是真实子 View，
@@ -1016,6 +1107,8 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
             },
         )
 
+        // 控制条整体受 controlsVisible 控制：单击空白处隐藏，再点显示。
+        if (controlsVisible) {
         // 拖动时给个明确的落点预览
         seekPreview?.let { target ->
             Text(
@@ -1086,6 +1179,7 @@ private fun VideoPlayerOverlay(path: String, onClose: () -> Unit) {
                 .padding(8.dp),
         ) {
             Icon(Icons.Default.Close, contentDescription = "关闭播放", tint = Color.White)
+        }
         }
     }
 }
