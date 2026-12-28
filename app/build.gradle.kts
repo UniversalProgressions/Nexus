@@ -87,6 +87,7 @@ dependencies {
     implementation(project(":core:sqlite"))
     implementation(project(":core:database"))
     implementation(project(":core:nhentai"))
+    implementation(project(":core:ehentai"))
     implementation(project(":core:importer"))
     implementation(project(":core:storage"))
     // Danbooru 关系树拉取：导入页需要 DanbooruClient / DanbooruTreeFetcher

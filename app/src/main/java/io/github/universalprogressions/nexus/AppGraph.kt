@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.Environment
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import io.github.universalprogressions.nexus.account.DanbooruAccountStore
+import io.github.universalprogressions.nexus.account.EhentaiAccountStore
+import io.github.universalprogressions.nexus.ehentai.EhentaiClient
 import io.github.universalprogressions.nexus.browse.DirectoryBrowser
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.PresetDatabase
@@ -277,6 +279,12 @@ object AppGraph {
         // Login state is read per request, so existing ViewModels pick up
         // the new credentials immediately after the user signs in.
         authorizationProvider = { url -> DanbooruAccountStore.authorizationFor(url) },
+    )
+
+    /** e-hentai / exhentai 元数据客户端；cookie 每次请求动态读取。 */
+    fun ehentaiClient(): EhentaiClient = EhentaiClient(
+        httpClient = SharedHttpClient.instance,
+        cookieProvider = { EhentaiAccountStore.cookieHeader() },
     )
 
     /** 登录页测试凭据用：候选凭据只对这个临时 client 生效，验证通过后才保存。 */

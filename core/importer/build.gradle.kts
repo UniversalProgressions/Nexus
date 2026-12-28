@@ -25,6 +25,7 @@ dependencies {
     implementation(project(":core:hashing"))
     implementation(project(":core:database"))
     implementation(project(":core:nhentai"))
+    implementation(project(":core:ehentai"))
     implementation(project(":core:gallerydl"))
 
     implementation(libs.kotlinx.coroutines.core)

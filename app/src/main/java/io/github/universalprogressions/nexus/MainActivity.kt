@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import io.github.universalprogressions.nexus.collect.CollectUrl
 import io.github.universalprogressions.nexus.ui.theme.NexusTheme
 import io.github.universalprogressions.nexus.account.DanbooruAccountStore
+import io.github.universalprogressions.nexus.account.EhentaiAccountStore
 
 /**
  * 唯一的 Activity。
@@ -39,7 +40,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // Restore the encrypted Danbooru credential cache before any ViewModel
         // builds its HTTP client. Nothing is sent to the network here.
-        DanbooruAccountStore.initialize(applicationContext)
+  DanbooruAccountStore.initialize(applicationContext)
+  EhentaiAccountStore.initialize(applicationContext)
 
         // 冷启动时读一次
         pendingLaunch = readLaunchIntent(intent)
