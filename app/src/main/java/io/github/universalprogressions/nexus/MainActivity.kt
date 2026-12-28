@@ -70,6 +70,10 @@ class MainActivity : ComponentActivity() {
     private fun readLaunchIntent(intent: android.content.Intent?): LaunchIntent? {
         if (intent == null) return null
 
+        intent.getStringExtra(EXTRA_OPEN_NHENTAI_URL)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return LaunchIntent.OpenNhentaiDownload(it) }
+
         // ① 悬浮窗入口：它已经做过链接分析并把结论展示给用户了，
         //    点「打开应用」等于确认，所以直接进导入页，不再多绕一屏。
         intent.getStringExtra(EXTRA_OPEN_DANBOORU_URL)
@@ -99,6 +103,10 @@ class MainActivity : ComponentActivity() {
          */
         const val EXTRA_OPEN_DANBOORU_URL =
             "io.github.universalprogressions.nexus.extra.OPEN_DANBOORU_URL"
+
+        /** 让应用直接打开 nhentai 直下载页并预填 gallery URL。 */
+        const val EXTRA_OPEN_NHENTAI_URL =
+            "io.github.universalprogressions.nexus.extra.OPEN_NHENTAI_URL"
     }
 }
 
@@ -112,6 +120,9 @@ class MainActivity : ComponentActivity() {
 sealed interface LaunchIntent {
     /** 带链接直接进 Danbooru 导入页。用于悬浮窗（已确认过的入口）。 */
     data class OpenDanbooruImport(val url: String) : LaunchIntent
+
+    /** 带 nhentai gallery URL 直接进入直下载页（剪贴板悬浮窗且已判定 Supported）。 */
+    data class OpenNhentaiDownload(val url: String) : LaunchIntent
 
     /**
      * 带链接进采集页。

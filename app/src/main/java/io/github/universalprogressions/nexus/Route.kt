@@ -57,7 +57,7 @@ sealed interface Route {
     data object Import : Route
 
     /** nhentai 直接下载：粘贴 gallery 链接，pages 下载到 staging 后进入统一 gallery。 */
-    data object NhentaiDirect : Route
+    data class NhentaiDirect(val presetUrl: String = "") : Route
 
     /** e-hentai / exhentai 页面直链下载：gallery HTML → 每页 #img → staging → gallery。 */
     data object EhentaiDirect : Route
@@ -132,7 +132,8 @@ sealed interface Route {
         is Series -> "series:$rootWorkId"
         is Viewer -> "viewer:$workId:$page"
         Import -> "import"
-        NhentaiDirect -> "nhentai-download"
+        is NhentaiDirect ->
+            if (presetUrl.isBlank()) "nhentai-download" else "nhentai-download:$presetUrl"
         EhentaiDirect -> "ehentai-download"
         ImportHome -> "import-home"
         Favorites -> "favorites"
@@ -172,7 +173,9 @@ sealed interface Route {
         /** 从字符串还原。无法识别时返回 null，调用方决定回退到哪。 */
         fun decode(text: String): Route? = when {
             text == "import" -> Import
-            text == "nhentai-download" -> NhentaiDirect
+            text == "nhentai-download" -> NhentaiDirect()
+            text.startsWith("nhentai-download:") ->
+                NhentaiDirect(text.removePrefix("nhentai-download:"))
             text == "ehentai-download" -> EhentaiDirect
             text == "import-home" -> ImportHome
             text == "favorites" -> Favorites

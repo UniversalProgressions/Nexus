@@ -43,14 +43,13 @@ object CollectSites {
             homeUrl = "https://danbooru.donmai.us",
             importable = true,
         ),
-        // 应用里能**登记** nhentai 的本地文件夹，但不能从链接下载图片 ——
-        // 所以这里只给「浏览」。把它标成可采集就是骗人。
+        // nhentai 现在支持 gallery 直接下载（第 3 步），也可本地文件夹 + 元数据导入。
         CollectSite(
             id = "nhentai",
             title = "nhentai",
             host = "nhentai.net",
             homeUrl = "https://nhentai.net",
-            importable = false,
+            importable = true,
         ),
     )
 }

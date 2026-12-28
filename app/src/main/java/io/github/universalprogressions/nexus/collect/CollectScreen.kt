@@ -108,6 +108,8 @@ fun CollectScreen(
     onOpenImport: (String, TreeScope) -> Unit,
     /** 画集 / 搜索页的「导入整个集合」：跳到下载页并自动预览数量。 */
     onOpenCollectionImport: (String) -> Unit = {},
+    /** nhentai gallery 的「下载」：跳到 nhentai 直下载页并预填链接。 */
+    onOpenDirectDownload: (String) -> Unit = {},
     /** 队列里还没跑完的条数（排队中 + 正在跑）。只用来提示，不拦操作。 */
     queuedCount: Int = 0,
     /** 全局底部导航，由 `NexusAppRoot` 提供。 */
@@ -300,9 +302,10 @@ fun CollectScreen(
                         onForward = { webView.goForward() },
                         onReload = { webView.reload() },
                         onOpenInBrowser = { openInBrowser(context, session.url) },
-                        onOpenImport = onOpenImport,
-                        onOpenCollectionImport = onOpenCollectionImport,
-                    )
+  onOpenImport = onOpenImport,
+  onOpenCollectionImport = onOpenCollectionImport,
+  onOpenDirectDownload = onOpenDirectDownload,
+  )
                 }
                 bottomBar()
             }
@@ -404,8 +407,9 @@ private fun PageToolbar(
     onForward: () -> Unit,
     onReload: () -> Unit,
     onOpenInBrowser: () -> Unit,
-    onOpenImport: (String, TreeScope) -> Unit,
-    onOpenCollectionImport: (String) -> Unit,
+  onOpenImport: (String, TreeScope) -> Unit,
+  onOpenCollectionImport: (String) -> Unit,
+  onOpenDirectDownload: (String) -> Unit,
 ) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -433,6 +437,15 @@ private fun PageToolbar(
                     modifier = Modifier.weight(1f).padding(end = 4.dp),
                 )
 
+                is CollectOffer.DirectDownload -> Text(
+                    text = offer.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).padding(end = 4.dp),
+                )
+
                 else -> Spacer(Modifier.weight(1f))
             }
 
@@ -452,7 +465,7 @@ private fun PageToolbar(
                 Icon(Icons.Default.GridView, contentDescription = "切换站点")
             }
 
-            // 目前只有 danbooru 会走到这里（LinkAnalyzer 的唯一 Supported）。
+            // Danbooru 用整帖/整树导入菜单；nhentai 走自己的直下载入口。
             when (offer) {
                 is CollectOffer.Importable -> ImportButton(
                     queuedCount = queuedCount,
@@ -465,6 +478,11 @@ private fun PageToolbar(
                 ) {
                     Text(offer.actionLabel)
                 }
+
+                is CollectOffer.DirectDownload -> TextButton(
+                    onClick = { onOpenDirectDownload(offer.url) },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) { Text("下载") }
 
                 else -> Unit
             }

@@ -53,6 +53,13 @@ sealed interface CollectOffer {
         val url: String,
     ) : CollectOffer
 
+    /** nhentai gallery：交给 nhentai 直接下载页，不需要 Danbooru 的树范围选择。 */
+    data class DirectDownload(
+        val site: String,
+        val summary: String,
+        val url: String,
+    ) : CollectOffer
+
     /**
      * 画集 / 标签搜索页面：可以一键导入整个集合。
      *
@@ -99,6 +106,13 @@ object CollectDecision {
     fun offer(pageUrl: String): CollectOffer =
         when (val analysis = LinkAnalyzer.analyze(pageUrl)) {
             is LinkAnalysis.Supported -> {
+                if (analysis.site == "nhentai") {
+                    return CollectOffer.DirectDownload(
+                        site = analysis.site,
+                        summary = analysis.summary,
+                        url = analysis.raw,
+                    )
+                }
                 // 画集 / 标签搜索可能一次匹配几百上千张，不能像单帖那样
                 // 在采集页一键入队（这里没有数量确认）。引导到下载页粘贴，
                 // 那边会先预览数量再决定。

@@ -8,13 +8,8 @@ import org.junit.Test
 /**
  * 「剪贴板里这个链接能不能用 Nexus 处理」—— 悬浮窗的核心判断。
  *
- * ## 最重要的一条
- *
- * **nhentai 必须是 RecognizedButUnavailable，不能是 Supported**。
- *
- * 应用里确实有 nhentai 导入，但那是「登记用户已有的文件夹」，
- * **不是从链接下载**。如果这里返回 Supported，悬浮窗就会给用户一个
- * 能点的「下载」按钮，然后什么也下不下来。
+ * nhentai 已支持直接下载 gallery，因此现在也是 Supported；
+ * 界面必须把它分派到 nhentai 直下载，而不是 Danbooru 的树导入。
  */
 class LinkAnalyzerTest {
 
@@ -62,26 +57,22 @@ class LinkAnalyzerTest {
     // ------------------------------------------------------------ nhentai
 
     @Test
-    fun `nhentai is recognized but NOT supported`() {
+    fun `nhentai gallery is supported and has its gallery id`() {
         val result = LinkAnalyzer.analyze("https://nhentai.net/g/691431")
 
-        assertTrue(
-            "nhentai 不能返回 Supported —— 那会让悬浮窗显示一个假的下载按钮。实际：$result",
-            result is LinkAnalysis.RecognizedButUnavailable,
-        )
-        result as LinkAnalysis.RecognizedButUnavailable
+        assertTrue("应该是 Supported，实际 $result", result is LinkAnalysis.Supported)
+        result as LinkAnalysis.Supported
         assertEquals("nhentai", result.site)
-        assertTrue("原因里应提到画廊 id", result.reason.contains("691431"))
-        assertTrue("原因里应说清不能下载", result.reason.contains("不能下载"))
-        assertTrue("应给出可行的替代方案", result.hint?.contains("本地导入") == true)
+        assertEquals("691431", result.targetId)
+        assertTrue("摘要里应提到画廊 id", result.summary.contains("691431"))
     }
 
     @Test
     fun `nhentai with slug is recognized`() {
         val result = LinkAnalyzer.analyze("https://nhentai.net/g/123456/some-title-here/")
 
-        assertTrue(result is LinkAnalysis.RecognizedButUnavailable)
-        assertTrue((result as LinkAnalysis.RecognizedButUnavailable).reason.contains("123456"))
+        assertTrue(result is LinkAnalysis.Supported)
+        assertEquals("123456", (result as LinkAnalysis.Supported).targetId)
     }
 
     // ------------------------------------------------------------ pixiv

@@ -100,7 +100,11 @@ class ClipboardCheckActivity : ComponentActivity() {
         // 不能处理 → 留在卡片上说明原因。这种情况下没什么可跳的。
         val supported = next.result as? LinkAnalysis.Supported
         if (supported != null) {
-            openDanbooruImport(next.rawText.orEmpty())
+            if (supported.site == "nhentai") {
+                openNhentaiDownload(next.rawText.orEmpty())
+            } else {
+                openDanbooruImport(next.rawText.orEmpty())
+            }
             return
         }
 
@@ -117,6 +121,15 @@ class ClipboardCheckActivity : ComponentActivity() {
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(MainActivity.EXTRA_OPEN_DANBOORU_URL, url),
+        )
+        finish()
+    }
+
+    private fun openNhentaiDownload(url: String) {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(MainActivity.EXTRA_OPEN_NHENTAI_URL, url),
         )
         finish()
     }

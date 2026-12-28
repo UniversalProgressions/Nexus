@@ -28,12 +28,14 @@ class CollectDecisionTest {
     }
 
     @Test
-    fun `nhentai 只给说明，不给导入`() {
+    fun `nhentai gallery 给出直下载入口`() {
         val offer = CollectDecision.offer("https://nhentai.net/g/123456/")
 
-        assertTrue("nhentai 不能是 Importable —— 那会给出一个点了没用的按钮", offer is CollectOffer.NoticeOnly)
-        offer as CollectOffer.NoticeOnly
+        assertTrue("应该是 DirectDownload，实际 $offer", offer is CollectOffer.DirectDownload)
+        offer as CollectOffer.DirectDownload
         assertEquals("nhentai", offer.site)
+        assertEquals("https://nhentai.net/g/123456/", offer.url)
+        assertTrue(offer.summary.contains("123456"))
     }
 
     @Test

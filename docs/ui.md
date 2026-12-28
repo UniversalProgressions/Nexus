@@ -277,14 +277,13 @@ onWindowFocusChanged(true)    ← 第一个「确定拿到焦点」的时刻，�
 | 站点 | 结果 |
 |---|---|
 | **danbooru** | ✅ `Supported` → 显示「打开应用」 |
-| **nhentai** | ⚠ `RecognizedButUnavailable` —— **只能取元数据，不能下载图片** |
+| **nhentai** | ✅ `Supported` → 直接跳 nhentai 直下载页并预填 gallery URL（2026-12-28） |
 | **pixiv** | ⚠ `RecognizedButUnavailable` —— 没有客户端 |
 | 其他 | ✗ `Unrecognized` —— 显示主机名与原因 |
 
-> nhentai 那条最关键：应用里确实有 nhentai 导入，但那是
-> 「**登记用户已有的文件夹**」，不是从链接下载。
-> 返回 `Supported` 会给用户一个点了没用的按钮。
-> 这条由 `LinkAnalyzerTest` 钉住。
+> nhentai 已支持 gallery 直接下载（第 3 步）；采集页用专用 `CollectOffer.DirectDownload`
+> 进入 nhentai 直下载页，不误用 Danbooru 的整帖/整树导入菜单。
+> 这条由 `LinkAnalyzerTest`/`CollectDecisionTest`/`CollectSitesTest` 钉住。
 
 判断逻辑在 `LinkAnalyzer`（`core:importer`），与 UI 无关、可单测。
 

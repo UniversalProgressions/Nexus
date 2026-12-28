@@ -104,7 +104,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run-ui-tests.ps1
 
 | ID | 规则 | 现有自动化测试 | 状态 |
 |---|---|---|---|
-| IMP-001 | 链接识别与站点能力：Danbooru post / pool / 搜索、nhentai 仅浏览、nhentai/pixiv 不支持导入、未知站点无动作、URL 规范化与安全校验 | `LinkAnalyzerTest`、`DanbooruUrlTest`、`CollectDecisionTest`、`CollectSitesTest` | L1 ✅ |
+| IMP-001 | 链接识别与站点能力：Danbooru post / pool / 搜索、nhentai gallery 直下载、Pixiv 不支持导入、未知站点无动作、URL 规范化与安全校验 | `LinkAnalyzerTest`、`DanbooruUrlTest`、`CollectDecisionTest`、`CollectSitesTest` | L1 ✅ |
 | IMP-002 | 采集页状态机：加载中、进度 100 结束、前进/后退态、被拦导航复位、地址变化更新可执行动作、页面错误不清空地址 | `CollectViewModelTest` | L2 ✅ |
 | IMP-003 | 拉取范围：单帖不向上/向下；整棵树向上到根、向下 BFS；无 children 不请求；删除帖跳过；children 搜索里的自身过滤 | `DanbooruTreeFetcherTest` | L2 ✅（mock 网络） |
 | IMP-004 | 树导入：一个 post 一个 work、parent/child 边、siblings 推导、重导幂等、标题拼接 | `DanbooruTreeImporterTest` | L2 ✅ |

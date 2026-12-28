@@ -134,6 +134,11 @@ fun NexusAppRoot(
                 onLaunchHandled()
             }
 
+            is LaunchIntent.OpenNhentaiDownload -> {
+                stack = stack.push(Route.NhentaiDirect(launchIntent.url))
+                onLaunchHandled()
+            }
+
             null -> Unit
         }
     }
@@ -323,7 +328,7 @@ fun NexusAppRoot(
         Route.ImportHome -> ImportHomeScreen(
             onLocalImport = { stack = stack.push(Route.Import) },
             onDanbooruImport = { stack = stack.push(Route.DanbooruImport()) },
-            onNhentaiDirect = { stack = stack.push(Route.NhentaiDirect) },
+            onNhentaiDirect = { stack = stack.push(Route.NhentaiDirect()) },
             onEhentaiDirect = { stack = stack.push(Route.EhentaiDirect) },
             bottomBar = bottomBar,
         )
@@ -350,13 +355,16 @@ fun NexusAppRoot(
             )
         }
 
-        Route.NhentaiDirect -> {
+        is Route.NhentaiDirect -> {
             val directVm: NhentaiDirectViewModel = viewModel {
                 NhentaiDirectViewModel(
                     importer = AppGraph.importer(context),
                     organizer = AppGraph.libraryOrganizer(context),
                     root = AppGraph.libraryRoot(context),
                 )
+            }
+            LaunchedEffect(current.presetUrl) {
+                if (current.presetUrl.isNotBlank()) directVm.presetUrl(current.presetUrl)
             }
             NhentaiDirectScreen(
                 vm = directVm,
@@ -433,6 +441,9 @@ fun NexusAppRoot(
             // 画集 / 搜索页：跳到下载页，那边的 LaunchedEffect 会自动预览数量。
             onOpenCollectionImport = { url ->
                 stack = stack.push(Route.DanbooruImport(url))
+            },
+            onOpenDirectDownload = { url ->
+                stack = stack.push(Route.NhentaiDirect(url))
             },
             queuedCount = importQueue.count { it.isActive },
             bottomBar = bottomBar,

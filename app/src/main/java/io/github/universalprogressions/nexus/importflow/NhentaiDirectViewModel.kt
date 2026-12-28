@@ -63,6 +63,15 @@ class NhentaiDirectViewModel(
         _state.update { it.copy(urlInput = text, error = null) }
     }
 
+    /** 从采集页/外部入口带着 gallery URL 进来：重置并自动开始抓元数据。 */
+    fun presetUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        if (_state.value.urlInput == clean && _state.value.step != NhentaiDirectStep.EnterUrl) return
+        _state.value = NhentaiDirectUiState(urlInput = clean)
+        fetchGallery()
+    }
+
     fun editUrl() {
         _state.update {
             it.copy(

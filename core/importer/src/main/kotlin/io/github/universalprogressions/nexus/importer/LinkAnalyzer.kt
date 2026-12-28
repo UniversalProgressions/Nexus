@@ -17,17 +17,15 @@ import io.github.universalprogressions.nexus.nhentai.NhentaiUrl
  *
  * 把两者分开：解析器保持稳定，这里只需要跟着功能进度改一处。
  *
- * ## 当前能力（2026-11-01）
+ * ## 当前能力（2026-12-28）
  *
  * | 站点 | 状态 |
  * |---|---|
  * | **danbooru** | ✅ 完整可用：拉整棵关系树 + 下载 + 入库 |
- * | **nhentai** | ⚠️ 只能取元数据，**不能下载图片** |
+ * | **nhentai** | ✅ 可直接下载 gallery 并入库（也可本地文件夹 + 元数据导入） |
  * | **pixiv** | ❌ 没有客户端 |
  *
- * > 用户最容易被「我们支持 nhentai」误导 —— 应用里确实有 nhentai 导入，
- * > 但那是「登记用户已有的文件夹」，**不是从链接下载**。
- * > 所以这里必须说清楚，而不是给个能点的按钮。
+ * > nhentai 已有直接下载（第 3 步），因此可以给真正的下载入口。
  */
 object LinkAnalyzer {
 
@@ -102,16 +100,12 @@ object LinkAnalyzer {
                     "需要形如 /g/123456 的页面。",
             )
 
-        // ⚠️ 关键区分：应用里能「登记」nhentai 的文件夹，
-        // 但**不能从链接下载图片**。给个能点的按钮会让用户以为能下。
-        return LinkAnalysis.RecognizedButUnavailable(
+        return LinkAnalysis.Supported(
             raw = raw,
             host = host,
             site = "nhentai",
-            reason = "认出了 nhentai 画廊 ${ref.galleryId}，" +
-                "但目前只能读取元数据，不能下载图片。",
-            hint = "如果你已经有这本的文件夹，可以在应用里「本地导入」——" +
-                "选目录后粘上这个链接即可登记。",
+            targetId = ref.galleryId.toString(),
+            summary = "nhentai 画廊 ${ref.galleryId}",
         )
     }
 
