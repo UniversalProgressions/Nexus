@@ -41,6 +41,7 @@ import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectViewModel
+import io.github.universalprogressions.nexus.importflow.SourceAttachService
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectViewModel
 import io.github.universalprogressions.nexus.library.LibraryScreen
@@ -539,6 +540,13 @@ fun NexusAppRoot(
             // `PageViewerScreen` 内部也挡了一层（paths 为空时 goTo 直接 return），
             // 这里是第二层：把回调本身也置空，连 UI 暗示都不给。
             val readyId: Id? = workId?.takeIf { contentReady }
+            val sourceAttachService = remember {
+                SourceAttachService(
+                    database = AppGraph.database(context),
+                    nhentaiClient = AppGraph.nhentaiClient(),
+                    ehentaiClient = AppGraph.ehentaiClient(),
+                )
+            }
 
             val goNext: (() -> Unit)? = readyId?.let { id ->
                 {
@@ -596,6 +604,13 @@ fun NexusAppRoot(
                 },
                 onDeletePage = { assetId ->
                     workId?.let { libraryVm.deleteMember(it, assetId) }
+                },
+                onAttachSource = workId?.let { id ->
+                    { input ->
+                        val outcome = sourceAttachService.attach(id, input)
+                        if (outcome.success) libraryVm.openWork(id)
+                        outcome
+                    }
                 },
                 onNextWork = goNext,
                 onPreviousWork = goPrevious,

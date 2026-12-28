@@ -24,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -77,6 +78,8 @@ fun WorkMetadataSheet(
     onDismiss: () -> Unit,
     /** 点标签：回到库列表并按这个标签筛选。 */
     onTagClick: (String) -> Unit = {},
+    /** 给当前已有 Work 添加另一来源元数据；null 表示不支持。 */
+    onAddSource: (() -> Unit)? = null,
 ) {
     val noRipple = remember { MutableInteractionSource() }
 
@@ -140,6 +143,11 @@ fun WorkMetadataSheet(
                         append(site)
                         metadata.post?.let { append(" · ").append(it) }
                     })
+                }
+                onAddSource?.let { addSource ->
+                    TextButton(onClick = addSource) {
+                        Text("添加来源 / 关联元数据")
+                    }
                 }
                 MetaRow("类型", metadata.kind)
                 MetaRow("形态", metadata.layout)

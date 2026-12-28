@@ -11,9 +11,9 @@
   设计已冻结（2026-12-28）：来源中立的 `/Nexus/gallery/<workId>/`、`work_source` 多来源
   元数据、`asset.file_source_site` 与来源内去重、`work_source_tag`、`work_asset.position`
   及现有 nhentai 目录/data 迁移。**施工前先读**
-  [spec/multi-source-gallery.md](spec/multi-source-gallery.md)；施工中：第 1–5 步已完成
-  （2026-12-28）；第 6 步 torrent 暂缓（仓库没有现有 BT sidecar/引擎，用户决定先做
-  第 7 步 UI 收尾）；第 7 步进行中。
+  [spec/multi-source-gallery.md](spec/multi-source-gallery.md)；施工完成：第 1–5、7 步
+  已完成（2026-12-28）；第 6 步 torrent 暂缓（仓库没有现有 BT sidecar/引擎，用户决定先做
+  第 7 步 UI 收尾）。
   施工顺序（2026-12-28 确认）：
   - [x] **1. Schema + 数据迁移基础**（2026-12-28 完成：schema v4、来源内资产身份、
     gallery 目录与旧 nhentai 迁移、sidecar v2、position 回填与唯一索引）
@@ -38,9 +38,10 @@
   - [ ] **6. torrent 下载入口（暂缓）**
     2026-12-28 检查：仓库没有 `bt/`、服务或任何 BT 代码，只有 bittorrent.md 设计；
     “复用现有 BT sidecar”的前提不存在。用户选择先跳过，后续需单独决定 BT 引擎方案。
-  - [ ] **7. UI 收尾（进行中）**
-    已做：WorkSummary 带多来源、来源筛选按多值 OR、卡片/详情多来源徽标、
-    WorkMetadataSheet 多来源显示。待做：给已有 Work 添加来源/手动关联 UI 等。
+  - [x] **7. UI 收尾**（2026-12-28 完成：WorkSummary 带多来源、来源筛选按多值 OR、
+    卡片/详情/元数据浮层多来源徽标；查看器元数据浮层新增「添加来源 / 关联元数据」入口，
+    支持粘贴 nhentai 或 e-hentai/exhentai URL → 抓元数据 → WorkSourceMetadataService
+    attach，成功刷新详情，冲突/登录失败有提示；保留已有多来源错误重试）
 
 - [ ] **LoRA 训练续训 API / UI（Companion）**
   每 epoch 的 `-state` 目录已由 `--save_state` 保存，但还没有从指定 state 恢复训练的

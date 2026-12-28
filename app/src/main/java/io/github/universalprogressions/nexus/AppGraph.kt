@@ -7,6 +7,7 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import io.github.universalprogressions.nexus.account.DanbooruAccountStore
 import io.github.universalprogressions.nexus.account.EhentaiAccountStore
 import io.github.universalprogressions.nexus.ehentai.EhentaiClient
+import io.github.universalprogressions.nexus.nhentai.NhentaiClient
 import io.github.universalprogressions.nexus.browse.DirectoryBrowser
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.PresetDatabase
@@ -286,6 +287,8 @@ object AppGraph {
         httpClient = SharedHttpClient.instance,
         cookieProvider = { EhentaiAccountStore.cookieHeader() },
     )
+
+    fun nhentaiClient(): NhentaiClient = NhentaiClient(httpClient = SharedHttpClient.instance)
 
     /** 登录页测试凭据用：候选凭据只对这个临时 client 生效，验证通过后才保存。 */
     fun danbooruClientForCredentials(login: String, apiKey: String): DanbooruClient =

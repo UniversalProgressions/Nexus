@@ -1,7 +1,7 @@
 # 多来源画廊与来源内资产身份（e-hentai / nhentai）
 
 > 状态：v1 · 2026-12-28 · **设计定稿；尚未施工**。本页是施工前冻结的基线。
-> 施工进展（2026-12-28）：**第 1–5 步已完成**。3.sqm 已落地并真机迁移成功——
+> 施工进展（2026-12-28）：**第 1–5、7 步已完成；第 6 步暂缓**。3.sqm 已落地并真机迁移成功——
 > `asset.file_source_site` + `(file_source_site, content_hash)` 唯一、
 > `work_source`/`work_source_tag` 建表并回填、`work_asset.position` 及唯一索引、
 > `/Nexus/gallery/<workId>/` 与旧 nhentai 迁移、sidecar v2 读写均已完成。
@@ -20,7 +20,10 @@
 > file_source_site=e-hentai 的来源内资产身份；exhentai 复用 e-hentai/gallery/gid；
 > 下载页有 Cookies 设置对话框（加密保存）。
 > 第 6 步暂缓：2026-12-28 检查仓库没有现有 BT sidecar/引擎（仅设计文档），
-> 用户决定先跳过 torrent；第 7 步 UI 收尾进行中（已做多来源筛选/徽标显示）。
+> 用户决定先跳过 torrent。
+> 第 7 步已完成：多来源筛选/徽标/详情、WorkMetadataSheet 多来源显示；查看器元数据
+> 浮层新增添加来源入口，可粘贴 nhentai/e-hentai URL 调 WorkSourceMetadataService attach，
+> 冲突/失败提示并刷新详情；手动标签不被覆盖。
 > 完整进展见 [../todo.md](../todo.md)。
 > 相关：[data-model.md](data-model.md) · [storage-layout.md](storage-layout.md) ·
 > [nhentai.md](nhentai.md) · [decisions.md](../decisions.md)（ADR-AND-038）

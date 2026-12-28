@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.universalprogressions.nexus.database.WorkMember
+import io.github.universalprogressions.nexus.importflow.SourceAttachOutcome
 import io.github.universalprogressions.nexus.model.Id
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -172,6 +173,8 @@ fun PageViewerScreen(
     onOpenTag: (String) -> Unit = {},
     /** 删掉某一页（广告页、多余封面）。null 表示不支持。 */
     onDeletePage: ((Id) -> Unit)? = null,
+    /** 给当前 Work 添加另一来源元数据；null 表示不支持。 */
+    onAttachSource: (suspend (String) -> SourceAttachOutcome)? = null,
 ) {
     val pagerState = rememberPagerState(
         initialPage = initialIndex.coerceIn(0, (paths.size - 1).coerceAtLeast(0)),
@@ -182,6 +185,7 @@ fun PageViewerScreen(
     // 元数据浮层。入口在「点中间唤出的底部菜单」里；
     // 沉浸模式下工具栏整体隐藏，所以那时候也进不来 —— 符合预期。
     var showMetadata by remember { mutableStateOf(false) }
+    var showAddSource by remember { mutableStateOf(false) }
 
     // 待确认删除的那一页（assetId）。非 null 时弹确认框。
     var pendingDelete by remember { mutableStateOf<Id?>(null) }
@@ -463,7 +467,23 @@ fun PageViewerScreen(
                     showMetadata = false
                     onOpenTag(tag)
                 },
+                onAddSource = onAttachSource?.let {
+                    {
+                        showMetadata = false
+                        showAddSource = true
+                    }
+                },
             )
+        }
+
+        if (showAddSource) {
+            val attach = onAttachSource
+            if (attach != null) {
+                AddSourceDialog(
+                    onDismiss = { showAddSource = false },
+                    onAttach = attach,
+                )
+            }
         }
 
         // 播放层：用户点了抽帧才进到这里，关掉回到静态帧。
