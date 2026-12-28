@@ -1,6 +1,6 @@
 # TODO / 待办
 
-> 更新：2026-12-22 · **这里只记录未完成、暂停或未排期的事项。**
+> 更新：2026-12-28 · **这里只记录未完成、暂停或未排期的事项。**
 > 已完成的功能、设计理由和验证记录见 [功能总览](features.md)、[规格目录](spec/README.md)；
 > 2026-12-21 之前的完整工作台记录已归档在
 > [todo-archive-2026-12-21.md](todo-archive-2026-12-21.md)。
@@ -12,6 +12,24 @@
   元数据、`asset.file_source_site` 与来源内去重、`work_source_tag`、`work_asset.position`
   及现有 nhentai 目录/data 迁移。**施工前先读**
   [spec/multi-source-gallery.md](spec/multi-source-gallery.md)；尚未实施。
+  施工顺序（2026-12-28 确认）：
+  - [ ] **1. Schema + 数据迁移基础**
+    `work_source` / `work_source_tag` / `asset.file_source_site` / `work_asset.position`，
+    来源内唯一键与 `findByHash(fileSourceSite, hash)`，`/Nexus/gallery/<workId>/` 与
+    sidecar v2，迁移现有 nhentai 目录与数据。
+  - [ ] **2. 手动导入 / 元数据附加**
+    把现有 nhentai 导入流程切到新模型；支持对已有 Work 追加 nhentai/e-hentai 元数据
+    （可以先只做 metadata）。
+  - [ ] **3. nhentai 直接下载**
+    暴露 v2 API 的 pages，下载到 staging，再提交为统一 gallery Work。
+  - [ ] **4. e-hentai / exhentai 元数据适配器**
+    认证、gallery 解析、页列表、标签原始保存；先不下载文件。
+  - [ ] **5. e-hentai 页面直链下载**
+    下载到 staging，再走统一导入器；exhentai 复用同一内容身份。
+  - [ ] **6. torrent 下载入口**
+    获取 `.torrent` → 复用现有 BT sidecar → 校验/解压后接入统一导入。
+  - [ ] **7. UI 收尾**
+    多来源徽标/来源筛选、添加来源、手动关联、失败重试、版本提示等。
 
 - [ ] **LoRA 训练续训 API / UI（Companion）**
   每 epoch 的 `-state` 目录已由 `--save_state` 保存，但还没有从指定 state 恢复训练的
