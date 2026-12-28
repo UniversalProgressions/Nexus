@@ -21,6 +21,14 @@ data class Asset(
     val byteSize: Long = 0L,
     val mediaKind: MediaKind = MediaKind.Image,
     val forgottenAt: Long? = null,
+    /**
+     * 来源站点的内容哈希（Danbooru 的 `post.md5`）。
+     *
+     * 与 [contentHash]（本地 SHA-256）不同：md5 在**下载前**就能从元数据拿到，
+     * 所以可以用它判断「这个内容已经在库里」，避免重复下载。
+     * 非 Danbooru 来源或旧数据为 null。
+     */
+    val md5: String? = null,
 ) {
     /** 是否已被遗忘（墓碑）。 */
     val isForgotten: Boolean get() = forgottenAt != null
@@ -81,6 +89,15 @@ enum class LocationKind(val wireName: String) {
     Cache("cache"),
     Torrent("torrent"),
     ;
+
+    /**
+     * 这个位置上的文件是不是由 Nexus 写入/管理、因此删除 Work 时可以被删。
+     *
+     * 「就地索引」的 [Original] 是用户自己的文件，绝不自动删除；[Cache] 不属于
+     * work 成员。真正的文件安全判断看 [AssetLocation.kind]，不再有 Work 级
+     * 的另一个布尔值 —— 两者会漂移。
+     */
+    val allowsFileDeletion: Boolean get() = this == Managed || this == Torrent
 
     companion object {
         fun fromWireName(name: String): LocationKind =

@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Nexus 是一个 Android 原生应用：**手机上的完整媒体库节点**（扫描 / 哈希 / 打标 / 搜索 / 下载 / 做种全部在手机上）。
-当前只做 Android（AOSP），minSdk 30，包名 `io.github.universalprogressions.nexus`。
+当前只做 Android（AOSP），minSdk 31，包名 `io.github.universalprogressions.nexus`。
 
 设计文档在 [`docs/`](docs/README.md)。**动手写代码前先读 [`docs/README.md`](docs/README.md) 的「已定决策」表**，
 它是所有实现选择的权威来源；具体行为规格在 [`docs/spec/`](docs/spec/README.md)。
@@ -125,7 +125,29 @@ docs/                ← 设计文档
 ./gradlew :core:importer:networkTest --rerun-tasks    # 强制重跑
 ```
 
+`core:gallerydl` 的 `LiveTreeSmokeTest` 同样默认不进 `test`，单独跑：
+
+```bash
+./gradlew :core:gallerydl:networkTest
+```
+
 它有自己的脏检查：只有 `core:importer` 及其依赖（gallerydl / hashing / database…）改了才会真跑。
+
+### UI 测试
+
+UI 行为规则与现有测试的对应关系见 [`docs/ui-test-map.md`](docs/ui-test-map.md)。
+
+**不要在有真实数据的手机上运行 `./gradlew :app:connectedDebugAndroidTest`**：实测它的清理流程会卸载目标包，连带清空应用私有数据（数据库等）。`adb uninstall`、`pm clear` 同理。
+
+Compose 仪器测试请用安全脚本（只覆盖安装、保留应用数据）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run-ui-tests.ps1
+# 只跑一个测试类:
+powershell -ExecutionPolicy Bypass -File scripts\run-ui-tests.ps1 -TestClass *SearchOverlayTest*
+```
+
+脚本用 `adb install -r -t` 覆盖安装 app/test APK 后直接 `am instrument`；检测到 MIUI 的后台启动限制时，会临时把 `MIUIOP(10021)` 设为 `allow` 并在结束后恢复。需要完全隔离时，用模拟器或独立的测试设备。单独跑 `./gradlew test` 是纯 JVM，不接触设备数据。
 
 ## 这台机器上的环境
 
@@ -169,4 +191,3 @@ $pkg = "io.github.universalprogressions.nexus"
   进程一起掐掉，结果是「装了个半成品 APK」却以为构建成功。用 `-Last N`。
 - 控制台默认代码页是 **936**：`Get-Content` 读 UTF-8 源文件会乱码，
   中文日志同样会糊。读文件加 `-Encoding utf8`。
-

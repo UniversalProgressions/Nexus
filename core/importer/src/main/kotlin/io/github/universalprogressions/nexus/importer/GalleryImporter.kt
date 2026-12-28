@@ -9,7 +9,6 @@ import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.MediaKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
@@ -125,7 +124,6 @@ class GalleryImporter(
                         site = NhentaiSidecar.SITE,
                         post = sidecar.galleryId.toString(),
                     ),
-                    ownership = Ownership.Original,
                     layout = WorkLayout.Folder,
                     folderPath = folder.absolutePath,
                     sidecarPath = sidecarFile.absolutePath,
@@ -184,10 +182,9 @@ class GalleryImporter(
             var applied = 0
             sidecar.tags.forEach { tag ->
                 // 词表里可能没有这个标签（nhentai 的 tag 与 Danbooru 词表不完全重合）。
-                // 此时**跳过而不是新建** —— 新建会让词表漂移，
-                // 未匹配的标签交给以后的「词表补全」流程处理。
-                val entity = database.tags.resolve(tag.name)
-                if (entity == null) return@forEach
+                // 以前是跳过，现在**新建为来源标签** —— 否则元数据里缺画师/角色，
+                // 也没法点它搜索。见 importer.md §2.2。
+                val entity = database.tags.resolveOrCreate(tag.name, tag.category) ?: return@forEach
 
                 val inserted = database.taggings.upsert(
                     Tagging(

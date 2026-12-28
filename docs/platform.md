@@ -7,7 +7,7 @@
 | 项 | 决定 |
 |---|---|
 | 主平台 | **Android（AOSP 兼容）** |
-| minSdk | **30（Android 11）** |
+| minSdk | **31（Android 12）**；AVIF 解码依赖平台 ImageDecoder |
 | targetSdk / compileSdk | 当前最新稳定（以 SDK 为准） |
 | 分发 | **GitHub Releases 为主**；F-Droid 可选；不上 Google Play |
 | iOS / macOS | 不做 |
@@ -35,6 +35,10 @@ HarmonyOS NEXT 是另一个应用模型（.hap / ArkTS），且 Go 官方没有 
 - 备份工具可以是 CLI，不需要完整 UI；
 - 手机是唯一「库」，桌面只是冷备份。
 
+具体形态见 [desktop-tool.md](desktop-tool.md)：**手机联动模式下 GUI 留在手机 App**，PC 端跑共享服务
+（Nexus Companion，含 PC Web 工作台），通过 `adb reverse` 接收手机发来的小图、返回标签结果。
+手机端不新增 HTTP 服务；PC 端的 Pixiv → Danbooru 工作台单独使用 Web UI。
+
 ## F-Droid（可选）
 
 - 首选 **GitHub Releases**；F-Droid 放到最后，太麻烦就不上；
@@ -48,3 +52,6 @@ HarmonyOS NEXT 是另一个应用模型（.hap / ArkTS），且 Go 官方没有 
 - 用户愿意授予全文件访问；
 - 主要在家用 Wi-Fi 下使用；
 - 不做 root，不依赖系统特权。
+
+> 实测参考机（Redmi Note 13 Pro 5G / 骁龙 7s Gen 2）的 CPU/GPU/NPU/编解码能力
+> 见 [device.md](device.md) —— 做性能预算或端侧 AI 方案时以它为依据。

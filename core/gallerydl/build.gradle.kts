@@ -18,3 +18,22 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
 }
+
+// `LiveTreeSmokeTest` 真的访问 danbooru.donmai.us（树遍历 + 1 秒节流）。
+// 它不在默认 `test` 里，否则网络一抖整个构建就红；需要时单独跑：
+//
+//     ./gradlew :core:gallerydl:networkTest
+tasks.named<Test>("test") {
+    filter { excludeTestsMatching("*LiveTreeSmokeTest*") }
+}
+
+tasks.register<Test>("networkTest") {
+    group = "verification"
+    description = "联网树遍历冒烟测试（真实访问 danbooru；无改动时自动跳过）"
+
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    filter { includeTestsMatching("*LiveTreeSmokeTest*") }
+
+    shouldRunAfter(tasks.named("test"))
+}

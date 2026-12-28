@@ -4,6 +4,11 @@ import io.github.universalprogressions.nexus.gallerydl.DanbooruPostDto
 import io.github.universalprogressions.nexus.hashing.Hasher
 import io.github.universalprogressions.nexus.model.ContentHash
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -112,6 +117,61 @@ class DanbooruLibraryWriterTest {
     }
 
     // ------------------------------------------------------------ 幂等
+
+    @Test
+    fun `sidecar preserves raw post json and md5`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val raw = Json.parseToJsonElement(
+            """{"id":1,"md5":"aabbcc","media_asset":{"id":9},"future_field":42}""",
+        ).jsonObject
+        val post = post(1).copy(md5 = "aabbcc", raw = raw)
+
+        val result = writer.write(
+            post = post,
+            body = "abc".toByteArray(),
+            root = root,
+            sourceUrl = "https://cdn/x.jpg",
+        ) as DanbooruLibraryWriter.Result.Success
+
+        val sidecar = DanbooruPostSidecar.decodeOrNull(result.sidecarFile.readText())!!
+        assertEquals("aabbcc", sidecar.md5)
+        assertEquals(
+            "aabbcc",
+            sidecar.raw?.get("md5")?.jsonPrimitive?.content,
+        )
+        assertEquals(
+            "未知字段也必须原样保留",
+            42,
+            sidecar.raw?.get("future_field")?.jsonPrimitive?.int,
+        )
+    }
+
+    @Test
+    fun `rewriteSidecar updates metadata without touching image`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val image = File(root, "danbooru/aa/bb/abcdef.jpg").apply {
+            parentFile?.mkdirs()
+            writeBytes("image".toByteArray())
+        }
+        val raw = Json.parseToJsonElement("""{"id":7,"md5":"112233","extra":true}""").jsonObject
+        val post = post(7).copy(md5 = "112233", raw = raw)
+
+        val result = writer.rewriteSidecar(
+            post = post,
+            imageFile = image,
+            sha256 = "ab".repeat(32),
+            sourceUrl = "https://cdn/x.jpg",
+        ) as DanbooruLibraryWriter.Result.Success
+
+        assertTrue("只重写 sidecar，不应重新下载", result.skippedDownload)
+        assertEquals(image.absolutePath, result.imageFile.absolutePath)
+        assertTrue("图片必须原样保留", image.isFile)
+
+        val sidecar = DanbooruPostSidecar.decodeOrNull(result.sidecarFile.readText())!!
+        assertEquals("112233", sidecar.md5)
+        assertEquals("112233", sidecar.raw?.get("md5")?.jsonPrimitive?.content)
+        assertEquals(true, sidecar.raw?.get("extra")?.jsonPrimitive?.boolean)
+    }
 
     @Test
     fun `same content is written once`() = runTest {

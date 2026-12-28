@@ -99,6 +99,14 @@ object LibraryRoot {
                 return@withContext Result(root, created = false, errors)
             }
 
+            // 只判断“目录存在”不够：没有「所有文件访问」权限时，
+            // 部分 ROM 仍能 stat 到目录和标识文件，但 listFiles() 返回 null。
+            // 此时不能报“已初始化”，否则恢复会静默扫到 0 个 sidecar。
+            if (!hasListingAccess(root)) {
+                errors += "无法读取库根目录（需要在系统设置中开启「所有文件访问」权限）：${root.absolutePath}"
+                return@withContext Result(root, created = false, errors)
+            }
+
             val created = run {
                 val marker = File(root, LibraryPath.ROOT_MARKER_NAME)
                 if (marker.exists()) {
@@ -141,6 +149,16 @@ object LibraryRoot {
      */
     fun looksLikeRoot(dir: File): Boolean =
         File(dir, LibraryPath.ROOT_MARKER_NAME).isFile
+
+    /**
+     * 应用进程是否真的能列出这个目录。
+     *
+     * 不能只用 [File.isDirectory]：授权被撤销 / 重装后，文件路径和标识
+     * 仍可能被 stat 到，但读取目录会 EACCES。恢复扫描必须把这种情况
+     * 当作“没有权限”，而不是“空库”。
+     */
+    fun hasListingAccess(dir: File): Boolean =
+        dir.isDirectory && dir.listFiles() != null
 
     /** 读取库根标识；不存在或无法解析返回 null。 */
     fun readMarker(dir: File): Marker? {

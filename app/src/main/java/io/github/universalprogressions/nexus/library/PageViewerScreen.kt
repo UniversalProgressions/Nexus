@@ -1,9 +1,13 @@
 package io.github.universalprogressions.nexus.library
 
 import android.graphics.Bitmap
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -62,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import io.github.universalprogressions.nexus.database.WorkMember
 import io.github.universalprogressions.nexus.model.Id
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Image
@@ -101,27 +107,17 @@ import androidx.compose.foundation.Image
  *
  * ## 交互
  *
- * - **单击左/右边缘翻页**，单击中间切换沉浸模式（隐藏工具栏）；
+ * - **单击任意位置**：切换沉浸模式（显示/隐藏工具栏）—— 不做左/中/右分区，
+ *   点哪儿都一样；
  * - 左右滑翻页（`HorizontalPager`）；
+ * - **翻到首/末页后继续往外滑**：切到相邻 work。松手时判定，轻轻一甩就够，
+ *   和翻页一样，不需要长距离拖动，也不需要从屏幕边缘开始；
  * - 双击缩放（1x ↔ 2.5x），双指缩放。
  *
- * ### 翻页区域的划分
+ * ### 放大时不翻页、也不切 work
  *
- * 按**宽度三等分**：
- *
- * ```
- * ┌─────────┬─────────┬─────────┐
- * │ 上一页 │ 工具栏 │ 下一页 │
- * └─────────┴─────────┴─────────┘
- * ```
- *
- * 左到右，不做 RTL —— 漫画本身的阅读方向由图片内容决定，
- * 而翻页方向用“从左到右”最符合通用直觉。
- *
- * ### 缩放时不翻页
- *
- * 放大后单击**不**触发翻页 —— 那时用户多半是想平移看图，
- * 手一抖翻页了会很恼人。只在 1x 时启用边缘翻页。
+ * 放大后单指/双指都用于平移与缩放（手势被页内消费，pager 收不到），
+ * 所以不会在放大看图时误翻。
  */
 @Composable
 fun PageViewerScreen(
@@ -132,26 +128,48 @@ fun PageViewerScreen(
     initialIndex: Int,
     onBack: () -> Unit,
     /**
-     * 翻到末页继续向后 → 跳到库里的下一个 work。null 表示已经是最后一个。
+     * 翻到当前序列末尾继续向后 → 跳到序列里的下一个 work。
      *
-     * 顺序是**库列表顺序**（用户在屏幕上看到的那个），
-     * 到边界**停住不循环**（循环会让人永远出不去）。
+     * 顺序由调用方决定：库卡片顺序，或 Danbooru 关系树的 DFS 先序。
+     * 关系树走到整棵树的末尾后，会继续接库里的下一张卡片；
+     * 没有下一个时传 null（不循环，循环会让人永远出不去）。
      */
     onNextWork: (() -> Unit)? = null,
-    /** 在第 1 页继续向前 → 跳到上一个 work。null 表示已经是第一个。 */
+    /** 在第 1 页继续向前 → 跳到上一个 work；树根处会继续接库里的上一张卡片。 */
     onPreviousWork: (() -> Unit)? = null,
     /**
-     * 当前 work 在库里的位置（第几个 / 共几个），显示在工具栏上。
+     * 当前 work 在浏览序列里的位置（第几个 / 共几个），显示在工具栏上。
      *
      * 有了它，用户能看出「翻到头了是因为到头了」而不是没反应。
      */
     workPosition: Pair<Int, Int>? = null,
+    /**
+     * 位置前缀：Danbooru 关系树内是「树」，库列表/普通作品为 null。
+     *
+     * 用户需要知道自己是在关系序列里翻，还是在按库顺序翻。
+     */
+    workPositionLabel: String? = null,
+    /**
+     * 当前 work 的稳定 key。只有它变化时才播「切 work」的入场动效，
+     * 不再比较库卡片/关系树两种不同含义的位置数值。
+     */
+    workKey: String? = null,
+    /** 当前 work 的详情/页面是否已经加载好；未就绪时不提前播入场动效。 */
+    contentReady: Boolean = true,
+    /**
+     * 相邻 work 的进入方向：
+     * `+1` = 切到下一个（从右滑入），`-1` = 切到上一个（从左滑入），
+     * `0` = 首次进入/返回（不播动效）。
+     */
+    enterDirection: Int = 0,
     /**
      * 当前 work 的元数据，供底部菜单里的「元数据」按钮展示。
      *
      * null 表示还在加载 —— 浮层里会显示「还在加载…」，而不是空白。
      */
     metadata: WorkMetadataUi? = null,
+    /** 点元数据里的标签：按这个标签筛选库。 */
+    onOpenTag: (String) -> Unit = {},
     /** 删掉某一页（广告页、多余封面）。null 表示不支持。 */
     onDeletePage: ((Id) -> Unit)? = null,
 ) {
@@ -199,59 +217,77 @@ fun PageViewerScreen(
         }
     }
 
-    // ── 越界滑动跳转到相邻 work ──────────────────────────────────
+    // ── 越界滑动切到相邻 work ────────────────────────────────────
     //
-    // 痛点：`HorizontalPager` 到末页就滞不动了，滑动因此到不了下一个 work，
-    // 只能靠不停地点击边缘 —— 效率很低。
+    // `HorizontalPager` 到首/末页就停住了。这里在它外面挂一层 `nestedScroll`：
+    // 在边界上继续往**出界方向**拖时累积位移，**松手**时决定要不要切。
     //
-    // 这里在 pager 外层挂一个 `nestedScroll` 拦截：
-    // 当 pager 已到边界、用户还在往同一方向滑时，累积位移超过阈值就触发跳转。
-    //
-    // 三个细节：
-    // 1. **方向必须对应边界**：末页只能往左滑（负位移），首页只能往右滑。
-    //    否则在末页往右滑（回看前面的页）会被误判成“去上一个 work”。
-    // 2. **阈值不能太小**：否则轻扫一下就跳走，用户没法“停在末页看看”。
-    // 3. **惯性不算**：只认 `UserInput`，否则到末页后的回弹会把我们带过去。
+    // 三个设计点：
+    // 1. **松手才判定**：拖到一半就换作品会让人措手不及，也没法反悔；
+    //    松手才生效和翻页的手感一致。
+    // 2. **两条触发路径**：拖够 [JUMP_THRESHOLD_DP] 松手，或者松手时的横向
+    //    速度超过 [JUMP_FLING_DP_PER_SECOND]（轻轻一甩就够）。
+    //    不需要长距离拖动，也不需要从屏幕边缘开始 —— 不像以前那样"甩半天才翻"。
+    // 3. **只认 `UserInput`**：惯性/回弹不算，否则到边界后的回弹会把人带过去。
     val density = LocalDensity.current
     val jumpThresholdPx = remember(density) { with(density) { JUMP_THRESHOLD_DP.dp.toPx() } }
+    val jumpFlingPx = remember(density) { with(density) { JUMP_FLING_DP_PER_SECOND.dp.toPx() } }
 
     var overscroll by remember(paths.size) { mutableFloatStateOf(0f) }
-    var jumped by remember(paths.size) { mutableStateOf(false) }
 
-    val boundaryScroll = remember(pagerState, paths.size, onNextWork, onPreviousWork, jumpThresholdPx) {
+    val boundaryScroll = remember(
+        pagerState,
+        paths.size,
+        onNextWork,
+        onPreviousWork,
+        jumpThresholdPx,
+        jumpFlingPx,
+    ) {
         object : NestedScrollConnection {
+
+            /**
+             * 这个方向的越界拖动应该切到谁；不该切时返回 null。
+             *
+             * 方向必须对应边界：末页只能往左（负位移），首页只能往右。
+             * 否则在末页往右滑（回看前面的页）会被误判成「去上一个 work」。
+             */
+            fun targetFor(dx: Float): (() -> Unit)? = when {
+                dx == 0f || paths.isEmpty() -> null
+                pagerState.currentPage == 0 && dx > 0f -> onPreviousWork
+                pagerState.currentPage == paths.size - 1 && dx < 0f -> onNextWork
+                else -> null
+            }
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
-                if (paths.isEmpty()) return Offset.Zero
 
-                val atFirst = pagerState.currentPage == 0
-                val atLast = pagerState.currentPage == paths.size - 1
-                val goingBackwards = available.x > 0f
-
-                val target = when {
-                    atFirst && goingBackwards && onPreviousWork != null -> onPreviousWork
-                    atLast && !goingBackwards && onNextWork != null -> onNextWork
-                    else -> null
-                }
-
-                if (target == null) {
+                // 手指反向/回界内了：这一次越界作废
+                if (targetFor(available.x) == null) {
                     overscroll = 0f
                     return Offset.Zero
                 }
 
                 overscroll += available.x
-                if (!jumped && kotlin.math.abs(overscroll) >= jumpThresholdPx) {
-                    jumped = true
-                    target.invoke()
-                }
                 // 不消费：让 pager 自己处理（它会停在边界）
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                // 手指抬起：重置累积，下一次滑动重新计
+                val dragged = overscroll
                 overscroll = 0f
-                jumped = false
+
+                if (dragged == 0f) return Velocity.Zero
+                val target = targetFor(dragged) ?: return Velocity.Zero
+
+                // 甩的方向要和拖动方向一致，且横向占主导 ——
+                // 斜着划一下不该把作品翻过去。
+                val flungOutward = available.x * dragged > 0f &&
+                    abs(available.x) > abs(available.y) &&
+                    abs(available.x) >= jumpFlingPx
+
+                if (abs(dragged) >= jumpThresholdPx || flungOutward) {
+                    target.invoke()
+                }
                 return Velocity.Zero
             }
         }
@@ -262,23 +298,25 @@ fun PageViewerScreen(
     // 切换相邻 work 走的是 `replaceTop`（换路由），内容被**瞬间替换**：
     // 图片一点位移都没有，用户不知道刚才那一下到底翻过去了没有。
     //
-    // 这里在新 work 出现时给一个短促的横向滑入，方向按库里的顺序判断
-    // （`workPosition` 的第一位就是当前 work 在筛选列表里的下标）。
+    // 这里在新 work 出现时给一个短促的横向滑入。方向由调用方显式传入：
+    // 不能拿 workPosition 比较，因为「库卡片位置」和「关系树位置」两套数值
+    // 不可比；从单 work 进入一个系列时，数值会从库位置跳到「树 1 / n」，
+    // 之前就会被误判为往回翻。
     val slide = remember { Animatable(0f) }
     val screenWidthPx = with(LocalDensity.current) {
         LocalConfiguration.current.screenWidthDp.dp.toPx()
     }
-    var previousWorkIndex by remember { mutableStateOf<Int?>(null) }
+    var lastAnimatedWorkKey by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(workPosition?.first, paths) {
-        val current = workPosition?.first
-        val previous = previousWorkIndex
-        if (current != null && previous != null && current != previous) {
-            val forward = current > previous
-            slide.snapTo(if (forward) screenWidthPx else -screenWidthPx)
+    LaunchedEffect(workKey, contentReady) {
+        if (workKey == null || workKey == lastAnimatedWorkKey || !contentReady) {
+            return@LaunchedEffect
+        }
+        lastAnimatedWorkKey = workKey
+        if (enterDirection != 0) {
+            slide.snapTo(if (enterDirection > 0) screenWidthPx else -screenWidthPx)
             slide.animateTo(0f, animationSpec = tween(durationMillis = 220))
         }
-        previousWorkIndex = current
     }
 
     Box(
@@ -298,10 +336,8 @@ fun PageViewerScreen(
                 isVideo = VideoFrames.isVideoPath(paths.getOrNull(page)),
                 isCurrent = pagerState.currentPage == page,
                 onPlay = { playingPath = it },
-                onTap = { _, _ ->
-                    // 单击只切换工具栏。
-                    // 以前还按左右 1/3 翻页，但翻页本身已经有滑动，
-                    // 边缘点击属于重复入口，容易误触。
+                onTap = {
+                    // 单击任意位置都只切换工具栏 —— 不再按左右 1/3 分区。
                     immersive = !immersive
                 },
                 prefetchPaths = listOfNotNull(
@@ -335,6 +371,10 @@ fun PageViewerScreen(
                         // 附加作品位置，让用户知道「翻到头」是到头了而不是没反应
                         workPosition?.let { (index, total) ->
                             append("　·　")
+                            workPositionLabel?.let { label ->
+                                append(label)
+                                append(" ")
+                            }
                             append("$index / $total")
                         }
                     },
@@ -402,8 +442,10 @@ fun PageViewerScreen(
             }
         }
 
-        // 文件缺失时给个明确提示，而不是一片黑
-        if (paths.getOrNull(pagerState.currentPage) == null) {
+        // 文件缺失时给个明确提示，而不是一片黑。
+        // 内容加载期间 paths 可能暂时为空（切换 work 时 openWork 会重置 detail），
+        // 不能把这个空窗口误报成「文件不见了」。
+        if (missingPageWarningVisible(contentReady, paths, pagerState.currentPage)) {
             Text(
                 text = "这一页的文件不在了",
                 modifier = Modifier.align(Alignment.Center),
@@ -417,6 +459,10 @@ fun PageViewerScreen(
             WorkMetadataSheet(
                 metadata = metadata,
                 onDismiss = { showMetadata = false },
+                onTagClick = { tag ->
+                    showMetadata = false
+                    onOpenTag(tag)
+                },
             )
         }
 
@@ -474,13 +520,12 @@ private fun ZoomablePage(
     /** 用户点了视频的播放按钮。 */
     onPlay: (String) -> Unit,
     /**
-     * 单击回调。
+     * 单击回调（屏幕任意位置）。
      *
-     * @param xFraction 点击位置在屏幕宽度上的比例（0f = 最左，1f = 最右）。
-     *   调用方靠它判断“左上 1/3”与“右上 1/3”。
-     * @param zoomed 当前是否处于放大状态。放大时不该翻页。
+     * 以前会带上「点在屏幕宽度的哪个比例」「是否放大」两个参数，
+     * 用来做左右 1/3 翻页；现在取消分区，点哪儿都一样。
      */
-    onTap: (xFraction: Float, zoomed: Boolean) -> Unit,
+    onTap: () -> Unit,
     prefetchPaths: List<String>,
 ) {
     var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
@@ -501,26 +546,220 @@ private fun ZoomablePage(
     var videoScale by remember(path) { mutableFloatStateOf(1f) }
     var videoPan by remember(path) { mutableStateOf(Offset.Zero) }
 
+    // ── 动图（GIF / WebP）──────────────────────────────────────
+    //
+    // 解出来的 Drawable。只有**动图**才会留在这里（`AnimatedImageDrawable`）；
+    // 静态的 GIF/WebP 会把位图交给 `bitmap`，走普通图片那条路。
+    var animatedDrawable by remember(path) { mutableStateOf<Drawable?>(null) }
+    val isAnimatedCandidate = AnimatedImages.isCandidatePath(path)
+    val animatedImage = animatedDrawable as? AnimatedImageDrawable
+
+    // ── ugoira（zip 帧序列）──────────────────────────────────────
+    //
+    // 打开后的帧序列；null 表示这一页不是 ugoira（或 zip 读不出帧）。
+    var ugoira by remember(path) { mutableStateOf<Ugoira.Frames?>(null) }
+    // 当前显示到第几帧。
+    var frameIndex by remember(path) { mutableIntStateOf(0) }
+
+    val isUgoira = Ugoira.isUgoiraPath(path)
+
+    // 帧序列持有打开的 zip 句柄，离开组合必须关掉 —— 否则翻几页就漏几个文件描述符。
+    val ugoiraFrames = ugoira
+    DisposableEffect(ugoiraFrames) {
+        onDispose { ugoiraFrames?.close() }
+    }
+
     // 当前页全解
     LaunchedEffect(path) {
         if (path == null) {
             failed = true
             return@LaunchedEffect
         }
-        bitmap = withContext(Dispatchers.IO) {
-            // 视频解不出静帧（BitmapFactory 对 mp4 只会返回 null），
-            // 走 MediaMetadataRetriever 抽第一帧当画面。
-            if (isVideo) VideoFrames.firstFrame(File(path), VIDEO_FRAME_MAX) else decodeFull(path)
+
+        when {
+            isAnimatedCandidate -> {
+                // GIF / WebP：动图交给 AnimatedImageDrawable 自己逐帧播；
+                // 静态的直接复用解出来的位图（不再用 BitmapFactory 重解一遍）。
+                val decoded = withContext(Dispatchers.IO) { AnimatedImages.decode(File(path)) }
+                when (decoded) {
+                    is AnimatedImageDrawable -> {
+                        animatedDrawable = decoded
+                        failed = false
+                    }
+
+                    is BitmapDrawable -> {
+                        bitmap = decoded.bitmap
+                        failed = bitmap == null
+                    }
+
+                    else -> {
+                        // 解不出来（损坏、不支持的编码）：退回普通图片路径试试。
+                        bitmap = withContext(Dispatchers.IO) { decodeFull(path) }
+                        failed = bitmap == null
+                    }
+                }
+            }
+
+            isUgoira -> {
+                val opened = withContext(Dispatchers.IO) { Ugoira.open(File(path)) }
+                ugoira = opened
+                bitmap = withContext(Dispatchers.IO) {
+                    opened?.decode(0, Ugoira.FRAME_MAX_DIMENSION)
+                }
+                failed = bitmap == null
+            }
+
+            else -> {
+                bitmap = withContext(Dispatchers.IO) {
+                    // 视频解不出静帧（BitmapFactory 对 mp4 只会返回 null），
+                    // 走 MediaMetadataRetriever 抽第一帧当画面。
+                    if (isVideo) {
+                        VideoFrames.firstFrame(File(path), VIDEO_FRAME_MAX)
+                    } else {
+                        decodeFull(path)
+                    }
+                }
+                failed = bitmap == null
+            }
         }
-        failed = bitmap == null
     }
 
     // 相邻页预解码到缩略图缓存，翻页时不会一片空白
     LaunchedEffect(prefetchPaths) {
         withContext(Dispatchers.IO) {
-            prefetchPaths.forEach { p -> runCatching { decodeFull(p) } }
+            prefetchPaths.forEach { p ->
+                runCatching {
+                    when {
+                        // 动图（GIF / WebP）不预解：它是 Drawable + 逐帧播放，
+                        // 预解的 Bitmap 用不上，只会白白解一张大图。
+                        AnimatedImages.isCandidatePath(p) -> Unit
+                        // ugoira 解首帧：本页打开时直接命中帧缓存，不会先黑一下。
+                        // 尺寸必须和本页解码时一致，否则缓存键对不上（白白多解一次）。
+                        Ugoira.isUgoiraPath(p) ->
+                            Ugoira.firstFrame(File(p), Ugoira.FRAME_MAX_DIMENSION)
+                        // 视频没有可预解的静帧（解出来也用不上）
+                        VideoFrames.isVideoPath(p) -> Unit
+                        else -> decodeFull(p)
+                    }
+                }
+            }
         }
     }
+
+    // ── ugoira 轮播 ──────────────────────────────────────────────
+    //
+    // 按 `animation.json` 里每帧的延时往下走 —— 这是原 zip 相对 sample webm 的
+    // 关键区别：webm 把延时编码进时间轴，这里直接拿到。
+    //
+    // 只在**当前页**且**没有放大**时播放：
+    // - 相邻页也会被 pager 组合出来，播放只会白耗 CPU；
+    // - 放大后用户是在看这一帧的细节，循环切帧会很干扰；缩回 1x 自动继续。
+    val zoomed = transform.scale > 1f
+
+    // 动图的播放开关：和 ugoira 同一套规则 —— 只在当前页、没放大时播。
+    // 相邻页也播的话只会白耗电，放大时播则看不清细节。
+    LaunchedEffect(animatedImage, isCurrent, zoomed) {
+        if (animatedImage == null) return@LaunchedEffect
+        if (isCurrent && !zoomed) animatedImage.start() else animatedImage.stop()
+    }
+    DisposableEffect(animatedImage) {
+        onDispose { animatedImage?.stop() }
+    }
+
+    LaunchedEffect(ugoiraFrames, isCurrent, zoomed) {
+        val frames = ugoiraFrames ?: return@LaunchedEffect
+        if (!isCurrent || zoomed) return@LaunchedEffect
+
+        while (true) {
+            val next = (frameIndex + 1) % frames.size
+
+            // 先启动下一帧的解码，再把当前帧的延时走完。
+            // 这样解码耗时被藏进帧延时里，循环不会一顿一顿的。
+            val pending = async(Dispatchers.IO) {
+                frames.decode(next, Ugoira.FRAME_MAX_DIMENSION)
+            }
+            delay(frames.delayOf(frameIndex).toLong())
+
+            val decoded = pending.await() ?: break // 帧读不出来就停在这里，不黑屏
+
+            frameIndex = next
+            bitmap = decoded
+        }
+    }
+
+    /**
+     * 图片类内容（静态图 / GIF）共用的手势。
+     *
+     * ## 为什么手写手势而不用 `detectTransformGestures`
+     *
+     * 两个痛点在真机上都踩到了：
+     *
+     * 1. `detectTransformGestures` 一旦挂上就消费**单指拖动**，
+     *    于是 `HorizontalPager` 永远收不到横向滑动 —— 滑动不能翻页。
+     * 2. 若为了避开 1 而只在已放大时才挂它，又导致
+     *    **1x 时无法双指放大**（检测器根本没挂上）。
+     *
+     * 所以自己看事件流，按手指数量分流：
+     * - **多指** → 缩放 + 平移，消费事件；
+     * - **单指 + 已放大** → 平移，消费事件；
+     * - **单指 + 1x** → **不消费**，让给 pager 翻页。
+     *
+     * @param contentWidth 内容自身的宽（像素），用来算 Fit 之后的可拖边界。
+     */
+    fun imageGestures(contentWidth: Int, contentHeight: Int): Modifier = Modifier
+        .pointerInput(contentWidth, contentHeight) {
+            detectTapGestures(
+                // 单击不做分区判定：点画面任何地方都是「切换工具栏」。
+                // 图片用 `ContentScale.Fit` 时两侧的黑边也在这个
+                // composable 里，所以点黑边同样有效。
+                onTap = { _ -> onTap() },
+                onDoubleTap = {
+                    // 双击在 1x 与 2.5x 之间切换
+                    transform = if (transform.scale > 1f) {
+                        Transform()
+                    } else {
+                        Transform(scale = DOUBLE_TAP_SCALE)
+                    }
+                },
+            )
+        }
+        .pointerInput(contentWidth, contentHeight) {
+            awaitEachGesture {
+                val tracker = ZoomTracker()
+                // 图片在 Fit 之后的**实际显示尺寸**（屏幕像素）。
+                //
+                // 不能直接用 viewport：漫画是竖图，Fit 后上下留白很多，
+                // 用 viewport 高去算 Y 边界会让可拖范围大得离谱 ——
+                // 手感就是「拖了半天才到头」（真机反馈）。
+                val fitted = fitSize(
+                    contentWidth = contentWidth,
+                    contentHeight = contentHeight,
+                    viewportWidth = size.width.toFloat(),
+                    viewportHeight = size.height.toFloat(),
+                )
+
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) break
+
+                    val multiTouch = pressed.size > 1
+                    // 单指且未放大 → 交给 pager，不消费
+                    if (!multiTouch && transform.scale <= 1f) continue
+
+                    val delta = tracker.update(event.changes)
+                    if (delta != null) {
+                        transform = transform.apply(
+                            scaleFactor = delta.zoom,
+                            pan = delta.pan,
+                            contentWidth = fitted.width.toInt(),
+                            contentHeight = fitted.height.toInt(),
+                        )
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+        }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val bmp = bitmap
@@ -669,91 +908,59 @@ private fun ZoomablePage(
                     }
                 }
             }
+            // 动图（GIF / WebP）：ImageView 显示 AnimatedImageDrawable
+            // （它自己按帧延时推进），手势盖在上一层 —— 和静态图共用同一套单击 / 缩放。
+            //
+            // 静态的 GIF / WebP 不走这里：它们解出来是 BitmapDrawable，
+            // 位图已经放进 `bitmap`，由下面那条普通图片分支渲染。
+            isAnimatedCandidate && animatedImage != null -> {
+                Box(Modifier.fillMaxSize()) {
+                    AndroidView(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = transform.scale,
+                                scaleY = transform.scale,
+                                translationX = transform.offsetX,
+                                translationY = transform.offsetY,
+                                transformOrigin = TransformOrigin.Center,
+                            ),
+                        factory = { ctx ->
+                            ImageView(ctx).apply {
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                                setImageDrawable(animatedImage)
+                            }
+                        },
+                        update = { view -> view.setImageDrawable(animatedImage) },
+                    )
+
+                    // 手势层：触摸全交给 Compose，避免 AndroidView 的
+                    // 触摸分发把「1x 时单指滑动交给 pager」弄坏。
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(
+                                imageGestures(
+                                    animatedImage.intrinsicWidth,
+                                    animatedImage.intrinsicHeight,
+                                ),
+                            ),
+                    )
+                }
+            }
+
             bmp != null -> Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "第 $pageNumber 页",
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = { offset ->
-                                // size.width 是**这个 composable 的宽度**，
-                                // 而图片用 ContentScale.Fit 时两侧可能有黑边。
-                                // 这里刻意用整个 composable 的宽度：用户点黑边
-                                // 也应该算作“点左/右边缘”，那反而是最舒服的命中区。
-                                val fraction = if (size.width > 0) {
-                                    (offset.x / size.width).coerceIn(0f, 1f)
-                                } else {
-                                    0.5f
-                                }
-                                onTap(fraction, transform.scale > 1f)
-                            },
-                            onDoubleTap = {
-                                // 双击在 1x 与 2.5x 之间切换
-                                transform = if (transform.scale > 1f) {
-                                    Transform()
-                                } else {
-                                    Transform(scale = DOUBLE_TAP_SCALE)
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        // ## 为什么手写手势而不用 `detectTransformGestures`
-                        //
-                        // 两个痛点在真机上都踩到了：
-                        //
-                        // 1. `detectTransformGestures` 一旦挂上就消费**单指拖动**，
-                        //    于是 `HorizontalPager` 永远收不到横向滑动 —— 滑动不能翻页。
-                        // 2. 若为了避开 1 而只在已放大时才挂它，又导致
-                        //    **1x 时无法双指放大**（检测器根本没挂上）。
-                        //
-                        // 所以自己看事件流，按手指数量分流：
-                        // - **多指** → 缩放 + 平移，消费事件；
-                        // - **单指 + 已放大** → 平移，消费事件；
-                        // - **单指 + 1x** → **不消费**，让给 pager 翻页。
-                        awaitEachGesture {
-                            val tracker = ZoomTracker()
-                            // 图片在 Fit 之后的**实际显示尺寸**（屏幕像素）。
-                            //
-                            // 不能直接用 viewport：漫画是竖图，Fit 后上下留白很多，
-                            // 用 viewport 高去算 Y 边界会让可拖范围大得离谱 ——
-                            // 手感就是「拖了半天才到头」（真机反馈）。
-                            val fitted = fitSize(
-                                contentWidth = bmp.width,
-                                contentHeight = bmp.height,
-                                viewportWidth = size.width.toFloat(),
-                                viewportHeight = size.height.toFloat(),
-                            )
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val pressed = event.changes.filter { it.pressed }
-                                if (pressed.isEmpty()) break
-
-                                val multiTouch = pressed.size > 1
-                                // 单指且未放大 → 交给 pager，不消费
-                                if (!multiTouch && transform.scale <= 1f) continue
-
-                                val delta = tracker.update(event.changes)
-                                if (delta != null) {
-                                    transform = transform.apply(
-                                        scaleFactor = delta.zoom,
-                                        pan = delta.pan,
-                                        contentWidth = fitted.width.toInt(),
-                                        contentHeight = fitted.height.toInt(),
-                                    )
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        }
-                    }
+                    .then(imageGestures(bmp.width, bmp.height))
                     .graphicsLayer(
                         scaleX = transform.scale,
                         scaleY = transform.scale,
                         translationX = transform.offsetX,
                         translationY = transform.offsetY,
-                        // 以中心为缩放原点。配合下面的 offset 夹紧，
+                        // 以中心为缩放原点。配合上面的 offset 夹紧，
                         // 放大后图会以中心扩散，而不是跑到某个角上。
                         transformOrigin = TransformOrigin.Center,
                     ),
@@ -763,6 +970,18 @@ private fun ZoomablePage(
             failed -> Unit // 上层已经显示了「文件不在了」
 
             else -> CircularProgressIndicator(color = Color.White)
+        }
+
+        // 动图（ugoira / GIF / WebP）放大后给一个复位入口：播放会暂停，缩回 1x 才继续。
+        // 纯靠手势缩回 1x 很难精确，给个按钮最省事。
+        if ((isUgoira || animatedImage != null) && zoomed) {
+            TextButton(
+                onClick = { transform = Transform() },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+            ) {
+                Text("复位")
+            }
         }
     }
 }
@@ -819,14 +1038,39 @@ internal fun initialPageFor(initialIndex: Int, pageCount: Int): Int? {
 }
 
 /**
- * 越界滑动多少距离（dp）才跳到相邻 work。
+ * 是否显示「这一页的文件不在了」。
  *
- * 太小 → 轻扫一下就跳走，用户没法“停在末页看看”；
- * 太大 → 滑半天没反应，感觉像卡住了。
- *
- * 120dp 在 60fps 下约等于一次明确的“甩到底”的滑动。
+ * - 内容还没加载好（切换 work 的过渡窗口）一律不显示；
+ * - 页列表为空但内容已就绪：确实没有可显示的页，显示；
+ * - 当前页超出非空页列表（删页后 pager 尚未校正的瞬间）：暂时不显示；
+ * - 当前页在列表里但路径为 null：显示。
  */
-private const val JUMP_THRESHOLD_DP = 120f
+internal fun missingPageWarningVisible(
+    contentReady: Boolean,
+    paths: List<String?>,
+    page: Int,
+): Boolean {
+    if (!contentReady) return false
+    if (page !in paths.indices) return paths.isEmpty()
+    return paths[page] == null
+}
+
+/**
+ * 越界拖多远（dp）松手就切到相邻 work。
+ *
+ * 以前是 120dp，用户反馈「要滑很长一段才翻得动」。
+ * 现在 56dp ≈ 手指移动 1/8 屏，比翻页所需的半屏小得多；
+ * 再配合下面的速度阈值，轻轻一甩也能翻。
+ */
+private const val JUMP_THRESHOLD_DP = 56f
+
+/**
+ * 松手时横向速度超过它（dp/s）就算一次「甩」，直接切相邻 work。
+ *
+ * 600–4000 dp/s 是普通快滑的范围；500 取在更低的一端，
+ * 让短促的轻扫也能翻页。方向、横向占主导的判定在 `onPreFling` 里。
+ */
+private const val JUMP_FLING_DP_PER_SECOND = 500f
 
 /** 缩放上限。再大就只剩马赛克了，而且平移会很累。 */
 private const val MAX_SCALE = 4f

@@ -100,21 +100,13 @@ class DanbooruLibraryWriter(
 
             // sidecar 最后写 —— 它出现表示这个 post 已完整落盘。
             // 已存在时也重写：标签、标题可能更新了。
-            val sidecar = DanbooruPostSidecar(
-                postId = post.id,
-                parentId = post.parentId,
-                hasChildren = post.hasChildren,
-                title = titleOf(post),
-                url = POST_URL_PREFIX + post.id,
-                rating = post.rating,
-                fetchedAt = now,
+            val sidecar = buildSidecar(
+                post = post,
+                imageFile = imageFile,
                 sha256 = sha256,
                 size = body.size.toLong(),
-                file = imageFile.name,
                 sourceUrl = sourceUrl,
-                tags = post.tags().map {
-                    DanbooruPostSidecar.Tag(name = it.name, category = it.category)
-                },
+                now = now,
             )
 
             val sidecarOk = runCatching {
@@ -145,6 +137,84 @@ class DanbooruLibraryWriter(
             runCatching { temp.delete() }
         }
     }
+
+    /**
+     * 只重写 sidecar，不碰图片。
+     *
+     * 用于**元数据回填**：文件早就在了，只是旧 sidecar 缺 `raw` / `md5`。
+     * 图片名、sha256、大小都从现有文件来；sidecar 仍是原子写入。
+     */
+    suspend fun rewriteSidecar(
+        post: DanbooruPostDto,
+        imageFile: File,
+        sha256: String,
+        sourceUrl: String,
+        now: Long = System.currentTimeMillis(),
+    ): Result = withContext(Dispatchers.IO) {
+        val dir = imageFile.parentFile
+            ?: return@withContext Result.Failed(Reason.Io, "image has no parent directory")
+        if (!imageFile.isFile) {
+            return@withContext Result.Failed(Reason.Io, "image is missing")
+        }
+
+        val sidecarFile = File(dir, "${imageFile.nameWithoutExtension}.json")
+        val sidecar = buildSidecar(
+            post = post,
+            imageFile = imageFile,
+            sha256 = sha256,
+            size = imageFile.length(),
+            sourceUrl = sourceUrl,
+            now = now,
+        )
+
+        val part = File(dir, "${sidecarFile.name}.part")
+        try {
+            part.writeText(DanbooruPostSidecar.encode(sidecar))
+            Files.move(
+                part.toPath(),
+                sidecarFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+            Result.Success(
+                postId = post.id,
+                imageFile = imageFile,
+                sidecarFile = sidecarFile,
+                sha256 = sha256,
+                size = imageFile.length(),
+                skippedDownload = true,
+            )
+        } catch (e: Exception) {
+            part.delete()
+            Result.Failed(Reason.SidecarFailed, e.message)
+        }
+    }
+
+    private fun buildSidecar(
+        post: DanbooruPostDto,
+        imageFile: File,
+        sha256: String,
+        size: Long,
+        sourceUrl: String,
+        now: Long,
+    ): DanbooruPostSidecar = DanbooruPostSidecar(
+        postId = post.id,
+        parentId = post.parentId,
+        hasChildren = post.hasChildren,
+        title = titleOf(post),
+        url = POST_URL_PREFIX + post.id,
+        rating = post.rating,
+        fetchedAt = now,
+        sha256 = sha256,
+        size = size,
+        file = imageFile.name,
+        sourceUrl = sourceUrl,
+        md5 = post.md5?.takeIf { it.isNotBlank() },
+        raw = post.raw,
+        tags = post.tags().map {
+            DanbooruPostSidecar.Tag(name = it.name, category = it.category)
+        },
+    )
 
     /**
      * hash 分桶目录：`{root}/danbooru/{前2位}/{次2位}/`。

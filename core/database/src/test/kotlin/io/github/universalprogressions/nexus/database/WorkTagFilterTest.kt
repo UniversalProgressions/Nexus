@@ -148,14 +148,16 @@ class WorkTagFilterTest {
     // ---------------------------------------------------------------- 边界
 
     @Test
-    fun `more than three tags only uses the first three`() {
+    fun `more than three tags require all of them`() {
         val w = work("A")
+        val missingFourth = work("B")
         val tags = listOf("t1", "t2", "t3", "t4")
-        tags.forEach { tagWork(w, tag(it)) }
+        val ids = tags.map { tag(it) }
+        ids.forEach { tagWork(w, it) }
+        ids.take(3).forEach { tagWork(missingFourth, it) }
 
-        // 传了 4 个，实现只查前 3 个 —— 作品都带，所以命中
-        val result = db.works.idsWithAllTags(tags)
-        assertTrue("work carrying all four should still match a three-tag query", w in result!!)
+        // 第 4 个标签也必须参与 AND，不能被静默忽略。
+        assertEquals(setOf(w), db.works.idsWithAllTags(tags))
     }
 
     @Test
@@ -165,5 +167,39 @@ class WorkTagFilterTest {
 
         // 词表里存的是规范化后的名字；大小写不同就查不到
         assertEquals(emptySet<Any>(), db.works.idsWithAllTags(listOf("SOLO")))
+    }
+
+    @Test
+    fun `batch tag-set intersections read the same AND semantics`() {
+        val both = work("both")
+        val soloOnly = work("solo only")
+        val solo = tag("solo")
+        val girl = tag("1girl")
+        tagWork(both, solo)
+        tagWork(both, girl)
+        tagWork(soloOnly, solo)
+
+        val result = db.works.idsByAllTagSets(
+            listOf(
+                listOf("solo"),
+                listOf("solo", "1girl"),
+                listOf("solo", "solo"),
+                listOf("solo", "missing"),
+            ),
+        )
+
+        assertEquals(setOf(both, soloOnly), result[0])
+        assertEquals(setOf(both), result[1])
+        assertEquals(setOf(both, soloOnly), result[2])
+        assertEquals(emptySet<Any>(), result[3])
+    }
+
+    @Test
+    fun `change revision advances after library writes`() {
+        val before = db.works.changeRevision()
+        work("A")
+        val after = db.works.changeRevision()
+
+        assertTrue("DB writes must invalidate thumbnail cache: $before -> $after", after > before)
     }
 }

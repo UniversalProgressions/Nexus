@@ -24,6 +24,15 @@ class AssetRepository(private val db: NexusDb) {
     fun findByHash(hash: ContentHash): Asset? =
         queries.selectAssetByHash(hash.toBytes()).executeAsOneOrNull()?.toModel()
 
+    /** 按来源内容哈希查（Danbooru `post.md5`）；下载前去重用。 */
+    fun findByMd5(md5: String): Asset? =
+        queries.selectAssetByMd5(md5).executeAsOneOrNull()?.toModel()
+
+    /** 给旧 asset 补写来源 md5（回填/导入时）。 */
+    fun updateMd5(id: Id, md5: String) {
+        queries.updateAssetMd5(md5, id.toBytes())
+    }
+
     fun insert(asset: Asset) {
         queries.insertAsset(
             asset.id.toBytes(),
@@ -31,6 +40,7 @@ class AssetRepository(private val db: NexusDb) {
             asset.indexedAt,
             asset.byteSize,
             asset.mediaKind.wireName,
+            asset.md5,
         )
     }
 
@@ -47,6 +57,7 @@ class AssetRepository(private val db: NexusDb) {
             asset.indexedAt,
             asset.byteSize,
             asset.mediaKind.wireName,
+            asset.md5,
         )
         // 无论插入成功与否，都返回「这个 hash 现在的 asset」
         return findByHash(asset.contentHash) ?: asset

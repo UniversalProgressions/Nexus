@@ -23,6 +23,18 @@ sealed class GalleryDlException(message: String, cause: Throwable? = null) :
     class Restricted(val postId: Long) :
         GalleryDlException("Danbooru post $postId requires authentication")
 
+    /**
+     * 云服务器的标签搜索上限（项目 tag limit）。
+     *
+     * 例如 Member 账号最多同时搜 3 个普通标签；匿名 2 个；Gold 无限。
+     * 这是账号级别限制，不是网络故障，也不应盲目重试。
+     */
+    class TagLimit(val limit: Int?) :
+        GalleryDlException(
+            "Danbooru search tag limit exceeded" +
+                (limit?.let { " (max $it)" } ?: ""),
+        )
+
     /** 429：限流。可退避重试。 */
     class RateLimited(val retryAfterSeconds: Long? = null) :
         GalleryDlException("Rate limited by Danbooru (retryAfter=${retryAfterSeconds ?: "unknown"}s)")
@@ -34,4 +46,12 @@ sealed class GalleryDlException(message: String, cause: Throwable? = null) :
     /** 响应体不是我们期望的形状（JSON 解析失败等）。通常意味着上游改了 API。 */
     class BadResponse(detail: String, cause: Throwable? = null) :
         GalleryDlException("Unexpected response from Danbooru: $detail", cause)
+
+    /**
+     * 集合（pool / 标签搜索）里没有任何可下载的帖子。
+     *
+     * 这不是网络故障，重试没有意义；UI 应直接告诉用户「没有找到图片」。
+     */
+    class EmptyResult(val kind: String) :
+        GalleryDlException("No usable posts in $kind")
 }

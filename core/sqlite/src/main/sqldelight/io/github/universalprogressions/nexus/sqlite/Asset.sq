@@ -4,18 +4,26 @@
 -- 身份是 content_hash，不是路径（docs/spec/data-model.md §1）。
 
 insertAsset:
-INSERT INTO asset(id, content_hash, indexed_at, byte_size, media_kind)
-VALUES (?, ?, ?, ?, ?);
+INSERT INTO asset(id, content_hash, indexed_at, byte_size, media_kind, md5)
+VALUES (?, ?, ?, ?, ?, ?);
 
 insertAssetIfAbsent:
-INSERT OR IGNORE INTO asset(id, content_hash, indexed_at, byte_size, media_kind)
-VALUES (?, ?, ?, ?, ?);
+INSERT OR IGNORE INTO asset(id, content_hash, indexed_at, byte_size, media_kind, md5)
+VALUES (?, ?, ?, ?, ?, ?);
 
 selectAssetById:
 SELECT * FROM asset WHERE id = ?;
 
 selectAssetByHash:
 SELECT * FROM asset WHERE content_hash = ?;
+
+/** 按来源内容哈希查（Danbooru 的 post.md5）。用于下载前去重。 */
+selectAssetByMd5:
+SELECT * FROM asset WHERE md5 = ? LIMIT 1;
+
+/** 补写 md5（旧行 / 回填任务用）。 */
+updateAssetMd5:
+UPDATE asset SET md5 = ? WHERE id = ?;
 
 /** 搜索/列表用：排除墓碑，按入库时间倒序。 */
 countVisibleAssets:

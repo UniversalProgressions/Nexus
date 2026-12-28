@@ -2,6 +2,8 @@ package io.github.universalprogressions.nexus.gallerydl
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Danbooru `GET /posts/{id}.json` 响应中我们实际消费的字段。
@@ -15,6 +17,8 @@ data class DanbooruPostDto(
     val rating: String = "",
     val source: String = "",
     @SerialName("created_at") val createdAt: String = "",
+    /** 最近一次编辑/补标签时间；同步增量按它做游标。 */
+    @SerialName("updated_at") val updatedAt: String = "",
     val md5: String? = null,
     @SerialName("file_url") val fileUrl: String? = null,
     @SerialName("large_file_url") val largeFileUrl: String? = null,
@@ -46,6 +50,14 @@ data class DanbooruPostDto(
 
     /** `active` / `deleted` / `banned` / `moderated` 等。删除的帖不应进树。 */
     val status: String = "active",
+
+    /**
+     * 站点返回的**原始 post JSON**（完整对象，所有字段原样保留）。
+     *
+     * 由 [DanbooruClient] 解码时挂上，**不参与序列化**；写 sidecar 时把它
+     * 原样存进 `raw` 字段，避免以后发现某个字段有用时数据已经丢了。
+     */
+    @Transient val raw: JsonObject? = null,
 ) {
     /** 是否应当被导入（删除/隐藏的帖跳过）。 */
     val isUsable: Boolean
@@ -54,17 +66,20 @@ data class DanbooruPostDto(
     /**
      * 挑出要下载的文件地址。
      *
-     * - `file_url` 为 null 表示没有可见文件（可能是受限帖，需要登录）；
-     * - `file_ext == "zip"` 是 ugoira 动图，上游要拆帧，我们**不拆**，退回 `large_file_url`（webm）。
+     * - 普通图片：`file_url`（原图），缺失时退回 `large_file_url`；
+     * - `file_ext == "zip"` 是 **ugoira 动图**：同样取 `file_url` —— 那是**原 zip**，
+     *   里面是逐帧图片 + `animation.json`（带每帧延时）。下载原 zip 才能按原分辨率、
+     *   按原始帧延时播放；退回 `large_file_url` 只能拿到 850px 的 sample webm，
+     *   帧延时也埋进了视频时间轴。
      *
-     * 返回值**不保证是绝对 URL**：API 可能给相对路径，调用方应走 [resolveUrl] 或直接用
-     * [downloadUrlFor]。
+     * 拆帧与播放不在这里做 —— 这里只决定下什么，解包在查看器侧（`Ugoira`）。
      *
-     * 行为依据：repos/gallery-dl/gallery_dl/extractor/danbooru.py 的 ugoira 处理（`items_posts`）。
+     * 返回值**不保证是绝对 URL**：API 可能给相对路径，调用方应走 [resolveUrl]。
+     *
+     * 行为依据：repos/gallery-dl/gallery_dl/extractor/danbooru.py 的 ugoira 分支
+     * （`post["extension"] == "zip"` 时用原 zip 或显式降级为 webm）——我们选择前者。
      */
-    fun downloadUrl(): String? =
-        if (fileExt == "zip") largeFileUrl ?: fileUrl
-        else fileUrl ?: largeFileUrl
+    fun downloadUrl(): String? = fileUrl ?: largeFileUrl
 
     /**
      * 把 [downloadUrl] 解析成可直接请求的绝对 URL。

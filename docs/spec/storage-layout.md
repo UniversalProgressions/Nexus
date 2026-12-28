@@ -1,9 +1,17 @@
 # 库布局与 Sidecar（`core:storage` 之上的「命名约定」）
 
-> 状态：v1.2 · 2026-11-01 · 布局、sidecar、托管/就地、恢复
+> 状态：v1.3 · 2026-12-28 · 布局、sidecar、文件位置安全、恢复
 > v1.1：写入通道改为 **真实路径 + `MANAGE_EXTERNAL_STORAGE`**（ADR-AND-027，废弃 ADR-AND-022）。
 > v1.2：**成员文件名原样保留**，取消 sidecar 的 `order` 字段，顺序回到「文件名推导」；
 > 仅 Danbooru pool 加 `{num:04}_` 前缀。新增 §3.6（目录/文件名分离）、§4.4.1/§4.4.2（pool 前缀与获取）。
+> v1.3：**退役 Work 级 `Ownership` / “托管”用户分类**。文件能不能删由每个
+> `asset_location.kind` 判断（`LocationKind.allowsFileDeletion`），不再有 Work 上的人工归属；
+> `work.ownership` 旧列仅留在 SQLite 表里兼容历史 DB（代码不读不写）。见 ADR-AND-036。
+> v1.4（**设计定稿，未施工**）：e-hentai/nhentai 未来共用来源中立的
+> `/Nexus/gallery/<workId>/`，Work 可有多条 `work_source`；Danbooru 仍用
+> `danbooru/<sha 分桶>/`。目标目录、schema、来源内去重与迁移见
+> [multi-source-gallery.md](multi-source-gallery.md)（ADR-AND-038）。本文下文关于
+> `nhentai/<galleryId>/` 路径、单 source 的记载在施工前仍描述当前实现。
 > 相关：[storage.md](../storage.md) · [core-storage.md](core-storage.md) · [importer.md](importer.md)
 > · [ingest.md](ingest.md) · [works.md](works.md) · [data-model.md](data-model.md)
 
@@ -22,34 +30,49 @@
 
 ---
 
-## 1. 两个状态：托管（managed）与就地（original）
+## 1. 文件安全看 `location.kind`，不再有 Work 级“托管/就地”
 
-| 状态 | 文件在哪 | sidecar 在哪 | 谁负责命名 | 能否被 Nexus 重建 |
-|---|---|---|---|---|
-| **original（就地）** | 用户原位置，任意路径 | **只在 DB**，不落盘 | 用户 | 否（重导一次即可） |
-| **managed（托管）** | Nexus 布局下，路径自解释 | **磁盘上**，与 work 内聚 | Nexus | ✅ |
+**能不能动文件**是文件位置（`asset_location.kind`）的性质，不是作品或下载来源的性质。
+`LocationKind` 是文件安全性的唯一来源：
 
-### 1.1 与「形态」正交：`Ownership` × `WorkLayout`
+| `LocationKind` | 文件在哪 / 谁来管 | 默认能否删文件 |
+|---|---|---|
+| `Managed` | Nexus 布局下，路径自解释；sidecar 在磁盘上 | ✅ |
+| `Torrent` | BT 下载产生、由 Nexus 管理的文件 | ✅ |
+| `Original` | 用户自己的外部文件，就地索引；sidecar 只在 DB | ❌（旧二次确认入口见下） |
+| `Cache` | 缩略图等缓存，不属于 work 成员 | — |
 
-「能不能动文件」和「文件怎么摆」是**两件事**，必须是两个字段
-（`core:model` 的 `Ownership` 与 `WorkLayout`）。
+### 1.1 与「形态」正交：`LocationKind` × `WorkLayout`
+
+「能不能动文件」由上面的 `AssetLocation.kind` 回答；「删哪些路径」仍由
+`WorkLayout` 回答。`Work.ownership` 与 `Ownership` 枚举已从模型与逻辑中删除。
 
 | | `WorkLayout.Flat`（平铺） | `WorkLayout.Folder`（独占目录） |
 |---|---|---|
-| **`Ownership.Original`** | 只登记，不删文件 | 只登记，不删文件（**旧枚举表达不了这一格**） |
-| **`Ownership.Managed`** | 删成员文件 + sidecar，父目录保留 | 删整个目录（有外来文件则阻止） |
+| **成员位置含任一不可删的 `LocationKind`** | 默认只移除 DB 记录，不碰文件 | 默认只移除 DB 记录，不碰文件 |
+| **全部成员位置可删（Managed/Torrent）** | 删成员文件 + sidecar，父目录保留 | 删整个目录（有外来文件则阻止） |
 
-> 早期用一个 `WorkLayout` 枚举同时表示两件事（`folder_per_work` /
-> `flat_with_sidecar` / `indexed_only`），导致「用户指定的一个目录」
-> 无法表达成「就地的目录」——只能被当成「可以删目录」。现已拆开。
+- `WorkDeleter.plan()` 汇总成员 asset 的所有 location.kind；全部可删才按 `WorkLayout`
+  生成文件/目录删除计划；否则默认 `files = []`。历史上 `includeFiles = true` 的
+  显式二次确认入口仍保留，仅用于外部位置的旧流程。
+- `LibraryOrganizer` 的幂等判断也看 location：所有成员位置都已是可删位置则
+  `AlreadyManaged`，不重复搬运。
+- nhentai 本地导入成功后会自动 organize（copy-first → 写 sidecar → 删源）；
+  Danbooru 下载直接写 `/Nexus/danbooru/<hash 分桶>` + sidecar，location 从一开始就是
+  `Managed`。**两者物理上都在 Nexus 布局下，不再有“托管 vs 下载”的状态差别**；
+  剩下的区别只是来源（`source.site`）、`WorkLayout` 和 sidecar 格式。
+- 需要保护的是真正位于外部的 `Original` 文件（例如旧版就地索引）。整理这些历史
+  遗留时才写入 Nexus 布局。新导入不再产生这类“本地导入=就地”的状态。
+- `work.ownership` 旧列留在 SQLite 表中，仅为不丢旧数据/不触发删列迁移；新插入走
+  默认值，**应用不读取**。Work 上不再有 `ownership` 字段。
 
-- 新下载 / 用户点「整理」→ **managed**；
-- 用户手动指认已有文件夹 → **original**（就地索引，ADR-AND-016）；
-- `original → managed` 只能由用户显式触发（见 §6）；
-- `managed → original` 不做（把托管文件扔回用户目录没有收益，只有风险）。
-
-> **未托管的文件不保证可恢复。** 这是有意的：它们本来就还躺在用户自己选的地方，
-> DB 丢了重新导入一次即可，成本远低于「往用户目录里撒 .json」。
+> **存储页不再逐行列出“已托管作品”。** 页面顶部只显示汇总（作品数、文件数、多少
+> 在 Nexus 布局下）；只有仍存在外部位置的历史作品才出现“可以整理”，无 location
+> 的异常数量会单独提示。**空 Danbooru work（有 work 行但 0 成员）视为持久的
+> “待下载”标记**：存储页显示「待下载的作品」并可重试，按 source_post 重新取元数据、
+> 复用幂等下载器，成功后挂回原 work（ADR-AND-037）。
+> §6、§10、§11 中出现的 Ownership / “托管”字样是 2026-11-01
+> 当时的实现记录；当前权威语义以本节和 ADR-AND-036 为准。
 
 ---
 
@@ -73,6 +96,7 @@ if (!Environment.isExternalStorageManager()) {
 - 覆盖范围：主存储、SD 卡、OTG 根目录（[storage.md](../storage.md)）；
 - 不覆盖：其他 App 的 `Android/data`、`Android/obb`、`/data`、`/system`；
 - 代价：用户需在系统设置里手动开启一次；OEM 可能在更新后重置，属已知风险。
+- **“目录存在”不等于可访问**：重装后 `MANAGE_EXTERNAL_STORAGE` 可能被重置；此时部分 ROM 上目录和标识文件仍可 stat，但 `listFiles()` 返回 `null`。库根就绪检查（`LibraryRoot.ensure`）必须验证真的能列出目录；恢复遇到不可读目录要报告问题，不能返回“恢复 0 个”的空成功。
 
 > **发布渠道**：`MANAGE_EXTERNAL_STORAGE` 在 Google Play 几乎不会被批准，
 > 本项目不上 Play（ADR-AND-009 / ADR-AND-020），侧载与 F-Droid 均可接受。

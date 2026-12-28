@@ -92,16 +92,38 @@ class CollectViewModelTest {
     }
 
     @Test
-    fun `离开帖子页后不再提供导入`() {
+    fun `搜索页提供导入整个搜索`() {
         val vm = vm()
         vm.onVisited("https://danbooru.donmai.us/posts/12177412", canGoBack = false, canGoForward = false)
-        vm.onVisited("https://danbooru.donmai.us/posts?tags=parent%3A1", canGoBack = true, canGoForward = true)
-
-        assertEquals(
-            "搜索页不是帖子页，不能给导入按钮",
-            CollectOffer.None,
-            vm.state.value.offer,
+        vm.onVisited(
+            "https://danbooru.donmai.us/posts?tags=linear_71",
+            canGoBack = true,
+            canGoForward = true,
         )
+
+        val offer = vm.state.value.offer
+        assertTrue("搜索页应该给整体导入入口：$offer", offer is CollectOffer.CollectionImportable)
+        val collection = offer as CollectOffer.CollectionImportable
+        assertEquals(CollectOffer.CollectionImportable.Kind.Search, collection.kind)
+        assertTrue("URL 应该保留 tags 查询", collection.url.contains("tags=linear_71"))
+    }
+
+    @Test
+    fun `pool 页面提供导入整个画集`() {
+        val offer = CollectDecision.offer("https://danbooru.donmai.us/pools/32863")
+
+        assertTrue("pool 页应该给整体导入入口：$offer", offer is CollectOffer.CollectionImportable)
+        val collection = offer as CollectOffer.CollectionImportable
+        assertEquals(CollectOffer.CollectionImportable.Kind.Pool, collection.kind)
+        assertEquals("danbooru", collection.site)
+    }
+
+    @Test
+    fun `wiki 页面完全不可导入`() {
+        val vm = vm()
+        vm.onVisited("https://danbooru.donmai.us/wiki_pages/1", canGoBack = false, canGoForward = false)
+
+        assertEquals(CollectOffer.None, vm.state.value.offer)
     }
 
     @Test

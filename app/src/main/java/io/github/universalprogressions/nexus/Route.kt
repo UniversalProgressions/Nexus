@@ -1,6 +1,8 @@
 package io.github.universalprogressions.nexus
 
 import io.github.universalprogressions.nexus.gallerydl.TreeScope
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 /**
  * 一屏。
@@ -24,10 +26,23 @@ sealed interface Route {
      *
      * @param tagFilters 从详情页带过来的标签筛选（AND 语义，空列表 = 不筛）。
      *   放在路由里而不是只存 ViewModel —— 否则进程回收后筛选会丢。
+     * @param sourceFilters 来源筛选 key（`source.site`，无来源用 `nexus:manual`）。
+     *   多选为 OR；空列表 = 全部来源。同样放在路由里跟随 tagFilters 持久化。
      */
-    data class Library(val tagFilters: List<String> = emptyList()) : Route
+    data class Library(
+        val tagFilters: List<String> = emptyList(),
+        val sourceFilters: List<String> = emptyList(),
+    ) : Route
 
     data class Detail(val workId: String) : Route
+
+    /**
+     * Danbooru 虚拟系列详情。
+     *
+     * 一棵 parent/child 树在库页面是一张卡；点进去后看全部成员（DFS 先序）。
+     * key 用当前根 work 的 id：补全 parent 后根会变，系列卡和详情都要重新定位。
+     */
+    data class Series(val rootWorkId: String) : Route
 
     /**
      * 大图查看器。
@@ -49,6 +64,19 @@ sealed interface Route {
      * 的一个入口**，它们应该是同一件事——所以中间加这一层，只做分流。
      */
     data object ImportHome : Route
+
+    /** 收藏查询列表（favorites/<uuid>/meta.json + note.md）。 */
+    data object Favorites : Route
+
+    /**
+     * 收藏编辑；`id == null` 表示新建。
+     *
+     * @param presetQuery 从标签筛选或 Danbooru 搜索链接预填的查询；仅新建时使用。
+     */
+    data class FavoriteEdit(
+        val id: String? = null,
+        val presetQuery: String = "",
+    ) : Route
 
     /**
      * Danbooru 导入：贴链接 → 拉整棵关系树 → 下载。
@@ -83,11 +111,29 @@ sealed interface Route {
 
     /** 编码成字符串，供 `rememberSaveable` 存。 */
     fun encode(): String = when (this) {
-        is Library -> "library:${tagFilters.joinToString(TAG_SEPARATOR)}"
+        is Library ->
+            if (sourceFilters.isEmpty()) {
+                // 旧编码格式保持兼容（没选来源时不改变已有 saved state 的形态）。
+                "library:${tagFilters.joinToString(TAG_SEPARATOR)}"
+            } else {
+                // 新格式：library!<sources>\u0002<tags>；分支内各自用 \u0001 分隔。
+                "library!" +
+                    sourceFilters.joinToString(TAG_SEPARATOR) +
+                    LIBRARY_SOURCE_SEPARATOR +
+                    tagFilters.joinToString(TAG_SEPARATOR)
+            }
         is Detail -> "detail:$workId"
+        is Series -> "series:$rootWorkId"
         is Viewer -> "viewer:$workId:$page"
         Import -> "import"
         ImportHome -> "import-home"
+        Favorites -> "favorites"
+        is FavoriteEdit -> when {
+            id != null -> "favorite-edit:$id"
+            presetQuery.isNotBlank() ->
+                "favorite-new:" + URLEncoder.encode(presetQuery.trim(), "UTF-8")
+            else -> "favorite-edit"
+        }
         is DanbooruImport ->
             // 默认值（单张 + 不自动开始）保持旧格式，别让老编码失效。
             if (scope == TreeScope.Single && !autoStart) {
@@ -112,10 +158,23 @@ sealed interface Route {
          */
         internal const val TAG_SEPARATOR = "\u0001"
 
+        /** `library!` 新格式里 sources 与 tags 两个列表的分隔符。 */
+        internal const val LIBRARY_SOURCE_SEPARATOR = "\u0002"
+
         /** 从字符串还原。无法识别时返回 null，调用方决定回退到哪。 */
         fun decode(text: String): Route? = when {
             text == "import" -> Import
             text == "import-home" -> ImportHome
+            text == "favorites" -> Favorites
+            text == "favorite-edit" -> FavoriteEdit(null)
+            text.startsWith("favorite-new:") -> runCatching {
+                URLDecoder.decode(text.removePrefix("favorite-new:"), "UTF-8")
+            }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                FavoriteEdit(id = null, presetQuery = it)
+            }
+            text.startsWith("favorite-edit:") -> FavoriteEdit(
+                text.removePrefix("favorite-edit:").takeIf { it.isNotBlank() },
+            )
             // 新格式：danbooru-import!{scope}:{autoStart}:{url}
             //   用 `!` 而不是再塞一个冒号，是为了和旧格式一眼分开。
             //   URL 里本来就有冒号，所以只按前两个冒号切。
@@ -147,6 +206,22 @@ sealed interface Route {
             text.startsWith("collect:") ->
                 Collect(text.removePrefix("collect:"))
             text == "collect" -> Collect()
+            text.startsWith("library!") -> {
+                val rest = text.removePrefix("library!")
+                val sep = rest.indexOf(LIBRARY_SOURCE_SEPARATOR)
+                if (sep < 0) {
+                    null
+                } else {
+                    Library(
+                        tagFilters = rest.substring(sep + 1)
+                            .split(TAG_SEPARATOR)
+                            .filter { it.isNotBlank() },
+                        sourceFilters = rest.substring(0, sep)
+                            .split(TAG_SEPARATOR)
+                            .filter { it.isNotBlank() },
+                    )
+                }
+            }
             text.startsWith("library:") -> Library(
                 text.removePrefix("library:")
                     .split(TAG_SEPARATOR)
@@ -155,6 +230,9 @@ sealed interface Route {
             text.startsWith("detail:") -> text.removePrefix("detail:")
                 .takeIf { it.isNotBlank() }
                 ?.let(::Detail)
+            text.startsWith("series:") -> text.removePrefix("series:")
+                .takeIf { it.isNotBlank() }
+                ?.let(::Series)
             text.startsWith("viewer:") -> {
                 // 格式：viewer:{workId}:{page}
                 // workId 是 UUID 字符串（不含冒号），所以 split 是安全的。

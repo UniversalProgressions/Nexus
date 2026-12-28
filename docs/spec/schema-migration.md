@@ -10,13 +10,14 @@
 ```
 core/sqlite/src/main/sqldelight/io/github/universalprogressions/nexus/sqlite/
 ├─ 1.sqm      ← v1 → v2（同时也是 v2 的完整 schema）
-├─ 2.sqm      ← v2 → v3（下一个变更）
+├─ 2.sqm      ← v2 → v3：asset 增加 md5（来源内容哈希）
 ├─ Asset.sq   ← 只有查询
 ├─ Work.sq
 └─ …
 ```
 
 - `1.sqm` 从空库建出 **v2** 的全部表；后续每个 `.sqm` 只写增量；
+- `2.sqm` 只做 `ALTER TABLE asset ADD COLUMN md5 TEXT;` + 索引，不重建任何表；
 - `deriveSchemaFromMigrations = true`：SQLDelight 从空库依次应用迁移，
   推出「当前 schema」，再用它解析 `.sq`；
 - `verifyMigrations = true`：迁移跑完的结构必须与期望一致，否则**构建期**报错；

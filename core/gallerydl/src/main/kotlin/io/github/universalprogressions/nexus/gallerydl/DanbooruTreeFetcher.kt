@@ -133,6 +133,41 @@ class DanbooruTreeFetcher(
     }
 
     /**
+     * 拉取一个 **pool** 的全部帖子。
+     *
+     * 没有 parent/child 语义：pool 是有顺序的策展集合，节点顺序就是 pool 顺序。
+     * 返回的树只是复用 [DanbooruTree] 这个容器（`rootId` 取第一个节点，
+     * 仅作为锚点；`edges` 只在 pool 内父子都存在时才非空）。
+     */
+    suspend fun fetchPool(
+        poolId: Long,
+        siteRoot: String = DanbooruClient.DEFAULT_SITE_ROOT,
+        pageSize: Int = DanbooruClient.MAX_PAGE_SIZE,
+        onProgress: (TraversalProgress) -> Unit = {},
+    ): DanbooruTree = withContext(Dispatchers.IO) {
+        val contents = client.fetchPoolContents(poolId, siteRoot, limit = pageSize)
+        val nodes = contents.posts
+        onProgress(TraversalProgress(TraversalProgress.Phase.Collection, nodes.size, nodes.size))
+        DanbooruTree(rootId = nodes.first().id, nodes = nodes)
+    }
+
+    /**
+     * 拉取一个 **标签搜索** 的全部结果。
+     *
+     * 与 pool 一样是扁平列表；顺序按 Danbooru 默认（id 倒序）。
+     */
+    suspend fun fetchSearch(
+        tags: String,
+        siteRoot: String = DanbooruClient.DEFAULT_SITE_ROOT,
+        pageSize: Int = DanbooruClient.MAX_PAGE_SIZE,
+        onProgress: (TraversalProgress) -> Unit = {},
+    ): DanbooruTree = withContext(Dispatchers.IO) {
+        val nodes = client.searchPosts(tags, siteRoot, limit = pageSize)
+        onProgress(TraversalProgress(TraversalProgress.Phase.Collection, nodes.size, nodes.size))
+        DanbooruTree(rootId = nodes.first().id, nodes = nodes)
+    }
+
+    /**
      * 只估算树的大小，**不下载任何图片**。
      *
      * UI 用它判断是否需要弹「这个系列有 N 张，确定导入吗？」（§13.3）。
@@ -213,5 +248,8 @@ data class TraversalProgress(
 
         /** 从根向下 BFS。 */
         Downward,
+
+        /** 拉取扁平集合（pool / 标签搜索）。 */
+        Collection,
     }
 }

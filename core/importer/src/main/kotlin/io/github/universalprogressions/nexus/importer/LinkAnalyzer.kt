@@ -1,6 +1,9 @@
 package io.github.universalprogressions.nexus.importer
 
 import io.github.universalprogressions.nexus.common.LinkAnalysis
+import io.github.universalprogressions.nexus.gallerydl.DanbooruPoolRef
+import io.github.universalprogressions.nexus.gallerydl.DanbooruPostRef
+import io.github.universalprogressions.nexus.gallerydl.DanbooruSearchRef
 import io.github.universalprogressions.nexus.gallerydl.DanbooruUrl
 import io.github.universalprogressions.nexus.nhentai.NhentaiUrl
 
@@ -55,21 +58,39 @@ object LinkAnalyzer {
     // ------------------------------------------------------------ 各站点
 
     private fun analyzeDanbooru(raw: String, host: String): LinkAnalysis {
-        val ref = DanbooruUrl.parse(raw)
+        val ref = DanbooruUrl.parseAny(raw)
             ?: return LinkAnalysis.Unrecognized(
                 raw = raw,
                 host = host,
-                reason = "这是 Danbooru 的链接，但不是一个帖子地址。" +
-                    "需要形如 /posts/1234567 的页面。",
+                reason = "这是 Danbooru 的链接，但不是一个可导入的地址。" +
+                    "支持帖子 /posts/123、画集 /pools/123、标签搜索 /posts?tags=…。",
             )
 
-        return LinkAnalysis.Supported(
-            raw = raw,
-            host = host,
-            site = "danbooru",
-            targetId = ref.postId.toString(),
-            summary = "Danbooru 帖子 ${ref.postId}",
-        )
+        return when (ref) {
+            is DanbooruPostRef -> LinkAnalysis.Supported(
+                raw = raw,
+                host = host,
+                site = "danbooru",
+                targetId = ref.postId.toString(),
+                summary = "Danbooru 帖子 ${ref.postId}",
+            )
+
+            is DanbooruPoolRef -> LinkAnalysis.Supported(
+                raw = raw,
+                host = host,
+                site = "danbooru",
+                targetId = ref.poolId.toString(),
+                summary = "Danbooru 画集 ${ref.poolId}",
+            )
+
+            is DanbooruSearchRef -> LinkAnalysis.Supported(
+                raw = raw,
+                host = host,
+                site = "danbooru",
+                targetId = ref.tags,
+                summary = "Danbooru 搜索「${ref.tags}」",
+            )
+        }
     }
 
     private fun analyzeNhentai(raw: String, host: String): LinkAnalysis {

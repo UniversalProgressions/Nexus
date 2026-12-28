@@ -5,7 +5,6 @@ import io.github.universalprogressions.nexus.importer.layout.DanbooruPostSidecar
 import io.github.universalprogressions.nexus.importer.layout.LibraryPath
 import io.github.universalprogressions.nexus.importer.layout.LibrarySidecar
 import io.github.universalprogressions.nexus.model.Id
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkLayout
 import kotlinx.coroutines.Dispatchers
@@ -17,14 +16,16 @@ import java.io.File
  *
  * ## 为什么要有「预演」这一步
  *
- * 「删 Work」对不同归属的 work 意味着完全不同的事。注意是**两个维度**的组合
- * （见 `docs/spec/storage-layout.md` §1 与 [Ownership] / [WorkLayout]）：
+ * 「删 Work」对不同文件位置的 work 意味着不同的事：
+ * **能不能动文件看每个成员文件的 `AssetLocation.kind`**
+ * （[io.github.universalprogressions.nexus.model.LocationKind.allowsFileDeletion]），
+ * 而不是 Work 上的人工标记；**删哪些路径**再看 [WorkLayout]。
  *
- * | 归属 | 形态 | 删什么 |
+ * | 位置 | 形态 | 删什么 |
  * |---|---|---|
- * | Original（就地） | 任意 | **只删 DB，文件永不动** |
- * | Managed + Folder | 多文件 | 整个 work 目录 |
- * | Managed + Flat | 单文件 | 该 Work 的文件 + sidecar，**父目录保留** |
+ * | 有任一位置不是 Managed/Torrent | 任意 | **默认只删 DB，文件不动** |
+ * | 全部位置可删 + Folder | 多文件 | 整个 work 目录 |
+ * | 全部位置可删 + Flat | 单文件 | 该 Work 的文件 + sidecar，**父目录保留** |
  *
  * 旧版把这三行写成三个枚举值（folder_per_work / flat_with_sidecar /
  * indexed_only），但那是两个正交概念被塑进一个维度。拆开后表格变成二维，
@@ -42,15 +43,16 @@ class WorkDeleter(
      *
      * @param databaseRows 会删的 DB 行数（work 本身 + 成员关系）。
      * @param files 会删的文件。
-     * @param folders 会删的目录（仅 Managed + Folder）。
+     * @param folders 会删的目录（仅可删位置 + Folder）。
      * @param blockers 阻止删除的理由；非空时 [canDelete] 为 false。
+     * @param fileDeletionAllowed 成员的全部 location.kind 是否都允许删文件。
      * @param orphans 删除后没有其他 Work 引用的 asset 数。
      *   这些 asset **不会被自动清掉** —— 它们的 location 还在磁盘上。
      */
     data class Plan(
         val work: Work,
-        val ownership: Ownership,
         val layout: WorkLayout,
+        val fileDeletionAllowed: Boolean,
         val databaseRows: Int,
         val files: List<File>,
         val folders: List<File>,
@@ -86,29 +88,34 @@ class WorkDeleter(
      *
      * **纯计算**，不删任何东西。
      *
-     * 两个维度分开判断：
-     * 1. [Ownership] 是 Original → 默认只删 DB；给了 [includeFiles] 才删成员文件；
-     * 2. 是 Managed → 再按 [WorkLayout] 决定删文件还是删整个目录。
+     * 安全性来自成员文件的具体 location.kind：
+     * 1. 只要有一个位置不是 Managed/Torrent → 默认只删 DB；给了 [includeFiles]
+     *    才走旧的显式二次确认路径删成员文件；
+     * 2. 全部位置可删 → 再按 [WorkLayout] 决定删文件还是删整个目录。
      *
-     * @param includeFiles Original 的作品默认**不碰文件**（那是用户的东西），
+     * @param includeFiles 外部位置的作品默认**不碰文件**（那是用户的东西），
      *   只有用户显式选了「删除文件」才传 true。
      */
     suspend fun plan(workId: Id, includeFiles: Boolean = false): Plan? =
         withContext(Dispatchers.IO) {
             val work = database.works.findById(workId) ?: return@withContext null
-            val memberPaths = database.works.members(workId).mapNotNull { it.path }
+            val members = database.works.members(workId)
+            val memberPaths = members.mapNotNull { it.path }
+            val locations = members.flatMap { database.assets.locationsOf(it.assetId) }
+            val fileDeletionAllowed = locations.isNotEmpty() &&
+                locations.all { it.kind.allowsFileDeletion }
             val orphans = countOrphans(workId)
             val databaseRows = 1 + memberPaths.size
 
-            // ── 维度 1：归属 ──────────────────────────────────────
+            // ── 维度 1：文件位置的安全性 ───────────────────────────
             //
-            // 就地的 work 默认只删 DB。这一分支必须在看 layout 之前，
-            // 否则「original + folder」会被误判成「删目录」。
-            if (!work.ownership.allowsFileDeletion) {
+            // 有外部（非 Nexus 可删）位置时默认只删 DB。这一分支必须在看
+            // layout 之前，否则「外部 + folder」会被误判成「删目录」。
+            if (!fileDeletionAllowed) {
                 return@withContext Plan(
                     work = work,
-                    ownership = work.ownership,
                     layout = work.layout,
+                    fileDeletionAllowed = false,
                     databaseRows = databaseRows,
                     files = if (includeFiles) collectOriginalFiles(work, memberPaths) else emptyList(),
                     // 目录永远不删：Original 的目录是用户的，里面可能还有别的东西。
@@ -122,8 +129,8 @@ class WorkDeleter(
             when (work.layout) {
                 WorkLayout.Flat -> Plan(
                     work = work,
-                    ownership = work.ownership,
                     layout = work.layout,
+                    fileDeletionAllowed = true,
                     databaseRows = databaseRows,
                     files = collectFlatFiles(work, memberPaths),
                     folders = emptyList(),
@@ -221,8 +228,8 @@ class WorkDeleter(
         if (folder == null || !folder.isDirectory) {
             return Plan(
                 work = work,
-                ownership = work.ownership,
                 layout = work.layout,
+                fileDeletionAllowed = true,
                 databaseRows = databaseRows,
                 files = emptyList(),
                 folders = emptyList(),
@@ -258,8 +265,8 @@ class WorkDeleter(
 
         return Plan(
             work = work,
-            ownership = work.ownership,
             layout = work.layout,
+            fileDeletionAllowed = true,
             databaseRows = databaseRows,
             files = emptyList(),
             folders = if (blockers.isEmpty()) listOf(folder) else emptyList(),

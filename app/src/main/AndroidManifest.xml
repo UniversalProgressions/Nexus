@@ -13,6 +13,14 @@
     <!-- 拉取 nhentai 元数据需要联网 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- 收藏同步需要前台服务，保证切页面/锁屏后继续下载。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 锁屏时继续下载：前台服务不自动保持 CPU 唤醒。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Android 13+ 在通知栏显示同步进度；由收藏页首次同步时请求。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!--
         悬浮窗：让用户在其他应用里也能快速检查剪贴板里的链接。
 
@@ -30,8 +38,10 @@
     -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- 不参与 Android 自动备份：库根由 companion 整根复制；数据库是 sidecar 可重建缓存，
+         登录凭据也不应该进入系统云备份。 -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -110,6 +120,28 @@
             android:name=".overlay.OverlayService"
             android:exported="false"
             android:stopWithTask="false" />
+
+        <!-- 收藏同步前台服务：长任务与页面生命周期解耦。 -->
+        <service
+            android:name=".favorites.FavoriteSyncService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
+
+        <!-- 电脑访问 API：只绑 127.0.0.1，用户可从「存储」页开关。 -->
+        <service
+            android:name=".phoneapi.PhoneApiService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
+
+        <!-- 仅 ADB 显式启动的控制入口：start/stop 手机只读 API；无界面。 -->
+        <activity
+            android:name=".phoneapi.PhoneApiControlActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@style/Theme.Nexus.Transparent" />
 
         <!--
             剪贴板检查 Activity。

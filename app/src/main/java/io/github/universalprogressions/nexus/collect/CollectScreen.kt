@@ -18,6 +18,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -105,6 +106,8 @@ fun CollectScreen(
     presetUrl: String = "",
     /** 把整页交给已有的导入流程（当前只有 danbooru 会触发），带上用户选的范围。 */
     onOpenImport: (String, TreeScope) -> Unit,
+    /** 画集 / 搜索页的「导入整个集合」：跳到下载页并自动预览数量。 */
+    onOpenCollectionImport: (String) -> Unit = {},
     /** 队列里还没跑完的条数（排队中 + 正在跑）。只用来提示，不拦操作。 */
     queuedCount: Int = 0,
     /** 全局底部导航，由 `NexusAppRoot` 提供。 */
@@ -298,6 +301,7 @@ fun CollectScreen(
                         onReload = { webView.reload() },
                         onOpenInBrowser = { openInBrowser(context, session.url) },
                         onOpenImport = onOpenImport,
+                        onOpenCollectionImport = onOpenCollectionImport,
                     )
                 }
                 bottomBar()
@@ -401,6 +405,7 @@ private fun PageToolbar(
     onReload: () -> Unit,
     onOpenInBrowser: () -> Unit,
     onOpenImport: (String, TreeScope) -> Unit,
+    onOpenCollectionImport: (String) -> Unit,
 ) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -409,9 +414,8 @@ private fun PageToolbar(
                 .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (offer is CollectOffer.NoticeOnly) {
-                // 认得出但导不了：只说原因，不给按钮（同 LinkAnalyzer 的立场）。
-                Text(
+            when (offer) {
+                is CollectOffer.NoticeOnly -> Text(
                     text = offer.reason,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
@@ -419,8 +423,17 @@ private fun PageToolbar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f).padding(end = 4.dp),
                 )
-            } else {
-                Spacer(Modifier.weight(1f))
+
+                is CollectOffer.CollectionImportable -> Text(
+                    text = offer.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).padding(end = 4.dp),
+                )
+
+                else -> Spacer(Modifier.weight(1f))
             }
 
             IconButton(onClick = onBack, enabled = canGoBack) {
@@ -440,11 +453,20 @@ private fun PageToolbar(
             }
 
             // 目前只有 danbooru 会走到这里（LinkAnalyzer 的唯一 Supported）。
-            if (offer is CollectOffer.Importable) {
-                ImportButton(
+            when (offer) {
+                is CollectOffer.Importable -> ImportButton(
                     queuedCount = queuedCount,
                     onPick = { scope -> onOpenImport(offer.url, scope) },
                 )
+
+                is CollectOffer.CollectionImportable -> TextButton(
+                    onClick = { onOpenCollectionImport(offer.url) },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    Text(offer.actionLabel)
+                }
+
+                else -> Unit
             }
         }
     }

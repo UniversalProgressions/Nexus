@@ -10,7 +10,6 @@ import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.MediaKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
@@ -71,7 +70,10 @@ class LibraryRecovery(
     ): RecoveryResult = withContext(Dispatchers.IO) {
         val started = clock()
 
-        if (!root.isDirectory) {
+        // 不能只看 isDirectory：没有「所有文件访问」权限时目录可能还能 stat，
+        // 但 listFiles() 返回 null。那样会静默扫出 0 个 sidecar / 0 张图片，
+        // 用户等两分钟只看到一个误导性的“恢复 0 个”。
+        if (!LibraryRoot.hasListingAccess(root)) {
             return@withContext RecoveryResult(
                 root = root,
                 worksRecovered = 0,
@@ -274,9 +276,6 @@ class LibraryRecovery(
                             kind = WorkKind.Standalone,
                             createdAt = post.fetchedAt.takeIf { it > 0 } ?: now,
                             source = WorkSource(SITE_DANBOORU, post.postId.toString()),
-                            // 和导入一致：**不托管**（ADR-AND-026）。
-                            // 用户点「整理」之后才会变成 Managed + LibrarySidecar。
-                            ownership = Ownership.Original,
                             layout = WorkLayout.Flat,
                             sidecarPath = item.sidecarFile.absolutePath,
                         ),
@@ -299,9 +298,9 @@ class LibraryRecovery(
                     ),
                 )
 
-                // 标签：只在词表里有的时候写，未知的跳过（importer.md §2.2）
+                // 标签：词表里没有的也会新建为来源标签（importer.md §2.2）
                 post.tags.forEach { tag ->
-                    val entity = database.tags.resolve(tag.name) ?: return@forEach
+                    val entity = database.tags.resolveOrCreate(tag.name, tag.category) ?: return@forEach
                     database.taggings.upsert(
                         Tagging(
                             targetKind = TagTargetKind.Work,
@@ -459,7 +458,6 @@ class LibraryRecovery(
                         kind = WorkKind.Sequence,
                         createdAt = sidecar.fetchedAt.takeIf { it > 0 } ?: now,
                         source = WorkSource(site = sidecar.site, post = sidecar.workId),
-                        ownership = Ownership.Managed,
                         // 形态看 sidecar 文件名：`.nexus.json` 只在多文件 work 的目录里
                         layout = if (sidecarFile.name == LibraryPath.SIDECAR_FOLDER_NAME) {
                             WorkLayout.Folder
@@ -487,9 +485,9 @@ class LibraryRecovery(
                 ),
             )
 
-            // tags：只在词表里有的时候写，未知的跳过（importer.md §2.2）
+            // tags：词表里没有的也会新建为来源标签（importer.md §2.2）
             sidecar.tags.forEach { tag ->
-                val entity = database.tags.resolve(tag.name) ?: return@forEach
+                val entity = database.tags.resolveOrCreate(tag.name, tag.category) ?: return@forEach
                 database.taggings.upsert(
                     Tagging(
                         targetKind = TagTargetKind.Work,

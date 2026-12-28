@@ -1,5 +1,6 @@
 package io.github.universalprogressions.nexus.database
 
+import io.github.universalprogressions.nexus.common.tag.TagCategory
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.Tag
@@ -50,6 +51,49 @@ class TagRepository(private val db: NexusDb) {
             .executeAsList()
             .firstOrNull()
             ?.toModel()
+    }
+
+    /**
+     * 解析标签；词表里没有时**新建一条「来源标签」**。
+     *
+     * ## 为什么允许新建
+     *
+     * 内置词表是 Danbooru 的**快照**，比站点上的标签旧：
+     * 新画师、新角色、nhentai 独有的标签都可能不在里面。
+     * 以前这些标签被直接丢掉 —— 结果就是作品标题里写着画师名，
+     * 元数据里却看不到这个标签，也没法点它搜索。
+     *
+     * 现在把它们以**临时标签**的形态落库：
+     *
+     * - 名字沿用词表的规范化规则（小写、空格→下划线）；
+     * - 分类用来源站点给的分类（artist / character / …），未知分类落到 general；
+     * - `post_count = 0`，ID 仍用 [IdFactory.forTagName] 确定性生成；
+     * - 以后内置词表更新到同名标签时，`insertIfAbsent` 按名字忽略，
+     *   **不会覆盖**已有行（ID 由名字决定，两边一致）。
+     *
+     * 代价是词表不再严格等于内置 CSV；换来的是「看到什么就能搜什么」。
+     * 见 docs/spec/importer.md §2.2。
+     */
+    fun resolveOrCreate(input: String, category: String): Tag? {
+        resolve(input)?.let { return it }
+
+        val normalized = IdFactory.normalizeTagName(input)
+        if (normalized.isEmpty()) return null
+
+        val cat = TagCategory.fromWireName(category)
+            .takeIf { it != TagCategory.Unknown }
+            ?: TagCategory.General
+        val tag = Tag(
+            id = IdFactory.forTagName(normalized),
+            name = normalized,
+            category = cat,
+            postCount = 0L,
+            isDeprecated = false,
+        )
+        insertIfAbsent(tag)
+
+        // 并发/重复插入时以库里已有的那一行为准。
+        return resolve(normalized) ?: tag
     }
 
     fun aliasesOf(tagId: Id): List<String> =

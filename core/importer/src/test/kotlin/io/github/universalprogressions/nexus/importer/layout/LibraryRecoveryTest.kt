@@ -5,7 +5,6 @@ import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.hashing.Hasher
 import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.model.LocationKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.WorkLayout
 import io.github.universalprogressions.nexus.sqlite.NexusDb
@@ -86,7 +85,10 @@ class LibraryRecoveryTest {
         val work = database.works.findBySource("nhentai", "691431")
         assertNotNull(work)
         assertEquals("Some Title", work!!.title)
-        assertEquals(Ownership.Managed, work.ownership)
+        assertEquals(
+            setOf(LocationKind.Managed),
+            database.works.locationKindsByWork()[work.id],
+        )
         assertEquals(WorkLayout.Folder, work.layout)
         assertEquals(workDir.absolutePath, work.folderPath)
 
@@ -151,8 +153,10 @@ class LibraryRecoveryTest {
         recovery.recover(root)
 
         val work = database.works.findBySource("nhentai", "1")!!
-        // 未知标签被跳过，不新建（importer.md §2.2）
-        assertTrue(database.works.tags(work.id).isEmpty())
+        // 词表里没有的名字现在会作为来源标签落库（importer.md §2.2）
+        val tags = database.works.tags(work.id)
+        assertEquals(1, tags.size)
+        assertEquals("definitely_not_a_real_tag_xyz", tags.single().first)
     }
 
     // ------------------------------------------------------------ 幂等
@@ -292,6 +296,20 @@ class LibraryRecoveryTest {
         assertTrue(result.problems.any { it is RecoveryProblem.RootMissing })
     }
 
+    @Test
+    fun `root whose directory cannot be listed is a problem not a silent zero`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        // 模拟重装后没有「所有文件访问」：目录和路径能 stat，但列不出来。
+        val denied = object : File(root.absolutePath) {
+            override fun listFiles(): Array<File>? = null
+        }
+
+        val result = recovery.recover(denied)
+
+        assertEquals(0, result.worksRecovered)
+        assertTrue(result.problems.any { it is RecoveryProblem.RootMissing })
+    }
+
     // ------------------------------------------------------------ 散装文件
 
     @Test
@@ -342,8 +360,11 @@ class LibraryRecoveryTest {
         val work = database.works.findBySource("danbooru", "12201100")
         assertNotNull(work)
         assertEquals("blue_archive · akita_hika", work!!.title)
-        // 恢复出来的 danbooru work 是 original/flat，和导入时一致
-        assertEquals(Ownership.Original, work.ownership)
+        // 恢复出来的 danbooru 文件在 Nexus 布局下，location 应为 Managed
+        assertEquals(
+            setOf(LocationKind.Managed),
+            database.works.locationKindsByWork()[work.id],
+        )
         assertEquals(WorkLayout.Flat, work.layout)
         assertEquals(1, database.works.members(work.id).size)
     }
@@ -388,7 +409,7 @@ class LibraryRecoveryTest {
     }
 
     @Test
-    fun `post 的标签写进 tagging，词表里没有的跳过`() = runTest {
+    fun `post 的标签写进 tagging，词表里没有的建为来源标签`() = runTest {
         // 词表里只放 1girl
         database.db.tagQueries.insertTagIfAbsent(ByteArray(16) { 7 }, "1girl", "general", 0L, 0L)
 
@@ -415,7 +436,8 @@ class LibraryRecoveryTest {
 
         val work = database.works.findBySource("danbooru", "9")!!
         val taggings = database.taggings.forTarget(TagTargetKind.Work, work.id)
-        assertEquals("只写词表里有的那个标签", 1, taggings.size)
+        assertEquals("两个标签都写进去", 2, taggings.size)
+        assertNotNull(database.tags.findByName("not_in_vocabulary"))
     }
 
     @Test

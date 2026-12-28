@@ -28,15 +28,24 @@
 
 有测试钉住：`tags are not attached to individual assets`。
 
-### 2.2 词表里没有的标签**跳过，不新建**
+### 2.2 词表里没有的标签：建成「来源标签」，不丢
 
 nhentai 的标签用空格（`big breasts`），Danbooru 词表用下划线（`big_breasts`）。
-`TagRepository.resolve()` 会先规范化，所以大部分能匹配上。
+`TagRepository.resolve()` 会先规范化，大部分能匹配上。
 
-匹配不上的**直接跳过**，不往词表里塞新条目 —— 否则词表会随每次导入漂移，
-而且与内置 CSV 对不上。未匹配的标签留给以后的「词表补全」流程。
+匹配不上的**新建为来源标签**：名字仍按词表规则规范化，分类用来源站点给的
+artist / copyright / character / general / meta，`post_count = 0`，
+ID 用 `IdFactory.forTagName` 确定性生成。这样元数据里能看到它、也能点它搜索。
 
-有测试钉住：`unknown tags are skipped rather than invented`。
+内置词表以后更新到同名标签时，`insertIfAbsent` 按名字忽略，**不会覆盖**已有行
+（ID 由名字决定，两边一致）。
+
+有测试钉住：`unknown tags are stored as source tags`。
+
+> 历史：2026-12-07 之前这里是「跳过，不新建」，理由是不想让词表随导入漂移。
+> 实测发现这会让新画师/新角色在元数据里消失（例如 post 12700185 的 `mimizukuro`
+> 不在内置快照里），而且用户无法按它搜索，所以改成来源标签方案。
+> 已入库的旧作品由 `WorkTagBackfill` 在打开时从 `external_ref.payload` 补全。
 
 ### 2.3 每个 asset 最多一个 primary location
 

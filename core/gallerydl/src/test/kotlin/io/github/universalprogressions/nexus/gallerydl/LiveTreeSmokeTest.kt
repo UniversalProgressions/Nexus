@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
  * 默认跳过（没有网络的环境会失败）。手动跑：
  *
  * ```
- * ./gradlew :core:gallerydl:test --tests "*LiveTreeSmokeTest*"
+ * ./gradlew :core:gallerydl:networkTest
  * ```
  *
  * 用的例子是用户提供的那条链：

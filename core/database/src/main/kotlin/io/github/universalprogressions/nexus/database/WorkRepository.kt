@@ -3,10 +3,11 @@ package io.github.universalprogressions.nexus.database
 import io.github.universalprogressions.nexus.common.NaturalOrder
 import io.github.universalprogressions.nexus.common.tag.TagCategory
 import io.github.universalprogressions.nexus.model.Id
+import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.MediaKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkAssetRole
+import io.github.universalprogressions.nexus.model.WorkEdge
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
 import io.github.universalprogressions.nexus.model.WorkSource
@@ -24,6 +25,25 @@ class WorkRepository(private val db: NexusDb) {
 
     fun count(): Long = queries.countWorks().executeAsOne()
 
+    /**
+     * 轻量库写入版本：SQLite 当前连接的 `total_changes()`。
+     *
+     * 仅用于进程内的 UI 缓存失效判断——同连接上任何写入（下载、删除、打 tag、
+     * 给空 work 挂成员）都会改变它。不是业务 ID，也不是持久化的 schema 版本。
+     */
+    fun changeRevision(): Long = db.metaQueries.selectTotalChanges().executeAsOne()
+
+    /**
+     * 每个 work 的成员文件当前落在哪些 [LocationKind] 上。
+     *
+     * 没有 location 的 work 不出现在返回的 map 里。存储页据此找「仍在外部」
+     * 的遗留作品；Work 上已经没有 ownership 字段可读。
+     */
+    fun locationKindsByWork(): Map<Id, Set<LocationKind>> =
+        queries.selectWorkLocationKinds().executeAsList()
+            .groupBy({ it.work_id.toId() }, { LocationKind.fromWireName(it.kind) })
+            .mapValues { (_, kinds) -> kinds.toSet() }
+
     fun findById(id: Id): Work? =
         queries.selectWorkById(id.toBytes()).executeAsOneOrNull()?.let { row ->
             Work(
@@ -32,7 +52,6 @@ class WorkRepository(private val db: NexusDb) {
                 kind = WorkKind.fromWireName(row.work_kind),
                 createdAt = row.created_at,
                 source = sourceOf(row.source_site, row.source_post),
-                ownership = Ownership.fromWireName(row.ownership),
                 layout = WorkLayout.fromWireName(row.layout),
                 folderPath = row.folder_path,
                 sidecarPath = row.sidecar_path,
@@ -48,7 +67,6 @@ class WorkRepository(private val db: NexusDb) {
                 kind = WorkKind.fromWireName(row.work_kind),
                 createdAt = row.created_at,
                 source = WorkSource(site = site, post = post),
-                ownership = Ownership.fromWireName(row.ownership),
                 layout = WorkLayout.fromWireName(row.layout),
                 folderPath = row.folder_path,
                 sidecarPath = row.sidecar_path,
@@ -63,7 +81,6 @@ class WorkRepository(private val db: NexusDb) {
             work.createdAt,
             work.source?.site,
             work.source?.post,
-            work.ownership.wireName,
             work.layout.wireName,
             work.folderPath,
             work.sidecarPath,
@@ -91,19 +108,17 @@ class WorkRepository(private val db: NexusDb) {
     }
 
     /**
-     * 改归属与位置 —— 「整理」成功后调用（storage-layout.md §6）。
+     * 改布局与位置 —— 「整理」成功后调用（storage-layout.md §6）。
      *
-     * 只动 `ownership` / `layout` / 两个路径，**不动 title / kind / source**。
+     * 只动 `layout` / 两个路径，**不动 title / kind / source**。
      */
     fun updatePlacement(
         id: Id,
-        ownership: Ownership,
         layout: WorkLayout,
         folderPath: String?,
         sidecarPath: String?,
     ) {
         queries.updateWorkPlacement(
-            ownership.wireName,
             layout.wireName,
             folderPath,
             sidecarPath,
@@ -159,8 +174,9 @@ class WorkRepository(private val db: NexusDb) {
         // external_ref 子查询（它们比 work 表的新列更早存在），
         // 加列后重名，SQLDelight 自动加了尾随下划线。
         // 我们只用 work 表上的 source_site / source_post，这两列忽略。
+        // 历史兼容：SQL 查询不再选出 work.ownership 列。
         return queries.selectWorkSummaries { workId, title, kind, createdAt, sourceSite,
-            sourcePost, ownership, layout, folderPath, sidecarPath, memberCount, coverPath,
+            sourcePost, layout, folderPath, sidecarPath, memberCount, coverPath,
             _, _ ->
             WorkSummary(
                 id = workId.toId(),
@@ -170,7 +186,6 @@ class WorkRepository(private val db: NexusDb) {
                 memberCount = memberCount,
                 coverPath = coverPath,
                 source = sourceOf(sourceSite, sourcePost),
-                ownership = Ownership.fromWireName(ownership),
                 layout = WorkLayout.fromWireName(layout),
                 folderPath = folderPath,
                 sidecarPath = sidecarPath,
@@ -192,17 +207,13 @@ class WorkRepository(private val db: NexusDb) {
      *
      * 任何一个标签在词表里不存在，结果就是空集（不可能命中）。
      *
-     * ## 为什么最多只到 3 个
-     *
-     * SQLDelight 不支持动态 `IN` 列表，`HAVING COUNT(DISTINCT)` 需要固定数量的
-     * 占位符，所以按 arity 各写一条。3 个以上的 AND 搜索很少见；
-     * 超过就只用前 3 个，并在结果里能看出来。
+     * 支持任意数量的标签：先读全部已审核的 work 标签关系，再在内存里求交集。
+     * 库规模小，这比写死 1/2/3 个 SQL 查询更正确，也不会静默忽略第 4 个标签。
      */
     fun idsWithAllTags(tagNames: List<String>): Set<Id>? {
         if (tagNames.isEmpty()) return null
 
-        // 先规范化去重，再查词表 —— 否则同一个名字传两次会被当成两个标签，
-        // 走到 arity=2 的查询里，HAVING COUNT = 2 永远不成立。
+        // 先规范化去重，再查词表 —— 同一个名字传两次不能当成两个标签。
         val uniqueNames = tagNames.distinct()
 
         val ids = uniqueNames.mapNotNull { name ->
@@ -212,20 +223,53 @@ class WorkRepository(private val db: NexusDb) {
         // 有标签不在词表里 → 不可能命中任何作品
         if (ids.size != uniqueNames.size) return emptySet()
 
-        // 去重后按 arity 选查询。
-        // 注意：单列 SELECT 返回的是裸 ByteArray，不是行对象。
-        val distinct = ids.distinct()
-        val rows: List<ByteArray> = when (distinct.size) {
-            1 -> db.searchQueries.selectWorksWithTag(distinct[0])
-                .executeAsList().map { it.id }
-            2 -> db.searchQueries.selectWorksWithTwoTags(distinct[0], distinct[1])
-                .executeAsList()
-            else -> db.searchQueries.selectWorksWithThreeTags(
-                distinct[0], distinct[1], distinct[2],
-            ).executeAsList()
-        }
+        return worksWithAllTagIds(ids.map { it.toId() }.distinct())
+    }
 
-        return rows.map { it.toId() }.toSet()
+    /**
+     * 同时求多个标签组的 AND 交集。
+     *
+     * 收藏页缩略图只对可见卡片调用；每个不同标签各走一次
+     * `tagging_accepted(tag_id, ...)` 索引读取它命中的 work，再在内存里求交。
+     * 相同标签在多个收藏/标签组间复用同一份结果，不再扫整张关系表。
+     * 任一标签不在词表里，对应组直接为空；标签名保持存储时的规范化大小写。
+     */
+    fun idsByAllTagSets(tagSets: List<List<String>>): List<Set<Id>> {
+        if (tagSets.isEmpty()) return emptyList()
+        val normalized = tagSets.map { it.distinct() }
+        val names = normalized.flatten().distinct()
+        val tagIds = names.associateWith { name ->
+            db.tagQueries.selectTagByName(name).executeAsOneOrNull()?.id?.toId()
+        }
+        val worksByTagId = HashMap<Id, Set<Id>>()
+        for (id in tagIds.values.filterNotNull().distinct()) {
+            worksByTagId[id] = db.searchQueries.selectWorksWithTag(id.toBytes())
+                .executeAsList()
+                .mapTo(HashSet()) { it.id.toId() }
+        }
+        return normalized.map { tags ->
+            if (tags.isEmpty()) return@map emptySet<Id>()
+            val ids = tags.map { name -> tagIds[name] ?: return@map emptySet<Id>() }
+            val intersection = worksByTagId[ids.first()].orEmpty().toMutableSet()
+            for (index in 1 until ids.size) {
+                intersection.retainAll(worksByTagId[ids[index]].orEmpty())
+                if (intersection.isEmpty()) break
+            }
+            intersection
+        }
+    }
+
+    /** N 标签 AND：读全部 work 标签关系后求交集。 */
+    private fun worksWithAllTagIds(tagIds: List<Id>): Set<Id> {
+        val rows = db.searchQueries.selectAcceptedWorkTaggings().executeAsList()
+        val tagsByWork = HashMap<Id, MutableSet<Id>>()
+        rows.forEach { row ->
+            tagsByWork.getOrPut(row.target_id.toId()) { mutableSetOf() }
+                .add(row.tag_id.toId())
+        }
+        return tagsByWork
+            .filterValues { assigned -> tagIds.all { it in assigned } }
+            .keys
     }
 
     // ------------------------------------------------------------ DAG 边
@@ -242,6 +286,17 @@ class WorkRepository(private val db: NexusDb) {
     /** 直接父节点（单亲，但表允许 DAG，所以返回列表）。 */
     fun parentsOf(workId: Id): List<Id> =
         queries.selectParentWorks(workId.toBytes()).executeAsList().map { it.toId() }
+
+    /**
+     * 全部父子边。
+     *
+     * 供库页面和查看器在内存里推导关系（虚拟系列、DFS 浏览序列）。
+     * 一次读齐，避免沿着树逐节点查询。
+     */
+    fun allEdges(): List<WorkEdge> =
+        queries.selectAllWorkEdges().executeAsList().map { row ->
+            WorkEdge(parentId = row.parent_id.toId(), childId = row.child_id.toId())
+        }
 
     /**
      * 孪生（siblings）—— 同一父下的其他 work。
@@ -303,8 +358,6 @@ data class WorkSummary(
     val coverPath: String?,
     /** 来源；null 表示手动导入、无外部来源。 */
     val source: WorkSource? = null,
-    /** 归属。**决定能不能删文件**，见 [Ownership]。 */
-    val ownership: Ownership = Ownership.Original,
     /** 形态。**决定删哪些路径**，见 [WorkLayout]。 */
     val layout: WorkLayout = WorkLayout.Flat,
     /** Work 对应的目录；仅目录类形态有值。 */

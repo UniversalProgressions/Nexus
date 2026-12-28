@@ -6,7 +6,6 @@ import io.github.universalprogressions.nexus.model.AssetLocation
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkLayout
 import kotlinx.coroutines.Dispatchers
@@ -69,8 +68,11 @@ class LibraryOrganizer(
         val work = database.works.findById(workId)
             ?: return@withContext Result.Failed(Reason.WorkNotFound)
 
-        // 已经托管了，什么都不做 —— 幂等
-        if (work.ownership == Ownership.Managed) {
+        // 成员文件已经在 Nexus 管理的位置上了（全是可删的 location），
+        // 不再搬一遍 —— 幂等。判断看真实的 location.kind，不看 Work 上的旧标记。
+        val locations = database.works.members(workId)
+            .flatMap { database.assets.locationsOf(it.assetId) }
+        if (locations.isNotEmpty() && locations.all { it.kind.allowsFileDeletion }) {
             return@withContext Result.AlreadyManaged(work)
         }
 
@@ -220,7 +222,6 @@ class LibraryOrganizer(
         // work 本身改为 managed + 新的形态与路径
         database.works.updatePlacement(
             id = workId,
-            ownership = Ownership.Managed,
             layout = if (target.isFolder) WorkLayout.Folder else WorkLayout.Flat,
             folderPath = target.workDir.absolutePath,
             sidecarPath = target.sidecarFile.absolutePath,
@@ -244,7 +245,7 @@ class LibraryOrganizer(
     // ------------------------------------------------------------ 结果
 
     sealed interface Result {
-        /** 成功托管。 */
+        /** 成功整理。 */
         data class Success(
             val work: Work,
             val target: LibraryPath,

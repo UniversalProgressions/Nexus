@@ -46,6 +46,10 @@ class DanbooruEndToEndTest {
 
     private val hasher = Sha256Hasher()
 
+    /** 会落盘的扩展名：普通图片、视频回退、ugoira 原 zip。旁车是 `.json`，不算。 */
+    private val MEDIA_EXTENSIONS =
+        setOf("jpg", "jpeg", "png", "webp", "gif", "zip", "webm", "mp4")
+
     private fun client() = DanbooruClient(
         httpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -159,9 +163,9 @@ class DanbooruEndToEndTest {
         assertTrue("应有 danbooru 目录", danbooruDir.isDirectory)
 
         val files = danbooruDir.walkTopDown()
-            .filter { it.isFile && it.extension == "jpg" }
+            .filter { it.isFile && it.extension in MEDIA_EXTENSIONS }
             .toList()
-        assertEquals("磁盘上图片数应等于成功下载数", ok, files.size)
+        assertEquals("磁盘上文件数应等于成功下载数", ok, files.size)
 
         files.forEach { f ->
             val hash = f.nameWithoutExtension

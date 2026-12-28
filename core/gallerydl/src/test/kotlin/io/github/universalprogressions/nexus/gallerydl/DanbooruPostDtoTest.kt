@@ -16,6 +16,7 @@ class DanbooruPostDtoTest {
         assertEquals(1234567L, dto.id)
         assertEquals("s", dto.rating)
         assertEquals("png", dto.fileExt)
+        assertEquals("aabbcc", dto.md5)
 
         val tags = dto.tags()
         assertEquals(6, tags.size)
@@ -53,10 +54,11 @@ class DanbooruPostDtoTest {
     }
 
     @Test
-    fun `ugoira zip falls back to large_file_url`() {
+    fun `ugoira downloads the original zip`() {
         val dto = json.decodeFromString<DanbooruPostDto>(FIXTURE_UGOIRA)
-        assertEquals("https://cdn.donmai.us/large/11/22/1122.webm", dto.downloadUrl())
-        assertEquals("1122.webm", dto.fileName())
+        // 原 zip 里有逐帧图片 + animation.json；sample webm 只有 850px 且丢了帧延时。
+        assertEquals("https://cdn.donmai.us/original/11/22/1122.zip", dto.downloadUrl())
+        assertEquals("1122.zip", dto.fileName())
     }
 
     @Test

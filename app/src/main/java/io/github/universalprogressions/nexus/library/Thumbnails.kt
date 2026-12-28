@@ -24,11 +24,22 @@ import java.io.File
  *
  * 直接读文件还少一趟 `ContentProvider` 的 IPC，对本机文件更快。
  * 见 ADR-AND-018。
+ *
+ * ## 缓存格式
+ *
+ * v2 起使用 **WebP lossy q80**（`Bitmap.CompressFormat.WEBP_LOSSY`）。缩略图不是源文件：
+ * 256–512px 下 q80 的画质足够，体积约为 PNG 的 1/4–1/6，而 `BitmapFactory` 解码 WebP 很快。
+ * AVIF 自 API 31 起可解码，但平台仍没有 AVIF 编码 API，所以不用于缓存。
  */
 object Thumbnails {
 
     /** 缓存目录前缀。改解码策略时改这个版本号即可整体失效。 */
-    private const val CACHE_VERSION = "v1"
+    private const val CACHE_VERSION = "v2"
+
+    /** 缩略图缓存编码质量（WebP lossy）。 */
+    const val CACHE_QUALITY = 80
+
+    private const val CACHE_EXTENSION = "webp"
 
     /**
      * 解码一个文件为缩略图。
@@ -78,8 +89,12 @@ object Thumbnails {
      * 放 `cacheDir` 而不是 `filesDir` —— 系统可以在空间紧张时清掉，
      * 这正是缓存的正确语义。
      */
-    fun cacheDir(baseCacheDir: File): File =
-        File(baseCacheDir, "thumbs-$CACHE_VERSION").apply { mkdirs() }
+    fun cacheDir(baseCacheDir: File): File {
+        val dir = File(baseCacheDir, "thumbs-$CACHE_VERSION").apply { mkdirs() }
+        // v1 是 PNG，与 v2 的 WebP 编码不兼容。缓存可随时重建，顺手清掉避免继续占空间。
+        File(baseCacheDir, "thumbs-v1").takeIf { it.exists() }?.deleteRecursively()
+        return dir
+    }
 
     /**
      * 缓存的缩略图文件。
@@ -89,6 +104,6 @@ object Thumbnails {
      */
     fun cacheFile(cacheDir: File, source: File, targetSize: Int): File {
         val key = "${source.absolutePath}|${source.lastModified()}|$targetSize"
-        return File(cacheDir, "${key.hashCode().toUInt().toString(16)}.png")
+        return File(cacheDir, "${key.hashCode().toUInt().toString(16)}.$CACHE_EXTENSION")
     }
 }

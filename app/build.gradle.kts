@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -11,7 +12,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.universalprogressions.nexus"
-        minSdk = 30
+    minSdk = 31
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
@@ -49,6 +50,25 @@ android {
         // 这个文件已经是紧凑的二进制，ZIP 对它的压缩收益也不大。
         noCompress += "db"
     }
+    packaging {
+        resources {
+            // OpenAPI 插件的 swagger-parser 依赖链带进了多个相同许可证文件。
+            pickFirsts += listOf(
+                "META-INF/ASL-2.0.txt",
+                "META-INF/LGPL-3.0.txt",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.md",
+                "META-INF/LICENSE.txt",
+                "META-INF/MANIFEST.MF",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.md",
+                "META-INF/NOTICE.txt",
+                "META-INF/DEPENDENCIES",
+                "draftv3/schema",
+                "draftv4/schema",
+            )
+        }
+    }
 }
 
 // 构建前确保预编译词表库是最新的。
@@ -75,11 +95,24 @@ dependencies {
     implementation(libs.sqldelight.ad)
     // OkHttp 客户端实例由 app 提供
     implementation(libs.okhttp)
+    // 仅本机 127.0.0.1 的只读手机 API（Companion 经 adb forward 访问）。
+    implementation(libs.ktor.server.core)
+    implementation(libs.ktor.server.cio)
+    implementation(libs.ktor.server.cors)
+    implementation(libs.ktor.server.content.negotiation)
+    implementation(libs.ktor.serialization.kotlinx.json)
+    implementation(libs.ktor.openapi)
+    implementation(libs.schema.kenerator.core)
+    implementation(libs.schema.kenerator.reflection)
+    implementation(libs.schema.kenerator.serialization)
+    implementation(libs.schema.kenerator.swagger)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.markdown.renderer)
+    implementation(libs.markdown.renderer.m3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
@@ -90,10 +123,20 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    // 内存 SQLite：让 LibraryViewModel 的测试跑真实 repository，而不是 fake 掉数据库逻辑
+    testImplementation(libs.sqldelight.sqlite.driver)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+configurations.all {
+    // swagger-parser 2.1.x 同时带旧 javax.validation:validation-api:1.1.0 与
+    // jakarta.validation-api:2.0.2（后者仍使用 javax.validation 包名），
+    // 两者包含完全相同的类。只保留 Jakarta 2.x 的实现。
+    exclude(group = "javax.validation", module = "validation-api")
 }

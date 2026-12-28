@@ -2,6 +2,7 @@ package io.github.universalprogressions.nexus.gallerydl
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanbooruUrlTest {
@@ -67,5 +68,72 @@ class DanbooruUrlTest {
         val ref = DanbooruUrl.parse("https://danbooru.donmai.us/post/show/5")!!
         assertEquals("https://danbooru.donmai.us/posts/5", ref.canonicalUrl)
         assertEquals("https://danbooru.donmai.us/posts/5.json", ref.apiUrl)
+    }
+
+    // ------------------------------------------------------------ pool
+
+    @Test
+    fun `parses pool url`() {
+        val ref = DanbooruUrl.parseAny("https://danbooru.donmai.us/pools/32863")
+        assertTrue("应是 pool 引用，实际：$ref", ref is DanbooruPoolRef)
+        assertEquals(32863L, (ref as DanbooruPoolRef).poolId)
+        assertEquals("https://danbooru.donmai.us/pools/32863.json", ref.apiUrl)
+    }
+
+    @Test
+    fun `parses pool show url and mirror`() {
+        val ref = DanbooruUrl.parseAny("https://safebooru.donmai.us/pool/show/42")
+        assertEquals(42L, (ref as DanbooruPoolRef).poolId)
+    }
+
+    @Test
+    fun `rejects pool without id`() {
+        assertNull(DanbooruUrl.parseAny("https://danbooru.donmai.us/pools"))
+        assertNull(DanbooruUrl.parseAny("https://danbooru.donmai.us/pools/abc"))
+    }
+
+    // ------------------------------------------------------------ 标签搜索
+
+    @Test
+    fun `parses tag search url`() {
+        val ref = DanbooruUrl.parseAny("https://danbooru.donmai.us/posts?tags=linear_71")
+        assertTrue("应是搜索引用，实际：$ref", ref is DanbooruSearchRef)
+        assertEquals("linear_71", (ref as DanbooruSearchRef).tags)
+    }
+
+    @Test
+    fun `decodes plus space and percent encoding`() {
+        assertEquals(
+            "linear_71 solo",
+            (DanbooruUrl.parseAny("https://danbooru.donmai.us/posts?tags=linear_71+solo")
+                as DanbooruSearchRef).tags,
+        )
+        assertEquals(
+            "linear_71 solo -comic",
+            (DanbooruUrl.parseAny("https://danbooru.donmai.us/posts?tags=linear_71%20solo%20-comic")
+                as DanbooruSearchRef).tags,
+        )
+    }
+
+    @Test
+    fun `ignores other query params on search`() {
+        val ref = DanbooruUrl.parseAny(
+            "https://danbooru.donmai.us/posts?page=2&tags=linear_71&z=1",
+        )
+        assertEquals("linear_71", (ref as DanbooruSearchRef).tags)
+    }
+
+    @Test
+    fun `rejects search without tags`() {
+        assertNull(DanbooruUrl.parseAny("https://danbooru.donmai.us/posts"))
+        assertNull(DanbooruUrl.parseAny("https://danbooru.donmai.us/posts?page=2"))
+        assertNull(DanbooruUrl.parseAny("https://danbooru.donmai.us/posts?tags="))
+        assertNull(DanbooruUrl.parseAny("https://danbooru.donmai.us/posts?tags=%20"))
+    }
+
+    @Test
+    fun `legacy parse still only accepts posts`() {
+        assertNull(DanbooruUrl.parse("https://danbooru.donmai.us/pools/1"))
+        assertNull(DanbooruUrl.parse("https://danbooru.donmai.us/posts?tags=linear_71"))
     }
 }

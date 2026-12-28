@@ -2,7 +2,6 @@ package io.github.universalprogressions.nexus.library
 
 import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.model.Id
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
 import org.junit.Assert.assertEquals
@@ -151,7 +150,6 @@ class NeighbourWorkTest {
             createdAt = 0L,
             memberCount = 1,
             coverPath = "/x/$seed.jpg",
-            ownership = Ownership.Managed,
             layout = WorkLayout.Flat,
         )
     }

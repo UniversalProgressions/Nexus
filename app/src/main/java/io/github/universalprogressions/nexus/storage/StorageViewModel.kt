@@ -4,14 +4,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.gallerydl.DanbooruClient
 import io.github.universalprogressions.nexus.importer.StaleRecordCleaner
+import io.github.universalprogressions.nexus.importflow.DanbooruPostDownloader
+import io.github.universalprogressions.nexus.importer.DanbooruMetadataBackfill
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryPath
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
 import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
 import io.github.universalprogressions.nexus.importer.layout.LibrarySidecar
 import io.github.universalprogressions.nexus.importer.layout.RecoveryProblem
-import io.github.universalprogressions.nexus.model.Ownership
+import io.github.universalprogressions.nexus.model.LocationKind
+import io.github.universalprogressions.nexus.model.Id
+import io.github.universalprogressions.nexus.permission.StoragePermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +25,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private const val STORAGE_PERMISSION_ERROR =
+    "无法读取库根目录：没有「所有文件访问」权限。请在系统设置中允许 Nexus 访问所有文件。"
 
 /** 存储页的状态。 */
 data class StorageUiState(
@@ -34,10 +42,20 @@ data class StorageUiState(
 
     // ── 作品清单 ─────────────────────────────────────────
     val works: List<WorkSummary> = emptyList(),
-    /** 处于「就地」状态、可以整理的。 */
+    /** 仍有成员文件落在外部（非 Nexus 可删）位置的遗留作品。 */
     val organizable: List<WorkSummary> = emptyList(),
-    /** 已托管的。 */
-    val managed: List<WorkSummary> = emptyList(),
+    /** 成员文件的全部位置都由 Nexus 管理的作品数（按 location.kind 计算）。 */
+    val managedWorkCount: Int = 0,
+    /** 没有任何 member location 的空壳/异常作品数。 */
+    val locationlessWorkCount: Int = 0,
+    /** 只有 work 骨架、成员文件还没下载的 Danbooru 作品。 */
+    val pendingDownloads: List<WorkSummary> = emptyList(),
+    /** 正在重试下载的 work；同一时间只做一条。 */
+    val downloadRetryingIds: Set<Id> = emptySet(),
+    /** 最近一次重试失败的原因，按 work id。 */
+    val downloadRetryErrors: Map<Id, String> = emptyMap(),
+    /** 重试成功后的提示；普通刷新会清除。 */
+    val downloadRetryMessage: String? = null,
 
     // ── 整理 ─────────────────────────────────────────────
     /** 正在整理的 work id（仅单个整理时）。 */
@@ -64,6 +82,16 @@ data class StorageUiState(
     val doctorReport: DoctorChecker.Report? = null,
     val doctorError: String? = null,
 
+    // ── Danbooru 元数据回填 ──────────────────────────────
+    val backfilling: Boolean = false,
+    /** 已处理 / 总数。 */
+    val backfillProgress: Pair<Int, Int>? = null,
+    /** 当前正在处理的作品标题。 */
+    val backfillCurrent: String? = null,
+    /** 上一次回填结果；非 null 时界面弹报告。 */
+    val backfillReport: BackfillReport? = null,
+    val backfillError: String? = null,
+
     // ── 无效记录 ──────────────────────────────────────────
     /** 正在盘点。 */
     val staleScanning: Boolean = false,
@@ -89,6 +117,55 @@ data class RecoveryReport(
     val elapsedMillis: Long,
 )
 
+/** 「回填 Danbooru 元数据」的结果。 */
+data class BackfillReport(
+    val updated: Int,
+    val total: Int,
+    val skipped: Int,
+    val failedCount: Int,
+    /** 最多展示前几条失败原因。 */
+    val failedSamples: List<String>,
+    val elapsedMillis: Long,
+)
+
+/** 存储页对作品文件位置的分类结果。 */
+internal data class LibraryStorageClassification(
+    /** 仍有文件位于非 Nexus 可删位置的遗留作品。 */
+    val externalWorks: List<WorkSummary>,
+    /** 所有成员 location 都由 Nexus 管理的作品数。 */
+    val managedWorkCount: Int,
+    /** 没有任何成员 location 的作品数（空壳或待诊断）。 */
+    val locationlessWorkCount: Int,
+    /** 空骨架的 Danbooru 作品：可按帖子 ID 重试下载。 */
+    val pendingDanbooruDownloads: List<WorkSummary>,
+)
+
+/**
+ * 用成员位置的真实 [LocationKind] 给库分类 —— 不读 Work 上的人工归属。
+ *
+ * 只要有一个位置是外部（非 Managed/Torrent），这个作品就需要整理/检查；
+ * 没有任何 location 的作品两边都不算，交给诊断卡处理。
+ */
+internal fun classifyLibraryStorage(
+    summaries: List<WorkSummary>,
+    locationKinds: Map<Id, Set<LocationKind>>,
+): LibraryStorageClassification {
+    val external = ArrayList<WorkSummary>()
+    val pendingDownloads = ArrayList<WorkSummary>()
+    var managedCount = 0
+    var locationlessCount = 0
+    for (summary in summaries) {
+        val kinds = locationKinds[summary.id].orEmpty()
+        if (kinds.any { !it.allowsFileDeletion }) external += summary
+        if (kinds.isNotEmpty() && kinds.all { it.allowsFileDeletion }) managedCount++
+        if (kinds.isEmpty()) locationlessCount++
+        if (summary.source?.site == LibraryPath.SITE_DANBOORU && summary.memberCount == 0L) {
+            pendingDownloads += summary
+        }
+    }
+    return LibraryStorageClassification(external, managedCount, locationlessCount, pendingDownloads)
+}
+
 /**
  * 存储管理。
  *
@@ -111,6 +188,12 @@ class StorageViewModel(
     private val staleCleaner: StaleRecordCleaner,
     /** 库根。由 `AppGraph.libraryRoot(context)` 给出。 */
     private val root: File,
+    /** 回填 Danbooru sidecar 的 raw/md5 与 asset.md5。 */
+    private val backfill: DanbooruMetadataBackfill,
+    /** 取重试所需的 Danbooru post 元数据。 */
+    private val danbooruClient: DanbooruClient,
+    /** 与普通导入/收藏同步共用的幂等单帖下载器。 */
+    private val postDownloader: DanbooruPostDownloader,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(StorageUiState(rootPath = root.absolutePath))
@@ -121,24 +204,117 @@ class StorageViewModel(
     }
 
     /** 重新读库根状态与作品清单。 */
-    fun refresh() {
+    fun refresh(clearDownloadRetryMessage: Boolean = true) {
         viewModelScope.launch {
-            _state.update { it.copy(loading = true) }
+            _state.update {
+                if (clearDownloadRetryMessage) {
+                    it.copy(loading = true, downloadRetryMessage = null)
+                } else {
+                    it.copy(loading = true)
+                }
+            }
 
-            val rootResult = LibraryRoot.ensure(root)
+            // File.listFiles() 在部分 ROM 的未授权状态仍可能返回非 null/空数组，
+            // 不能拿它当权限判断；这里必须问 Android 的 All Files Access 状态。
+            val hasAllFilesAccess = StoragePermission.isGranted()
+            val rootResult = if (hasAllFilesAccess) LibraryRoot.ensure(root) else null
 
-            val summaries = withContext(Dispatchers.IO) { database.works.summaries() }
+            val (summaries, locationKinds) = withContext(Dispatchers.IO) {
+                database.works.summaries() to database.works.locationKindsByWork()
+            }
+            val classification = classifyLibraryStorage(summaries, locationKinds)
 
             _state.update {
                 it.copy(
                     loading = false,
-                    rootReady = rootResult.ok && LibraryRoot.looksLikeRoot(root),
-                    rootError = rootResult.errors.firstOrNull(),
+                    rootReady = hasAllFilesAccess &&
+                        rootResult?.ok == true &&
+                        LibraryRoot.looksLikeRoot(root),
+                    rootError = if (hasAllFilesAccess) {
+                        rootResult?.errors?.firstOrNull()
+                    } else {
+                        STORAGE_PERMISSION_ERROR
+                    },
                     works = summaries,
-                    organizable = summaries.filter { s -> s.ownership == Ownership.Original },
-                    managed = summaries.filter { s -> s.ownership == Ownership.Managed },
+                    organizable = classification.externalWorks,
+                    managedWorkCount = classification.managedWorkCount,
+                    locationlessWorkCount = classification.locationlessWorkCount,
+                    pendingDownloads = classification.pendingDanbooruDownloads,
                 )
             }
+        }
+    }
+
+    // ------------------------------------------------------------ 待下载重试
+
+    /**
+     * 重试一个只有骨架的 Danbooru 作品。
+     *
+     * 空 work 是持久的 pending 标记：重启/被杀/队列清空后都能再发现。
+     * 重试按 source_post 重新取元数据，复用幂等下载器；成功后它按
+     * source_site + source_post 找到原 work 并挂上成员。
+     */
+    fun retryPendingDownload(workId: Id) {
+        val current = _state.value
+        if (current.downloadRetryingIds.isNotEmpty()) return
+        val summary = current.pendingDownloads.firstOrNull { it.id == workId } ?: return
+        val postId = summary.source?.post?.toLongOrNull()
+        if (summary.source?.site != LibraryPath.SITE_DANBOORU || postId == null) {
+            _state.update {
+                it.copy(
+                    downloadRetryErrors = it.downloadRetryErrors +
+                        (workId to "没有可用的 Danbooru post id"),
+                )
+            }
+            return
+        }
+
+        _state.update {
+            it.copy(
+                downloadRetryingIds = it.downloadRetryingIds + workId,
+                downloadRetryErrors = it.downloadRetryErrors - workId,
+                downloadRetryMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            val result = runCatching {
+                val post = danbooruClient.fetchPost(
+                    postId = postId,
+                    siteRoot = DanbooruClient.DEFAULT_SITE_ROOT,
+                )
+                postDownloader.download(post, DanbooruClient.DEFAULT_SITE_ROOT)
+            }
+            result.fold(
+                onSuccess = { failure ->
+                    if (failure == null) {
+                        _state.update {
+                            it.copy(
+                                downloadRetryingIds = it.downloadRetryingIds - workId,
+                                downloadRetryMessage =
+                                    "已重新下载：${summary.title}（post $postId）",
+                            )
+                        }
+                        refresh(clearDownloadRetryMessage = false)
+                    } else {
+                        _state.update {
+                            it.copy(
+                                downloadRetryingIds = it.downloadRetryingIds - workId,
+                                downloadRetryErrors = it.downloadRetryErrors + (workId to failure),
+                            )
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(
+                            downloadRetryingIds = it.downloadRetryingIds - workId,
+                            downloadRetryErrors = it.downloadRetryErrors + (
+                                workId to "请求失败：${error.message ?: error.javaClass.simpleName}"
+                            ),
+                        )
+                    }
+                },
+            )
         }
     }
 
@@ -244,7 +420,7 @@ class StorageViewModel(
                 }
 
         is LibraryOrganizer.Result.AlreadyManaged ->
-            "这个作品已经在托管中"
+            "这个作品的成员文件已经在 Nexus 布局下"
 
         is LibraryOrganizer.Result.PartiallyWritten -> {
             val failures = result.result.failures
@@ -299,6 +475,10 @@ class StorageViewModel(
      */
     fun recover() {
         if (_state.value.recovering) return
+        if (!StoragePermission.isGranted()) {
+            _state.update { it.copy(rootReady = false, rootError = STORAGE_PERMISSION_ERROR) }
+            return
+        }
 
         viewModelScope.launch {
             _state.update {
@@ -341,8 +521,78 @@ class StorageViewModel(
         _state.update { it.copy(recoveryReport = null) }
     }
 
+    /**
+     * 回填 Danbooru 元数据：
+     * - 重新拉每个 post 的原始 JSON → sidecar 的 `raw` / `md5`；
+     * - 把 md5 写进 `asset` 表。
+     *
+     * 已经回填过的作品会跳过，所以中途退出后可以再点一次继续。
+     * 网络请求由 [DanbooruClient] 节流（1 req/s），1000 个作品约 17–20 分钟。
+     */
+    fun backfillMetadata() {
+        if (_state.value.backfilling) return
+
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    backfilling = true,
+                    backfillProgress = 0 to 0,
+                    backfillCurrent = null,
+                    backfillReport = null,
+                    backfillError = null,
+                )
+            }
+
+            val result = runCatching {
+                backfill.run { p ->
+                    _state.update {
+                        it.copy(
+                            backfillProgress = p.done to p.total,
+                            backfillCurrent = p.current.takeIf { title -> title.isNotBlank() },
+                        )
+                    }
+                }
+            }
+
+            result.fold(
+                onSuccess = { r ->
+                    _state.update {
+                        it.copy(
+                            backfilling = false,
+                            backfillProgress = null,
+                            backfillCurrent = null,
+                            backfillReport = BackfillReport(
+                                updated = r.updated,
+                                total = r.total,
+                                skipped = r.skipped,
+                                failedCount = r.failed.size,
+                                failedSamples = r.failed.take(10),
+                                elapsedMillis = r.elapsedMillis,
+                            ),
+                        )
+                    }
+                    refresh()
+                },
+                onFailure = { e ->
+                    _state.update {
+                        it.copy(
+                            backfilling = false,
+                            backfillProgress = null,
+                            backfillCurrent = null,
+                            backfillError = e.message ?: e.javaClass.simpleName,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun dismissBackfillReport() {
+        _state.update { it.copy(backfillReport = null, backfillError = null) }
+    }
+
     private fun describe(problem: RecoveryProblem): String = when (problem) {
-        is RecoveryProblem.RootMissing -> "库根不存在：${problem.path}"
+        is RecoveryProblem.RootMissing -> "库根不存在或无法读取：${problem.path}"
         is RecoveryProblem.UnreadableSidecar -> "sidecar 无法解析：${problem.path}"
         is RecoveryProblem.WorkWithoutFiles -> "作品的文件都不在了：${problem.path}"
         is RecoveryProblem.MissingMember -> "缺少文件：${problem.path}"

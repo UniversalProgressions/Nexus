@@ -4,7 +4,7 @@ import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.model.Id
 
 /**
- * 在库列表里导航 —— **work 之间的翻页**（`docs/ui.md`「work 之间翻页」）。
+ * 在库卡片里导航 —— **work 之间的翻页**（`docs/ui.md`「work 之间翻页」）。
  *
  * ## 为什么单独抽出来
  *
@@ -17,8 +17,9 @@ import io.github.universalprogressions.nexus.model.Id
  * ## 顺序
  *
  * 就是**传进来的列表顺序**，也就是用户在屏幕上看到的顺序。
- * 调用方通常传 `state.works`（**筛选后的**列表），
- * 因此翻页发生在筛选结果内 —— 这符合「我在浏览现在这一屏」的心智。
+ * 调用方传 `state.cards` 的根 work（筛选并排序后的卡片列表），
+ * 因此翻页发生在当前屏幕顺序内 —— 系列内部成员不走这里，由 Danbooru
+ * 关系树序列负责（见 [DanbooruTreeOrder]）。
  */
 object WorkNavigation {
 
@@ -64,4 +65,35 @@ object WorkNavigation {
     /** 是否有上一个。 */
     fun hasPrevious(works: List<WorkSummary>, current: Id): Boolean =
         neighbour(works, current, -1) != null
+
+    /**
+     * 按库卡片顺序找相邻卡片：当前 work 可以是某张系列卡的任一成员。
+     *
+     * 关系树序列走到根/末尾后，用它接上库里的上一张/下一张卡片。
+     * 系列卡只算一个位置，返回的是相邻卡片的根 work。
+     */
+    fun neighbourCard(
+        cards: List<LibraryCard>,
+        currentWork: Id,
+        step: Int,
+    ): LibraryCard? {
+        if (step == 0) return null
+        val index = cards.indexOfFirst { card ->
+            card.members.any { it.id == currentWork }
+        }
+        if (index < 0) return null
+        return cards.getOrNull(index + step)
+    }
+
+    /** 当前 work 所属卡片在库里的位置（1-based）；系列取它所在卡的位置。 */
+    fun cardPosition(
+        cards: List<LibraryCard>,
+        currentWork: Id,
+    ): Pair<Int, Int>? {
+        val index = cards.indexOfFirst { card ->
+            card.members.any { it.id == currentWork }
+        }
+        if (index < 0) return null
+        return (index + 1) to cards.size
+    }
 }

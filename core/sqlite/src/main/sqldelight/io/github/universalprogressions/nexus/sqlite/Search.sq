@@ -37,8 +37,19 @@ LIMIT :limit;
 
 -- ------------------------------------------------------------------ work 搜索
 --
--- 目前只做「单个标签筛选」与「名称包含」两种。多标签 AND 已经
--- 在 asset 上验证过，但 UI 还没做到那一步。
+-- work 级搜索。下面的 1/2/3 标签固定 arity 查询保留给其它调用方；
+-- UI 的多标签 AND 现在走 selectAcceptedWorkTaggings + 内存求交，支持任意数量。
+
+/**
+ * 全部已审核通过的 work 标签关系。
+ *
+ * 多标签 AND 不再写死 arity：先查这张关系表，再在内存里对 N 个标签求交集。
+ * 库规模目前是几十到几百个 work，这个量级比动态拼 SQL 简单也更稳。
+ */
+selectAcceptedWorkTaggings:
+SELECT target_id, tag_id
+FROM tagging
+WHERE target_kind = 'work' AND review = 'accepted';
 
 /** 带指定标签的 work。 */
 selectWorksWithTag:
@@ -108,3 +119,54 @@ countUsedTags:
 SELECT COUNT(DISTINCT tg.tag_id) FROM tagging AS tg
 WHERE tg.target_kind = 'work'
   AND tg.review = 'accepted';
+
+-- 经验证通过的 work 标签使用数。Phone API 的自动补全按“本库有多少个 work 用它”排序。
+-- 训练集导出目前只支持 Danbooru，nhentai 等其他来源不进入标签补全/计数。
+selectUsedTagUsage:
+SELECT t.id, t.name, t.category, COUNT(DISTINCT tg.target_id) AS work_count
+FROM tagging AS tg
+JOIN tag AS t ON t.id = tg.tag_id
+JOIN work AS w ON w.id = tg.target_id
+WHERE tg.target_kind = 'work'
+  AND tg.review = 'accepted'
+  AND w.source_site = 'danbooru'
+GROUP BY t.id, t.name, t.category
+ORDER BY work_count DESC, t.name;
+
+-- Phone API 计数/导出预览用：未遗忘的图片型 asset 与 work 的关系。
+-- 同一个 asset 可能在一个 work 里担任多个 role，调用方按 asset_id 去重。
+selectWorkImageAssets:
+SELECT
+    wa.work_id,
+    wa.asset_id,
+    wa.role,
+    a.content_hash,
+    a.byte_size,
+    (SELECT COUNT(*) FROM asset_location AS loc
+     WHERE loc.asset_id = a.id AND loc.is_missing = 0) AS available_locations
+FROM work_asset AS wa
+JOIN asset AS a ON a.id = wa.asset_id
+WHERE a.media_kind = 'image'
+  AND a.forgotten_at IS NULL
+ORDER BY wa.work_id, wa.asset_id, wa.role;
+
+-- Phone API 动图检测用：取图片 asset 的已有位置路径（INNER JOIN 保证 path 非空）。
+-- 每个 asset 的第一条（is_primary DESC, is_missing ASC）用于读文件头检测 APNG/动画 WebP。
+selectWorkImageAssetLocations:
+SELECT wa.work_id, wa.asset_id, l.path
+FROM work_asset AS wa
+JOIN asset AS a ON a.id = wa.asset_id
+JOIN asset_location AS l ON l.asset_id = a.id
+WHERE a.media_kind = 'image'
+  AND a.forgotten_at IS NULL
+ORDER BY wa.work_id, wa.asset_id, l.is_primary DESC, l.is_missing ASC, l.path;
+
+-- Phone API：每个 work 的非图片媒体类型（video / archive / audio 等）。
+-- 这些作品下载成功、但当前静态图片 LoRA 训练不支持，UI 需要如实标明而不是当作缺图。
+selectWorkNonImageAssetKinds:
+SELECT DISTINCT wa.work_id, a.media_kind
+FROM work_asset AS wa
+JOIN asset AS a ON a.id = wa.asset_id
+WHERE a.media_kind != 'image'
+  AND a.forgotten_at IS NULL
+ORDER BY wa.work_id, a.media_kind;

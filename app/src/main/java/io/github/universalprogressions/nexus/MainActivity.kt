@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.universalprogressions.nexus.collect.CollectUrl
 import io.github.universalprogressions.nexus.ui.theme.NexusTheme
+import io.github.universalprogressions.nexus.account.DanbooruAccountStore
 
 /**
  * 唯一的 Activity。
@@ -36,6 +37,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Restore the encrypted Danbooru credential cache before any ViewModel
+        // builds its HTTP client. Nothing is sent to the network here.
+        DanbooruAccountStore.initialize(applicationContext)
 
         // 冷启动时读一次
         pendingLaunch = readLaunchIntent(intent)

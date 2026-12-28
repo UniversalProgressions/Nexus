@@ -1,9 +1,12 @@
 package io.github.universalprogressions.nexus.library
 
 import android.graphics.Bitmap
+import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
 
 /**
  * 视频的**静态封面**：取第一帧。
@@ -35,10 +38,30 @@ object VideoFrames {
      *
      * 失败返回 null（文件损坏、编解码器不支持等）—— 调用方按"没有封面"处理。
      */
-    fun firstFrame(file: File, maxDimension: Int = 1024): Bitmap? = runCatching {
+    fun firstFrame(file: File, maxDimension: Int = 1024): Bitmap? {
+        // 正常文件直接交给系统解码器。只有解析失败时才检查 ctts flags；
+        // 这种异常很少见，不值得让每个视频都先读一遍 box。
+        val direct = runCatching { extract(file, maxDimension, null) }.getOrNull()
+        if (direct != null) return direct
+
+        val patches = Mp4CttsFlags.flagOffsets(file)
+        if (patches.isEmpty()) return null
+        return runCatching { extract(file, maxDimension, patches) }.getOrNull()
+    }
+
+    private fun extract(
+        file: File,
+        maxDimension: Int,
+        cttsFlagPatches: LongArray?,
+    ): Bitmap? {
+        val patchedSource = cttsFlagPatches?.let { PatchedMediaDataSource(file, it) }
         val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(file.absolutePath)
+        return try {
+            if (patchedSource == null) {
+                retriever.setDataSource(file.absolutePath)
+            } else {
+                retriever.setDataSource(patchedSource)
+            }
 
             val width = retriever
                 .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
@@ -62,6 +85,36 @@ object VideoFrames {
             }
         } finally {
             runCatching { retriever.release() }
+            runCatching { patchedSource?.close() }
         }
-    }.getOrNull()
+    }
+
+    /**
+     * 读取原文件的字节，只在内存里把几个 ctts flags 字节改成 0。
+     * 不改库里的文件（改文件会破坏它的 sha256），也不复制整份视频。
+     */
+    private class PatchedMediaDataSource(
+        file: File,
+        private val zeroOffsets: LongArray,
+    ) : MediaDataSource() {
+        private val channel = FileInputStream(file).channel
+
+        override fun getSize(): Long = channel.size()
+
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if (size == 0) return 0
+            val n = channel.read(ByteBuffer.wrap(buffer, offset, size), position)
+            if (n > 0) {
+                zeroOffsets.forEach { patch ->
+                    val relative = patch - position
+                    if (relative in 0 until n) buffer[offset + relative.toInt()] = 0
+                }
+            }
+            return n
+        }
+
+        override fun close() {
+            channel.close()
+        }
+    }
 }

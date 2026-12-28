@@ -27,11 +27,13 @@
 - 理由：就地索引、用户可见、卸载不丢文件；快照策略被明确放弃（见 ADR-AND-017）。
 - 状态：已定（2026-10-31）
 
-## ADR-AND-005 minSdk 30
+## ADR-AND-005 minSdk 31（原 30）
 
-- 决定：minSdk 30（Android 11）；target/compile 最新。
-- 理由：`MANAGE_EXTERNAL_STORAGE` 从 30 开始；避免 Android 10 及以下的 legacy 存储分支。
-- 状态：已定（2026-10-31）
+- 决定：minSdk 31（Android 12）；target/compile 最新。
+- 理由：平台 AVIF 解码需要 API 31（Danbooru 已有 AVIF 原图）；同时
+  `MANAGE_EXTERNAL_STORAGE` 门槛已满足，仍只需一条存储路径。
+- 状态：已定（2026-10-31，2026-12-20 修订为 31）。AVIF 走平台 `ImageDecoder`，
+  不再保留 Android 11 / API 30 兼容分支。
 
 ## ADR-AND-006 包名
 
@@ -262,13 +264,13 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
   现有库由 `SchemaGuard` 检测结构变化后重建。
 - 附带修正：`WorkDeleter` 判断「目录里有外来文件」时未把 `.nexus.json` 算入自有文件，
   导致托管作品永远删不掉。现按 `sidecarPath` 计入。
-- 状态：已定（2026-11-01）
+- 状态：**已被 ADR-AND-036（2026-12-28）取代**：`Ownership` 已退役，`WorkLayout` 仍保留。
 
 ## ADR-AND-026 导入不托管，用户显式「整理」才进布局
 
 - 决定：用户手动指认 + 提交来源 URL → 拉元数据 → 就地索引（original，sidecar 只在 DB）。用户在应用里点「整理」才 copy-first 写入 managed 布局；目标冲突报错不覆盖；可撤销回原位。
 - 理由：尊重用户文件原位置；避免误导入后难以反悔；「可恢复」的保证只针对已托管的文件，代价可控。
-- 状态：已定（2026-11-01）
+- 状态：**部分废弃（2026-12-28）**：当前 nhentai 本地导入成功后自动 organize、Danbooru 下载直接写 Nexus 布局；仅历史外部位置仍走显式整理。见 ADR-AND-036。
 
 ## ADR-AND-027 真实路径 + 全文件权限；目录只含 ID，文件名原样
 
@@ -338,16 +340,31 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
 代价：「一棵树」在库里不是单一实体，而是若干 work 加边。
 要看整棵树就遍历 `work_edge`，**不能假设「一个 work 就是一个系列」**。
 
-## ADR-AND-031 查看器：上下翻页切换 siblings
+## ADR-AND-031 查看器：Danbooru 关系树按 DFS 先序左右切换
 
-- 决定：Danbooru 的 parent/child 树在查看器里用**两个正交手势轴**表达：
-  - **左右滑** → 翻页（parent → child，**有先后顺序**）；
-  - **上下滑** → 切换当前 post 的 **siblings**（同一 `parent_id`，**并列**）。
-- 理由：Danbooru 的关系本身就是两个维度（纵向有序、横向无序），
-  手势方向与之对应最直观，且不用弹小图列表打断阅读。
-- 约束：**无 siblings 时不露出手势**（否则滑了没反应会让人困惑）。
-  不做 RTL；不做双页并排。
-- 状态：已定（2026-11-01）
+- 原决定（2026-11-01，已被本条修订）：左右滑翻 parent→child，上下滑切同一 parent 下的
+  siblings；理由是把关系的两个维度映射到两个手势轴。
+- 修订（2026-12-19，已实现）：
+  - Danbooru 的 parent/child **没有用户可定义的顺序**；网站关系栏展示的是父在前、
+    children 按上传顺序（post ID 升序），而且只展示直接关系。
+  - Nexus 查看器使用一条确定的本地序列：从当前 work 沿父链找到**本地根**，
+    children 按 Danbooru post ID 升序，整棵树 **DFS 先序**（先父、再依次完整走每个子树）。
+  - 左右滑 = 沿这条序列切上一个 / 下一个 post；走到整棵树的根/末尾后继续向外滑，
+    按库卡片顺序切到上一张 / 下一张卡片（系列卡内部算一个位置），没有相邻卡片才停住、
+    不循环。切到上一张卡片时从它的末尾开始（系列最后一个成员 / 多页作品最后一页），
+    切到下一张卡片时从根 / 第一页开始；工具栏显示「树 i / n」。非 Danbooru work 或
+    孤立 work 仍按库卡片顺序，不显示树标记。
+  - 原「上下滑切换 siblings」取消：siblings 已作为 children 出现在水平序列中，
+    不再引入第二个手势维度。
+  - 只遍历本地已有 work：缺失祖先时以本地最上面的节点为根；缺失子节点不补网络请求。
+- 实现补记（2026-12-19）：work 间切换的入场动画方向由导航动作显式传入
+  （下一个从右、上一个从左），**不再比较 `workPosition` 数值**——库卡片位置和
+  关系树位置不可比，从单 work 进入系列时从库位置跳到「树 1/n」会误判方向。
+- 理由：网站自身只给直接关系，同一父下的 children 有上传顺序；DFS 让「父在子前」
+  与子树连续性同时成立，适合连续左右翻看。`gallerydl.md` §12 的「parent/child
+  无自定义顺序」仍然成立，这里定义的是本地展示顺序。
+- 约束：不做 RTL；不做双页并排；节点上限不做额外限制（导入时已经是整棵树/整组）。
+- 状态：已定（2026-12-19 修订，已实现）
 
 ## ADR-AND-032 许可证改为 AGPL-3.0-or-later
 
@@ -389,3 +406,100 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
   - 现有 \LibraryPath.Pixiv\ 的平铺布局在高产画师下会撞 FUSE 大目录问题，
     实现前必须先定新布局（见规格 §5）。
 - 状态：已定（2026-12-06），待实现
+
+## ADR-AND-034 库页面：Danbooru 关系树是虚拟系列卡片
+
+- 决定：
+  - 本地 `work_edge` 连通的 Danbooru work 组成一棵树；库页面**一棵树一张卡**。
+    卡片标题和封面取**当前本地根 work**（最接近根、有本地父链尽头的那个 post）。
+  - 根本身没有封面时，按 DFS 先序找第一个有封面的成员作为兜底；补全缺失 parent
+    并重新导入后，树重新推导，根与封面跟着换成新的真正根，不固定使用旧封面。
+  - 点系列卡进入**系列详情页**，按 DFS 先序列出全部成员；点成员进入查看器。
+    只有一个 work 的树按原逻辑直接进查看器/作品详情，不经过空的系列详情。
+  - 有筛选时：系列只要任一成员命中就保留整张卡；卡片记录命中数量，系列详情
+    仍展示全部成员并高亮命中的 work。
+  - 删除：系列详情里可以删单张、多选删几张，也可以删整个系列；库页面多选
+    选中系列卡等同于选整个系列。复用现有批量删除的预演/确认/可选删文件流程。
+    删除后重新推导树：删中间节点可能让一棵树拆成多棵，根和封面随之变化。
+  - 虚拟系列不是 Work/Collection：不写 DB、不占用 work 身份；它只是由
+    `work + work_edge` 实时推导的展示分组。
+- 理由：用户需要从一张卡进入整棵树，而不是在库里看到散落的多个版本；
+  真实 work 仍保持「一个 post 一个 work」，否则导入、恢复、去重和删除都会混淆。
+- 代价：筛选、排序、多选删除都要从 work 级升到卡片级；根变化时卡片 key 变化，
+  滚动位置/LazyGrid 状态可能重建，这是可接受的。
+- 状态：已定（2026-12-19，已实现）
+
+## ADR-AND-036 退役 Work.ownership；文件安全由 location.kind 决定
+
+- 决定：
+  - 删除 `Work.ownership` 与 `Ownership` 枚举；`WorkLayout` 保留，仍决定删除时删成员文件还是删目录。
+  - 文件位置的 `LocationKind` 是唯一安全依据：`Managed`/`Torrent` 允许默认删除文件；`Original` 外部文件默认只删 DB（旧 `includeFiles` 二次确认入口仅作历史兼容）。`WorkDeleter` 汇总成员 asset 的 location.kind，全部可删才按 WorkLayout 生成删文件计划。
+  - `LibraryOrganizer` 的 `AlreadyManaged` 判断看成员位置是否全是可删的 location，不再看 ownership；导入/恢复流程不再写 ownership。
+  - 旧 SQLite 的 `work.ownership` 列保留为兼容列，应用不读不写；不新增删列迁移。
+  - 存储页移除“已托管”逐行列表，改为顶部汇总（作品数/文件数/在 Nexus 布局下的数量），只列仍需处理的外部位置遗留；“无 location”的异常单独计数并提示一致性检查。
+- 理由：
+  - 新下载与本地导入都已落入 Nexus 布局并写 sidecar；原 `Ownership` 与 `AssetLocation.kind` 重复且漂移。2026-12-28 真机只读核对：`ownership=managed` 只有 6 个 nhentai，`original=4727` 全是 Danbooru，但 5036 个 location 全是 Managed；按旧标记“已托管”只显示 6 个、并错误列出 4727 个“可以整理”。
+  - 文件级位置种类比 Work 级人工标记更贴近事实；也避免“整理”对已经位于哈希分桶布局的 4727 个 Danbooru 作品重复搬运。
+  - 正常作品不需要用户逐行查看；存储页保留汇总与诊断入口即可。
+- 代价：旧 DB 的 ownership 列暂时留着（无害冗余）；如果以后确认不再需要，可单独做删列迁移。修改了 `WorkDeleter` 语义测试为 LocationKind × WorkLayout，并新增 `LibraryStorageClassificationTest`。
+- 状态：已定（2026-12-28，已实现）
+
+## ADR-AND-035 库搜索与排序
+
+- 决定：
+  - 搜索浮层采用**草稿 + 应用**：标题和标签只在浮层内暂存，点「应用」才提交
+    一次筛选；取消/返回丢弃草稿。标签选择不再点一个就查一次库。
+  - 多标签筛选保持 AND，并支持**任意数量**标签（不再写死 1/2/3 个；原实现
+    超过 3 个会静默忽略后面的标签）。
+  - 排序提供两组模式，每组都支持正反方向：
+    - **添加时间**（我们的导入时间；系列取最近一次有新成员导入的时间，默认新→旧）；
+    - **Danbooru post ID**（系列取**根 post ID**；非 Danbooru work 排在有 ID 的后面）。
+  - 排序在筛选、聚合成卡片之后应用；结果稳定（同键用卡片 key 兜底）。
+- 理由：我们的导入顺序与 Danbooru 站点上传顺序是两件事——后来导入的旧 post
+  ID 可以更小；父贴也可以比子贴新。必须让用户显式选择，不能用一个字段假装两者等价。
+- 代价：`Danbooru post ID` 排序只对 Danbooru 来源有意义；nhentai/手动 work 没有
+  这个键，只能固定排在后面。添加时间目前依赖 `work.created_at`，同批导入会有相同
+  时间，暂不引入手动排序字段。
+- 状态：已定（2026-12-19，已实现）
+
+## ADR-AND-037 空 Danbooru work 是持久的「待下载」状态
+
+- 背景：收藏同步/普通导入会先写 work 树再逐个下载。11955188 的 `work` 存在
+  但 0 成员，媒体/sidecar 都没落盘；收藏 meta 的 `pendingPostIds=[11955188]` 仍在，
+  但普通下载队列为空，界面没有重试入口。所有 112 个 mp4 都有配对 sidecar，
+  无孤儿媒体/临时文件，因此不是“媒体写完但 JSON 失败”。
+- 决定：把 `source.site == "danbooru" && memberCount == 0` 的 `WorkSummary` 当作
+  可重试的未完成下载；存储页顶部汇总下显示「待下载的作品（N）」卡片，逐项显示
+  post ID、重试按钮、重试失败原因。重试按 `source_post` 取 post 元数据，
+  复用 `DanbooruPostDownloader.download()`；成功后 `DanbooruPostImporter` 按
+  source 挂回原 work。空 work 本身就是持久 pending 标记，不依赖内存队列。
+- 理由：覆盖收藏同步、普通导入、写盘失败、进程被杀等所有“树写了、文件没下载”的
+  情况；不需要新增表/队列文件，进程重启后自动重新发现。下载器幂等（hash 路径、
+  sidecar 重写、按 source 找已有 work），重试安全。
+- 验证：2026-12-28 真机点「重试下载」后 11955188 的 mp4（13,189,231 字节）与
+  sidecar 落盘，work 增加 1 个 video 成员、md5 匹配，空作品数 0、文件数 5036→5037。
+- 状态：已定（2026-12-28，已实现；`LibraryStorageClassificationTest` 覆盖分类）
+
+## ADR-AND-038 多来源画廊：共享目录、多来源元数据、来源内资产身份
+
+- 决定：
+  - e-hentai 与 nhentai 都支持，互补而非二选一；e-hentai 可作图像来源、nhentai
+    可作元数据/标签来源，也支持 nhentai 直接下载。
+  - 一个物理 Work 独占一个来源中立目录 `/Nexus/gallery/<workId>/`（e-hentai 与
+    nhentai 共用）；Danbooru 的 `danbooru/<sha 分桶>/` 不变。
+  - 一个 Work 可有 0..N 条 `work_source(site, source_kind, source_id, url, metadata_json…)`；
+    同一远程对象唯一归属一个 Work。增加另一来源元数据不移动/不替换文件。
+  - **不做 edition/upgrade**；图片只保留实际下载的一套。
+  - `asset` 加 `file_source_site`，唯一键改为 `(file_source_site, content_hash)`；
+    跨来源不比较哈希/感知哈希/标题等，不复用 Asset；只做来源内去重。
+  - `work_asset` 加显式 `position`，顺序不再依赖文件名。
+  - `work_source_tag` 保存每个来源的原始/映射标签；`tagging` 继续做有效搜索标签
+    （来源都保留；默认搜索取并集，手工优先）。来源筛选从 `work_source` 聚合。
+  - 现有 nhentai 目录与 source 字段按 [spec/multi-source-gallery.md](spec/multi-source-gallery.md)
+    §7 迁移；施工前保留旧列作为兼容。
+- 理由：e-hentai/nhentai 的元数据和图像可以互补，同一作品不应因知道第二个来源就
+  变成两个 Work；目录不应表达唯一来源。跨来源去重会产生逻辑歧义，且各站 API 是否
+  提供可靠哈希不确定，所以只做来源内去重。
+- 代价：数据库与导入/扫描/恢复/删除/搜索/UI 均受影响；必须一次迁移（新 `.sqm`），
+  其中 asset 索引重建、可能拆分的旧 asset、目录搬迁需要 dry-run 与回退。
+- 状态：**设计定稿，未实现**（2026-12-28；施工前备份提交）

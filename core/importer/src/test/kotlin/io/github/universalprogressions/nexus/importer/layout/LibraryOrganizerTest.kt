@@ -9,7 +9,6 @@ import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
@@ -34,7 +33,7 @@ import java.util.Properties
  * 1. 文件按 §3 的路径规则落到 Nexus 布局；
  * 2. sidecar 落盘；
  * 3. **源文件默认不删**；
- * 4. work 的 ownership / layout 被更新；
+ * 4. 成员 location 被更新为 Managed、layout 被更新；
  * 5. 目标已存在时**中止，不动任何东西**。
  */
 class LibraryOrganizerTest {
@@ -62,7 +61,6 @@ class LibraryOrganizerTest {
         val b = file(source, "2.jpg", "bbb")
 
         val workId = insertWork(
-            ownership = Ownership.Original,
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a, b),
@@ -105,7 +103,6 @@ class LibraryOrganizerTest {
         val source = tmp.newFolder("user")
         val a = file(source, "1.jpg", "aaa")
         val workId = insertWork(
-            ownership = Ownership.Original,
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a),
@@ -119,7 +116,10 @@ class LibraryOrganizerTest {
         )
 
         val work = database.works.findById(workId)!!
-        assertEquals(Ownership.Managed, work.ownership)
+        assertEquals(
+            setOf(LocationKind.Managed),
+            database.works.locationKindsByWork()[workId],
+        )
         assertEquals(WorkLayout.Folder, work.layout)
         assertEquals(
             File(root, "nhentai/000/1").absolutePath,
@@ -133,7 +133,6 @@ class LibraryOrganizerTest {
         val source = tmp.newFolder("user")
         val a = file(source, "1.jpg", "aaa")
         val workId = insertWork(
-            ownership = Ownership.Original,
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a),
@@ -163,58 +162,16 @@ class LibraryOrganizerTest {
         )
     }
 
-    @Test
-    fun `old managed copy is not marked missing while the file still exists`() = runTest {
-        val source = tmp.newFolder("bucket")
-        val a = file(source, "abc.jpg", "aaa")
-
-        // 已经在托管布局里、但位置是“历史错误”的那种：
-        // 整理器兜底曾经把 danbooru 作品放进 pixiv/unknown。
-        //
-        // 注意 ownership 仍是 Original —— 已经 managed 的作品 organize 会直接
-        // 返回 AlreadyManaged，不会走到位置迁移。这里要复现的是
-        // 「danbooru 导入的 location 是 Managed，但 work 还没整理」的状态。
-        val workId = insertWork(
-            ownership = Ownership.Original,
-            layout = WorkLayout.Flat,
-            folderPath = source.absolutePath,
-            files = listOf(a),
-            locationKind = LocationKind.Managed,
-        )
-
-        val root = tmp.newFolder("Nexus")
-        organizer.organize(
-            workId = workId,
-            root = root,
-            style = LibraryOrganizer.Style(
-                site = "danbooru",
-                workId = "7424449",
-                kind = "artist_post",
-            ),
-        )
-
-        val assetId = database.works.members(workId).single().assetId
-        val locations = database.assets.locationsOf(assetId)
-
-        // copy-first 不删源：文件还在磁盘上，那就不能标 missing，
-        // 否则一致性检查会一直报一个并不存在的坏数据。
-        val old = locations.first { it.path == a.absolutePath }
-        assertFalse("源文件还在，不能标 missing", old.isMissing)
-
-        // 新位置必须是 primary，否则 work 的成员路径还会解析到旧那份。
-        val primary = locations.single { it.isPrimary }
-        assertTrue("primary 应该是新位置：${'$'}{primary.path}", primary.path != a.absolutePath)
-    }
     // ------------------------------------------------------------ 幂等 / 冲突
     @Test
     fun `already managed work is a no-op`() = runTest {
         val source = tmp.newFolder("user")
         val a = file(source, "1.jpg", "aaa")
         val workId = insertWork(
-            ownership = Ownership.Managed,
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a),
+            locationKind = LocationKind.Managed,
         )
 
         val root = tmp.newFolder("Nexus")
@@ -234,7 +191,6 @@ class LibraryOrganizerTest {
         val source = tmp.newFolder("user")
         val a = file(source, "1.jpg", "aaa")
         val workId = insertWork(
-            ownership = Ownership.Original,
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a),
@@ -255,8 +211,9 @@ class LibraryOrganizerTest {
             result,
         )
 
-        // DB 没动
-        assertEquals(Ownership.Original, database.works.findById(workId)!!.ownership)
+        // DB 没动：location 仍是外部位置
+        val kinds = database.works.locationKindsByWork()[workId]
+        assertEquals(setOf(LocationKind.Original), kinds)
         // 源还在
         assertTrue(a.exists())
     }
@@ -268,7 +225,6 @@ class LibraryOrganizerTest {
         val source = tmp.newFolder("user")
         val a = file(source, "__artist_danbooru_123.jpg", "aaa")
         val workId = insertWork(
-            ownership = Ownership.Original,
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a),
@@ -304,7 +260,6 @@ class LibraryOrganizerTest {
         val a = file(source, "__a_123.jpg", "aaa")
         val b = file(source, "__b_456.jpg", "bbb")
         val workId = insertWork(
-            ownership = Ownership.Original,
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a, b),
@@ -344,7 +299,6 @@ class LibraryOrganizerTest {
                 title = "empty",
                 kind = WorkKind.Sequence,
                 createdAt = 1L,
-                ownership = Ownership.Original,
                 layout = WorkLayout.Folder,
             ),
         )
@@ -380,7 +334,6 @@ class LibraryOrganizerTest {
         File(dir, name).apply { writeText(content) }
 
     private fun insertWork(
-        ownership: Ownership,
         layout: WorkLayout,
         folderPath: String?,
         files: List<File>,
@@ -393,7 +346,6 @@ class LibraryOrganizerTest {
                 title = "t",
                 kind = WorkKind.Sequence,
                 createdAt = 1L,
-                ownership = ownership,
                 layout = layout,
                 folderPath = folderPath,
             ),

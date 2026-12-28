@@ -88,3 +88,36 @@ manifest 内容：version、device、created_at、assets（hash/size/mime/paths�
 - 删除源后归档仍可恢复；
 - 备份中断可续传；
 - 恢复后 doctor 无严重问题。
+
+## 11. 收藏/描述导出（v1，2026-12-20）
+
+- 文件：`Nexus/backups/favorites-<UTC时间>.json`，UTF-8 JSON；
+- 顶层：`format: "nexus-favorites-backup"`、`schema: 1`、`exportedAt`、`favorites` 数组；
+- 每个 favorite：`meta`（与 `favorites/<uuid>/meta.json` 相同的查询、标题、keywords、
+  keywordCategories、时间、sync 游标/pendingPostIds）+ `note`（`note.md` 的完整 Markdown 原文）；
+- **不包含**媒体文件、Danbooru 登录/API key、库数据库；
+- 恢复：只补缺失的收藏 UUID，不覆盖已有收藏；重新生成 `meta.json` + `note.md`；
+- 备份文件固定放在库根 `backups/`，收藏页提供导出和从该目录选择恢复的入口。
+  MIUI 文件选择器不列出 JSON，因此 v1 不走系统 OpenDocument 选文件。
+
+## 12. 完整媒体库 USB 备份 v1（companion，2026-12-20 已实现）
+
+- 入口：`nexus-companion/backup_library.py`（纯标准库 CLI，PC 端通过 ADB 拉取）；
+- Android 端 `android:allowBackup="false"`；不备份 App 私有目录/SQLite/登录凭据；
+- 备份来源：手机库根（默认 `/storage/emulated/0/Nexus`，可 `--source`）；除
+  `.nexus-staging/` 外整根文件都进入 manifest；
+- 存储：
+  - `objects/<sha256>`：内容寻址的对象池；
+  - `snapshots/<UTC时间>/manifest.json`：每次备份的完整文件列表（相对路径、sha256、
+    size、mtime_ns、createdAt、sourceRoot）；manifest 必须包含 `.nomedia`。
+- 传输：
+  - 首次（无旧 manifest）或变化很多时：一次 `adb pull` 整树到临时目录；
+  - 通常增量：通过设备 `find -printf` 的 NUL 输出列文件，比较 manifest 的 path/size/mtime，
+    只对新增/变化的文件逐文件 `adb pull`；删除的文件只从新 manifest 消失，旧快照不动。
+  - `.nomedia` 缺失时拒绝备份；临时文件/未完成的快照不会成为可见快照。
+- 保留策略：
+  - `--mode archive`（默认）：保留旧快照和旧对象，可恢复历史；
+  - `--mode mirror`：新 manifest 提交成功后删除旧快照并回收无引用对象。
+- 恢复：`restore` 读取指定 manifest，把对象复制到 PC 空目录并校验 SHA-256，恢复目录含
+  `.nomedia`；当前只写本地目录，不自动推回手机。
+- 不加密；`.nomedia` 仅防图库扫描。不能与同步下载并发写入时仍建议先停止同步再备份。

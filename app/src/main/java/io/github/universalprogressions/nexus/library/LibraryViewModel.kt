@@ -7,6 +7,7 @@ import io.github.universalprogressions.nexus.database.WorkMember
 import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.importer.WorkDeleter
 import io.github.universalprogressions.nexus.importer.WorkMemberDeleter
+import io.github.universalprogressions.nexus.importer.WorkTagBackfill
 import io.github.universalprogressions.nexus.model.Id
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,8 +30,24 @@ data class LibraryUiState(
      * 空列表 = 不按标签筛。
      */
     val tagFilters: List<String> = emptyList(),
-    /** 筛选后的结果，界面直接用它。 */
-    val works: List<WorkSummary> = emptyList(),
+    /**
+     * 当前筛选的数据来源 key（`source?.site`，无来源用 [MANUAL_SOURCE_FILTER]）。
+     *
+     * 空集合 = 不按来源筛；多选之间是 **OR**（例如 Danbooru + nhentai = 并集），
+     * 与标题/标签筛选整体是 AND。
+     */
+    val sourceFilters: Set<String> = emptySet(),
+    /** 当前库里实际出现过的来源选项（从 allWorks 动态推导，含 work 数）。 */
+    val sourceOptions: List<LibrarySourceOption> = emptyList(),
+    /**
+     * 全部库卡片（未筛选）。Danbooru 一棵关系树是一张卡，其他 work 各一张卡。
+     * 供系列详情/删除查找成员使用，界面网格用 [cards]。
+     */
+    val allCards: List<LibraryCard> = emptyList(),
+    /** 筛选并排序后的结果，界面直接用它。 */
+    val cards: List<LibraryCard> = emptyList(),
+    /** 当前排序方式。 */
+    val sort: LibrarySort = LibrarySort.ADDED_NEWEST,
     /**
      * 库里**实际用到**的标签种类数（不是词表大小）。
      *
@@ -144,6 +161,29 @@ class LibraryViewModel(
     private val _detail = MutableStateFlow(WorkDetailUiState())
     val detail: StateFlow<WorkDetailUiState> = _detail.asStateFlow()
 
+    /**
+     * 查看器当前的关系树序列（DFS 先序）。
+     *
+     * 没有关系或只有自己时也只是单元素列表，查看器按 size > 1 判断后仍用库顺序。
+     * 每次 [openWork] 重新计算 —— 关系补全/删除后不需要手动失效，下一次打开就是新树。
+     */
+    private val _viewerSequence = MutableStateFlow<List<Id>?>(null)
+    val viewerSequence: StateFlow<List<Id>?> = _viewerSequence.asStateFlow()
+
+    /** 递增的请求号，防止慢的旧 openWork 覆盖用户刚打开的新 work。 */
+    private var openWorkRequest = 0
+
+    /** 当前确认框对应的待删 work。选中的可能是系列卡，删除时已展开成成员 work。 */
+    private var pendingDeleteIds: List<Id> = emptyList()
+
+    /**
+     * 打开作品时补全词表缺失的标签（来源标签）。
+     *
+     * 早期导入会把词表里没有的标签丢掉；external_ref 里还留着原始 sidecar，
+     * 所以能在打开时离线补——见 [WorkTagBackfill]。
+     */
+    private val tagBackfill by lazy { WorkTagBackfill(database) }
+
     init {
         reload()
     }
@@ -155,22 +195,29 @@ class LibraryViewModel(
 
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    // 一次读齐：作品列表 + 标签种类数（顶栏要显示）。
-                    database.works.summaries() to
-                        database.db.searchQueries.countUsedTags().executeAsOne()
+                    // 一次读齐：作品列表 + 全部父子边 + 标签种类数（顶栏要显示）。
+                    // 卡片分组（虚拟系列）完全从 work + work_edge 推导，不落库。
+                    val works = database.works.summaries()
+                    Triple(
+                        works,
+                        LibraryCards.build(works, database.works.allEdges()),
+                        database.db.searchQueries.countUsedTags().executeAsOne(),
+                    )
                 }
             }
 
             outcome.fold(
-                onSuccess = { (works, tagCount) ->
+                onSuccess = { (works, allCards, tagCount) ->
                     _state.update { current ->
-                        current.copy(
+                        val updated = current.copy(
                             loading = false,
                             allWorks = works,
+                            allCards = allCards,
+                            sourceOptions = librarySourceOptions(works),
                             tagCount = tagCount,
-                            works = applyFilters(works, current.query, current.tagFilters),
                             error = null,
                         )
+                        updated.copy(cards = viewCards(updated))
                     }
                 },
                 onFailure = { e ->
@@ -227,7 +274,7 @@ class LibraryViewModel(
     fun selectAll() {
         _state.update { current ->
             if (!current.selecting) return@update current
-            current.copy(selected = current.works.map { it.id }.toSet())
+            current.copy(selected = current.cards.map { it.key }.toSet())
         }
     }
 
@@ -235,6 +282,13 @@ class LibraryViewModel(
     fun clearSelection() {
         _state.update { it.copy(selected = emptySet()) }
     }
+
+    /** 把选中的库卡片展开成实际要删的 work（系列卡 = 全部成员）。 */
+    private fun selectedWorkIds(state: LibraryUiState): List<Id> =
+        state.selected.flatMap { key ->
+            state.allCards.firstOrNull { it.key == key }?.members?.map { it.id }
+                ?: listOf(key)
+        }.distinct()
 
     /**
      * 批量删除选中的 work。
@@ -252,16 +306,25 @@ class LibraryViewModel(
         val state = _state.value
         if (state.deleting || state.selected.isEmpty()) return
 
-        // ── 第一阶段：预演，弹确认框 ────────────────────────
-        //
-        // 删除不可逆，必须先让用户看到「会删什么」。
-        // 批量时更甚：用户可能没意识到某个目录里还放着别的东西。
-        //
+        requestDelete(selectedWorkIds(state))
+    }
+
+    /**
+     * 请求删除一组 work（系列详情里的单张/多选，或库页面选中的卡片展开后的 work）。
+     *
+     * 第一阶段只算预演，弹确认框；不删任何东西。默认动作永远是「只从库中移除」。
+     */
+    fun requestDelete(workIds: List<Id>) {
+        val state = _state.value
+        if (state.deleting || workIds.isEmpty()) return
+        val ids = workIds.distinct()
+        pendingDeleteIds = ids
+
         // 注意这里 **不删文件**：默认动作永远是「只从库中移除」。
         viewModelScope.launch {
             val preview = buildPreview(
-                ids = state.selected.toList(),
-                works = state.works,
+                ids = ids,
+                works = _state.value.allWorks,
                 includeFiles = false,
             )
             _state.update { it.copy(pendingBatchDelete = preview) }
@@ -270,6 +333,7 @@ class LibraryViewModel(
 
     /** 用户取消批量删除。 */
     fun cancelBatchDelete() {
+        pendingDeleteIds = emptyList()
         _state.update { it.copy(pendingBatchDelete = null) }
     }
 
@@ -281,12 +345,12 @@ class LibraryViewModel(
      */
     fun prepareFileDelete() {
         val state = _state.value
-        if (state.deleting || state.selected.isEmpty()) return
+        if (state.deleting || pendingDeleteIds.isEmpty()) return
 
         viewModelScope.launch {
             val preview = buildPreview(
-                ids = state.selected.toList(),
-                works = state.works,
+                ids = pendingDeleteIds,
+                works = _state.value.allWorks,
                 includeFiles = true,
             )
             // 一个都删不了就别弹第二次确认了，空对话框只会让人困惑。
@@ -297,6 +361,7 @@ class LibraryViewModel(
 
     /** 用户取消「删除文件」。 */
     fun cancelFileDelete() {
+        pendingDeleteIds = emptyList()
         _state.update { it.copy(pendingFileDelete = null) }
     }
 
@@ -347,7 +412,8 @@ class LibraryViewModel(
      */
     fun confirmBatchDelete(includeFiles: Boolean = false) {
         val state = _state.value
-        if (state.deleting || state.selected.isEmpty()) return
+        if (state.deleting || pendingDeleteIds.isEmpty()) return
+        val ids = pendingDeleteIds
 
         viewModelScope.launch {
             _state.update {
@@ -358,8 +424,7 @@ class LibraryViewModel(
                 )
             }
 
-            val ids = state.selected.toList()
-            val titles = state.works.associate { it.id to it.title }
+            val titles = state.allWorks.associate { it.id to it.title }
 
             var deleted = 0
             var filesDeleted = 0
@@ -416,6 +481,7 @@ class LibraryViewModel(
                     ),
                 )
             }
+            pendingDeleteIds = emptyList()
             reload()
         }
     }
@@ -440,20 +506,52 @@ class LibraryViewModel(
     /** 按标题关键词筛选（本地筛，数据量小）。 */
     fun onQueryChange(query: String) {
         _state.update { current ->
-            current.copy(
-                query = query,
-                works = applyFilters(current.allWorks, query, current.tagFilters),
-            )
+            val next = current.copy(query = query)
+            next.copy(cards = viewCards(next))
         }
     }
 
     /** 设置标签筛选（AND）。传空列表取消。 */
     fun setTagFilters(tagNames: List<String>) {
         _state.update { current ->
-            current.copy(
-                tagFilters = tagNames,
-                works = applyFilters(current.allWorks, current.query, tagNames),
+            val next = current.copy(tagFilters = tagNames)
+            next.copy(cards = viewCards(next))
+        }
+    }
+
+    /** 设置来源筛选；空集合取消。来源之间是 OR。 */
+    fun setSourceFilters(sourceKeys: Set<String>) {
+        _state.update { current ->
+            val next = current.copy(sourceFilters = sourceKeys)
+            next.copy(cards = viewCards(next))
+        }
+    }
+
+    /**
+     * 一次应用整组搜索条件（搜索浮层的「应用」按钮）。
+     *
+     * 标题和标签一起提交、只触发一次筛选；不再每点一个标签就查一次库。
+     */
+    fun applySearch(
+        query: String,
+        tagNames: List<String>,
+        sourceFilters: Set<String> = emptySet(),
+    ) {
+        _state.update { current ->
+            val next = current.copy(
+                query = query.trim(),
+                tagFilters = tagNames.distinct(),
+                sourceFilters = sourceFilters,
             )
+            next.copy(cards = viewCards(next))
+        }
+    }
+
+    /** 切换库页面排序方式。 */
+    fun setSort(sort: LibrarySort) {
+        _state.update { current ->
+            val next = current.copy(sort = sort)
+            next.copy(cards = viewCards(next))
         }
     }
 
@@ -475,6 +573,7 @@ class LibraryViewModel(
         works: List<WorkSummary>,
         query: String,
         tagFilters: List<String>,
+        sourceFilters: Set<String>,
     ): List<WorkSummary> {
         var result = works
 
@@ -491,7 +590,35 @@ class LibraryViewModel(
             result = result.filter { it.id in ids }
         }
 
+        if (sourceFilters.isNotEmpty()) {
+            // 多选来源是并集（OR）；标题/标签条件在上面已经过滤，整体是 AND。
+            result = result.filter { librarySourceKey(it) in sourceFilters }
+        }
+
         return result
+    }
+
+    /**
+     * 从完整的卡片列表算出当前可见的卡片：
+     * 先按 work 级筛选得到命中集合，再保留有成员命中的系列并在卡片上记下命中的成员，
+     * 最后按 [LibraryUiState.sort] 排序。
+     */
+    private fun viewCards(state: LibraryUiState): List<LibraryCard> {
+        val filterActive = state.query.isNotBlank() ||
+            state.tagFilters.isNotEmpty() ||
+            state.sourceFilters.isNotEmpty()
+        val matchingIds = if (filterActive) {
+            applyFilters(state.allWorks, state.query, state.tagFilters, state.sourceFilters)
+                .mapTo(hashSetOf()) { it.id }
+        } else {
+            emptySet()
+        }
+        return LibraryCards.view(
+            cards = state.allCards,
+            matchingWorkIds = matchingIds,
+            filterActive = filterActive,
+            sort = state.sort,
+        )
     }
 
     // ------------------------------------------------------------------ 扫描
@@ -605,31 +732,50 @@ class LibraryViewModel(
         }
     }
     fun openWork(id: Id, keepMessage: Boolean = false) {
+        val request = ++openWorkRequest
         viewModelScope.launch {
             val previousMessage = if (keepMessage) _detail.value.refreshMessage else null
             _detail.value = WorkDetailUiState(loading = true, refreshMessage = previousMessage)
 
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    val summary = database.works.summaries().firstOrNull { it.id == id }
+                    val summaries = database.works.summaries()
+                    val summary = summaries.firstOrNull { it.id == id }
+                    // 打开时顺手补全历史导入丢掉的标签（只写缺失项）。
+                    if (summary != null) {
+                        runCatching { tagBackfill.backfill(id) }
+                    }
                     val members = database.works.members(id)
                     val tags = database.works.tags(id)
                         .map { (name, category) -> name to category.wireName }
-                    Triple(summary, members, tags)
-                }
-            }
-
-            outcome.fold(
-                onSuccess = { (summary, members, tags) ->
-                    _detail.value = WorkDetailUiState(
-                        loading = false,
+                    OpenWorkData(
                         summary = summary,
                         members = members,
                         tags = tags,
-                        error = if (summary == null) "这个作品已不存在" else null,
+                        sequence = DanbooruTreeOrder.sequence(
+                            current = id,
+                            works = summaries,
+                            edges = database.works.allEdges(),
+                        ),
+                    )
+                }
+            }
+
+            // 用户已经在慢请求期间点了别的 work：这次结果作废。
+            if (request != openWorkRequest) return@launch
+
+            outcome.fold(
+                onSuccess = { data ->
+                    _detail.value = WorkDetailUiState(
+                        loading = false,
+                        summary = data.summary,
+                        members = data.members,
+                        tags = data.tags,
+                        error = if (data.summary == null) "这个作品已不存在" else null,
                         // 重读数据不应冲掉刷新提示
                         refreshMessage = previousMessage,
                     )
+                    _viewerSequence.value = data.sequence
                 },
                 onFailure = { e ->
                     val detail = e.message?.takeIf { it.isNotBlank() }
@@ -639,36 +785,22 @@ class LibraryViewModel(
                         loading = false,
                         error = "读取详情失败：${e.javaClass.simpleName}\n$detail",
                     )
+                    _viewerSequence.value = null
                 },
             )
         }
     }
+
+    private data class OpenWorkData(
+        val summary: WorkSummary?,
+        val members: List<WorkMember>,
+        val tags: List<Pair<String, String>>,
+        val sequence: List<Id>?,
+    )
 
     /** 关闭详情，回到列表。 */
     fun closeWork() {
         _detail.value = WorkDetailUiState()
     }
 
-    /**
-     * 按**库列表顺序**找当前 work 的相邻 work。
-     *
-     * 返回 `null` 表示已经是边界（到头了）——**不循环**。
-     *
-     * ## 为什么用 `state.works` 而不是重新查库
-     *
-     * `state.works` 是**当前筛选后的列表**，也是用户在屏幕上看到的顺序。
-     * 重新查全表会得到不同的顺序（忽略筛选），与用户看到的不一致。
-     *
-     * 实现见 [WorkNavigation.neighbour]（纯函数，可单测）。
-     */
-    fun neighbourWork(id: Id, step: Int): WorkSummary? =
-        WorkNavigation.neighbour(_state.value.works, id, step)
-
-    /**
-     * 当前 work 在库列表里的位置，展示为 `(第几个, 共几个)`（1-based）。
-     *
-     * 不在列表里（或被筛掉）时返回 null。
-     */
-    fun workPosition(id: Id): Pair<Int, Int>? =
-        WorkNavigation.position(_state.value.works, id)
 }

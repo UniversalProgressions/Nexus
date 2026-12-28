@@ -5,7 +5,6 @@ import io.github.universalprogressions.nexus.gallerydl.DanbooruPostDto
 import io.github.universalprogressions.nexus.gallerydl.DanbooruTree
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
@@ -73,7 +72,6 @@ class DanbooruTreeImporter(
                             kind = WorkKind.Standalone,
                             createdAt = now,
                             source = WorkSource(site = SITE, post = post.id.toString()),
-                            ownership = Ownership.Original,
                             // 一张图一个 work，没有「目录」概念。
                             // 落盘时按 hash 分桶（storage-layout.md §3.2.1），
                             // 那是 asset/location 层面的事，与 work.layout 无关。

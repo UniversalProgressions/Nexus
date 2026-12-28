@@ -2,6 +2,12 @@
 
 > 状态：v1 · 2026-10-31 · 按需实现，非全量移植
 > 相关：[data-model.md](data-model.md) · [tagging.md](tagging.md) · [gallerydl.md](gallerydl.md)
+>
+> 2026-12-28 设计变更（未施工）：nhentai 后续既可是元数据来源，也支持**直接下载**；
+> e-hentai/nhentai 共用 `/Nexus/gallery/<workId>/` 与多来源 `work_source`，
+> 跨来源不做自动匹配/去重。目标设计见
+> [multi-source-gallery.md](multi-source-gallery.md)（ADR-AND-038）。下文 §1
+> “不做下载”描述的是当前 v1 实现，保留作现状记录。
 
 ## 0. ⚠️ 上游用的是已下线的 v1 API
 

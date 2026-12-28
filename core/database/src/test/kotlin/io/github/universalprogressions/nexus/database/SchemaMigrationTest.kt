@@ -49,9 +49,29 @@ class SchemaMigrationTest {
 
         assertEquals(NexusDb.Schema.version, version)
         assertTrue(
-            "schema 版本应 >= 2（已有一个 1.sqm），实际 ${NexusDb.Schema.version}",
-            NexusDb.Schema.version >= 2L,
+            "schema 版本应 >= 3（1.sqm + 2.sqm），实际 ${NexusDb.Schema.version}",
+            NexusDb.Schema.version >= 3L,
         )
+    }
+
+    @Test
+    fun `asset table has md5 column`() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
+
+        val columns = driver.executeQuery(
+            null,
+            "PRAGMA table_info(asset)",
+            { cursor ->
+                val names = mutableListOf<String>()
+                while (cursor.next().value) {
+                    names += cursor.getString(1).orEmpty()
+                }
+                QueryResult.Value(names)
+            },
+            0,
+        ).value
+
+        assertTrue("asset 应有 md5 列，实际：$columns", "md5" in columns)
     }
 
     @Test
@@ -96,7 +116,6 @@ class SchemaMigrationTest {
             created_at = 1L,
             source_site = null,
             source_post = null,
-            ownership = "managed",
             layout = "folder",
             folder_path = "/a/b",
             sidecar_path = "/a/b/.nexus.json",

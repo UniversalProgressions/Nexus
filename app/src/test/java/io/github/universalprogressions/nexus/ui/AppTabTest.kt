@@ -42,6 +42,7 @@ class AppTabTest {
         // 这两个是「从库里钻进去」的屏幕，不该高亮任何标签，
         // 也不该显示底部导航。
         assertNull(tabOf(Route.Detail("abc")))
+        assertNull(tabOf(Route.Series("abc")))
         assertNull(tabOf(Route.Viewer("abc", 0)))
     }
 

@@ -34,7 +34,7 @@ Nexus/                       ← Gradle 根（就是本仓库根）
    - Project：`Nexus`
    - Package：`io.github.universalprogressions.nexus`（与现有工程一致；命名空间可用，但**不要求有真实域名**）
    - Language：Kotlin
-   - Minimum SDK：**API 30（Android 11）**
+   - Minimum SDK：**API 31（Android 12）**
 2. 改成 multi-module：`app` + `core:*` + `feature:*` + `service` + `core:bt`。
 3. 加 `gradle/libs.versions.toml`，固定 AGP/Kotlin/Compose/Media3/SQLDelight 版本。
 4. 加 Go BT 构建任务：`GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -buildmode=pie -o core/bt/src/main/jniLibs/arm64-v8a/libnexus-bt.so ./cmd/nexus-bt`。

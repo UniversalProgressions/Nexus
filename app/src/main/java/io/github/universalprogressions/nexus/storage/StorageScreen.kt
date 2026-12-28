@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +56,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.overlay.OverlayViewModel
+import io.github.universalprogressions.nexus.permission.StoragePermission
+import io.github.universalprogressions.nexus.phoneapi.PhoneApiService
+import io.github.universalprogressions.nexus.phoneapi.PhoneApiState
+import io.github.universalprogressions.nexus.phoneapi.PHONE_API_PORT
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +81,17 @@ fun StorageScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
+    // 从系统设置授予「所有文件访问」后回到这里时，重新检查库根。
+    // 否则会继续显示进入本页时的旧状态，恢复按钮仍是禁用/旧的错误。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // 整理结果
     state.organizeMessage?.let { message ->
         AlertDialog(
@@ -90,6 +107,11 @@ fun StorageScreen(
     // 恢复报告
     state.recoveryReport?.let { report ->
         RecoveryReportDialog(report = report, onDismiss = vm::dismissRecoveryReport)
+    }
+
+    // 回填报告
+    state.backfillReport?.let { report ->
+        BackfillReportDialog(report = report, onDismiss = vm::dismissBackfillReport)
     }
 
     Scaffold(
@@ -114,9 +136,22 @@ fun StorageScreen(
             ) {
                 item { RootCard(state) }
 
+                item { LibrarySummaryCard(state) }
+
+                item { PendingDownloadsCard(state, onRetry = vm::retryPendingDownload) }
+
                 item { OverlayCard() }
 
+                item { PhoneApiCard() }
+
                 item { RecoverCard(state = state, onRecover = vm::recover) }
+
+                item {
+                    BackfillCard(
+                        state = state,
+                        onBackfill = vm::backfillMetadata,
+                    )
+                }
 
                 item { DoctorCard(state = state, onCheck = vm::runDoctor) }
 
@@ -165,19 +200,7 @@ fun StorageScreen(
                     }
                 }
 
-                if (state.managed.isNotEmpty()) {
-                    item {
-                        SectionHeader(
-                            title = "已托管",
-                            subtitle = "${state.managed.size} 个作品已在 Nexus 布局下，可以从 sidecar 恢复。",
-                        )
-                    }
-                    items(state.managed, key = { it.id.asUuidString() }) { work ->
-                        ManagedRow(work)
-                    }
-                }
-
-                if (state.organizable.isEmpty() && state.managed.isEmpty() && !state.loading) {
+                if (state.works.isEmpty() && !state.loading) {
                     item {
                         Text(
                             "库里还没有作品。先去「导入」添加一些。",
@@ -245,10 +268,51 @@ private fun OverlayCard() {
     }
 }
 
+/**
+ * 手机只读 API 的实验性开关。
+ *
+ * 只监听本机回环地址，供 Nexus Companion 通过 USB ADB 转发访问。
+ * 这个阶段只有 /v1/health 与 /openapi.json；后续补 tags、query、asset 接口。
+ */
+@Composable
+private fun PhoneApiCard() {
+    val context = LocalContext.current
+    val running by PhoneApiState.running.collectAsStateWithLifecycle()
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("电脑访问 API（实验）", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "仅监听本机 127.0.0.1:$PHONE_API_PORT，供 Nexus Companion 通过 USB ADB 只读查询库。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = if (running) "运行中" else "未启动",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.size(12.dp))
+            Switch(
+                checked = running,
+                onCheckedChange = { enabled ->
+                    if (enabled) PhoneApiService.start(context) else PhoneApiService.stop(context)
+                },
+            )
+        }
+    }
+}
+
 // ---------------------------------------------------------------- 库根
 
 @Composable
 private fun RootCard(state: StorageUiState) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -292,6 +356,14 @@ private fun RootCard(state: StorageUiState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            if (!state.rootReady && !StoragePermission.isGranted()) {
+                OutlinedButton(
+                    onClick = { StoragePermission.openSettings(context) },
+                ) {
+                    Text("打开「所有文件访问」权限设置")
+                }
+            }
         }
     }
 }
@@ -328,6 +400,95 @@ private fun RecoverCard(state: StorageUiState, onRecover: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun BackfillCard(state: StorageUiState, onBackfill: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("回填 Danbooru 元数据", style = MaterialTheme.typography.titleSmall)
+
+            Text(
+                text = "重新拉取每个 post 的原始 JSON，写入 sidecar 的 raw / md5，" +
+                    "并补上数据库的 md5 索引。约 1000 个作品，需要保持 App 打开；" +
+                    "已经回填过的会跳过，中断后可以再点继续。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            state.backfillError?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            if (state.backfilling) {
+                val p = state.backfillProgress
+                if (p != null && p.second > 0) {
+                    LinearProgressIndicator(
+                        progress = { p.first.toFloat() / p.second },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Text(
+                    text = buildString {
+                        if (p != null) append("${p.first} / ${p.second}")
+                        state.backfillCurrent?.let { append(" · $it") }
+                    }.ifBlank { "回填中…" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                )
+            } else {
+                OutlinedButton(
+                    onClick = onBackfill,
+                    enabled = state.rootReady && !state.recovering,
+                ) {
+                    Text("开始回填")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackfillReportDialog(report: BackfillReport, onDismiss: () -> Unit) {
+    val seconds = (report.elapsedMillis / 1000).coerceAtLeast(0)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("回填完成") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("更新 ${report.updated} / ${report.total} 个作品")
+                Text("跳过 ${report.skipped} 个（已是最新或没有成员）")
+                if (report.failedCount > 0) {
+                    Text(
+                        text = "失败 ${report.failedCount} 个",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    report.failedSamples.forEach { line ->
+                        Text(
+                            text = "· $line",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Text(
+                    text = "耗时 ${seconds / 60} 分 ${seconds % 60} 秒",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("知道了") }
+        },
+    )
 }
 
 @Composable
@@ -592,40 +753,161 @@ private fun SectionHeader(title: String, subtitle: String) {
     }
 }
 
+/**
+ * 库内容的首屏汇总。
+ *
+ * 不逐行渲染作品：正常作品不需要用户操作，列表变长只会占空间。
+ * 需要处理的遗留外部位置在上面的「可以整理」区域/其它诊断卡里出现。
+ */
 @Composable
-private fun ManagedRow(work: WorkSummary) {
+private fun LibrarySummaryCard(state: StorageUiState) {
+    if (state.works.isEmpty()) return
+    val totalFiles = state.works.sumOf { it.memberCount }
+    val allManaged = state.managedWorkCount == state.works.size
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
         ),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = work.title,
+                text = "库内容",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "${state.works.size} 个作品 · $totalFiles 个文件",
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = buildString {
-                    append(work.source?.label ?: "无来源")
-                    append(" · ")
-                    append("${work.memberCount} 个文件")
+                text = if (allManaged) {
+                    "全部位于 Nexus 布局下，可按路径 + sidecar 重建。"
+                } else {
+                    buildString {
+                        append("${state.managedWorkCount} 个作品在 Nexus 布局下。")
+                        if (state.organizable.isNotEmpty()) {
+                            append(" ${state.organizable.size} 个仍有外部位置，可在下方整理。")
+                        }
+                        if (state.pendingDownloads.isNotEmpty()) {
+                            append(" ${state.pendingDownloads.size} 个 Danbooru 作品等待下载，可在下方重试。")
+                        }
+                        val otherLocationless = state.locationlessWorkCount - state.pendingDownloads.size
+                        if (otherLocationless > 0) {
+                            append(" $otherLocationless 个没有可用文件位置，可运行下方一致性检查。")
+                        }
+                    }
                 },
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            work.folderPath?.let { path ->
-                Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+/**
+ * 只有 Danbooru work 骨架、没有任何成员文件的下载未完成项。
+ *
+ * 空作品本身是持久的 pending 标记；这里只列出需要处理的异常项，
+ * 不列出正常作品。重试复用幂等下载器，成功后写回原 work。
+ */
+@Composable
+private fun PendingDownloadsCard(
+    state: StorageUiState,
+    onRetry: (Id) -> Unit,
+) {
+    if (state.pendingDownloads.isEmpty() && state.downloadRetryMessage == null) return
+    val busy = state.downloadRetryingIds.isNotEmpty()
+    val pending = state.pendingDownloads.isNotEmpty()
+    val containerColor = if (pending) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val contentColor = if (pending) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = containerColor,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = if (state.pendingDownloads.isEmpty()) {
+                    "下载已完成"
+                } else {
+                    "待下载的作品（${state.pendingDownloads.size}）"
+                },
+                style = MaterialTheme.typography.titleMedium,
+                color = contentColor,
+            )
+            if (state.pendingDownloads.isNotEmpty()) {
                 Text(
-                    text = path,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    text = "这些 Danbooru 作品只有作品结构，成员文件还没下载。" +
+                        "重试会按帖子 ID 重新获取元数据并下载；成功后自动挂回原作品。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor,
                 )
+            }
+            state.downloadRetryMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            state.pendingDownloads.forEach { work ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    ) {
+                        Text(
+                            text = work.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = contentColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "danbooru · ${work.source?.post ?: "?"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor,
+                        )
+                        state.downloadRetryErrors[work.id]?.let { error ->
+                            Text(
+                                text = "重试失败：$error",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { onRetry(work.id) },
+                        enabled = !busy,
+                    ) {
+                        if (work.id in state.downloadRetryingIds) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(" 正在重试…")
+                        } else {
+                            Text("重试下载")
+                        }
+                    }
+                }
             }
         }
     }

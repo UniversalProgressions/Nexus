@@ -8,7 +8,6 @@ import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
@@ -55,7 +54,7 @@ class WorkMemberDeleterTest {
         val keep = file(dir, "01.jpg", "page one")
         val drop = file(dir, "02.jpg", "page two")
 
-        val workId = insertWork(Ownership.Managed, listOf(keep, drop))
+        val workId = insertWork(listOf(keep, drop))
         val dropAsset = assetIdOf(workId, drop)
 
         val result = deleter.delete(workId, dropAsset)
@@ -79,7 +78,7 @@ class WorkMemberDeleterTest {
 
         val dir = tmp.newFolder("nhentai", "2")
         val only = file(dir, "01.jpg", "page one")
-        val workId = insertWork(Ownership.Managed, listOf(only))
+        val workId = insertWork(listOf(only))
         val assetId = assetIdOf(workId, only)
 
         val result = deleter.delete(workId, assetId)
@@ -98,8 +97,8 @@ class WorkMemberDeleterTest {
         val shared = file(dir, "same.jpg", "same bytes")
 
         // 两个 work 用同一个 asset（同一份内容被两本引用）
-        val workA = insertWork(Ownership.Managed, listOf(shared))
-        val workB = insertWork(Ownership.Managed, listOf(shared), reuseAssetOf = workA)
+        val workA = insertWork(listOf(shared))
+        val workB = insertWork(listOf(shared), reuseAssetOf = workA)
         // 再给 A 补一页，这样删 A 里的共享页不会踩到"最后一张"
         val extra = file(dir, "extra.jpg", "different")
         attachFile(workA, extra)
@@ -122,7 +121,6 @@ class WorkMemberDeleterTest {
         }
 
     private fun insertWork(
-        ownership: Ownership,
         files: List<File>,
         reuseAssetOf: Id? = null,
     ): Id {
@@ -133,7 +131,6 @@ class WorkMemberDeleterTest {
                 title = "t",
                 kind = WorkKind.Sequence,
                 createdAt = 1L,
-                ownership = ownership,
                 layout = WorkLayout.Folder,
                 folderPath = files.first().parentFile?.absolutePath,
             ),

@@ -7,7 +7,6 @@ import io.github.universalprogressions.nexus.model.AssetLocation
 import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
@@ -53,7 +52,7 @@ class StaleRecordCleanerTest {
 
         // 两页都属于同一个 work：这样它们都不是孤儿，
         // 报告里只该出现「文件不存在」那一条。
-        val workId = insertWork(Ownership.Managed, listOf(present, vanished))
+        val workId = insertWork(listOf(present, vanished))
         val vanishedAsset = database.works.members(workId)
             .first { it.path == vanished.absolutePath }
             .assetId
@@ -80,7 +79,7 @@ class StaleRecordCleanerTest {
         val used = file(dir, "used.jpg", "aaa")
         val orphan = file(dir, "orphan.jpg", "bbb")
 
-        val workId = insertWork(Ownership.Managed, listOf(used))
+        val workId = insertWork(listOf(used))
         val orphanAsset = newAsset(orphan)
 
         val report = cleaner.inspect()
@@ -101,7 +100,7 @@ class StaleRecordCleanerTest {
 
         val dir = tmp.newFolder("lib")
         val a = file(dir, "a.jpg", "aaa")
-        insertWork(Ownership.Managed, listOf(a))
+        insertWork(listOf(a))
 
         val report = cleaner.inspect()
         assertTrue("一致时应该没有可清理的", report.isEmpty)
@@ -141,7 +140,7 @@ class StaleRecordCleanerTest {
         )
     }
 
-    private fun insertWork(ownership: Ownership, files: List<File>): io.github.universalprogressions.nexus.model.Id {
+    private fun insertWork(files: List<File>): io.github.universalprogressions.nexus.model.Id {
         val workId = IdFactory.random()
         database.works.insert(
             Work(
@@ -149,7 +148,6 @@ class StaleRecordCleanerTest {
                 title = "t",
                 kind = WorkKind.Sequence,
                 createdAt = 1L,
-                ownership = ownership,
                 layout = WorkLayout.Folder,
                 folderPath = files.first().parentFile?.absolutePath,
             ),

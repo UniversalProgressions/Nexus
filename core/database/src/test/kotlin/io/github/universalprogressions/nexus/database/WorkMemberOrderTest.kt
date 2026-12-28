@@ -6,7 +6,6 @@ import io.github.universalprogressions.nexus.model.AssetLocation
 import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkAssetRole
 import io.github.universalprogressions.nexus.model.WorkKind
@@ -125,7 +124,6 @@ class WorkMemberOrderTest {
                 title = "comic",
                 kind = WorkKind.Sequence,
                 createdAt = 1L,
-                ownership = Ownership.Managed,
                 layout = WorkLayout.Folder,
                 folderPath = folder,
             ),

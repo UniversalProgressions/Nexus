@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -19,26 +20,37 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.universalprogressions.nexus.collect.CollectScreen
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.favorites.FavoriteEditScreen
+import io.github.universalprogressions.nexus.favorites.FavoriteAuditEngine
+import io.github.universalprogressions.nexus.favorites.FavoritesScreen
+import io.github.universalprogressions.nexus.favorites.FavoritesViewModel
+import io.github.universalprogressions.nexus.favorites.favoriteLibraryFilter
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.DanbooruPostImporter
 import io.github.universalprogressions.nexus.importer.DanbooruTreeImporter
 import io.github.universalprogressions.nexus.importer.WorkMemberDeleter
 import io.github.universalprogressions.nexus.importer.StaleRecordCleaner
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
+import io.github.universalprogressions.nexus.importer.favorites.FavoriteStore
 import io.github.universalprogressions.nexus.importflow.DanbooruImportScreen
 import io.github.universalprogressions.nexus.importflow.DanbooruImportViewModel
+import io.github.universalprogressions.nexus.importflow.DanbooruPostDownloader
 import io.github.universalprogressions.nexus.importflow.ImportHomeScreen
+import io.github.universalprogressions.nexus.importflow.ImportQueueStore
 import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
 import io.github.universalprogressions.nexus.library.LibraryScreen
 import io.github.universalprogressions.nexus.library.LibraryViewModel
 import io.github.universalprogressions.nexus.library.PageViewerScreen
+import io.github.universalprogressions.nexus.library.SeriesDetailScreen
+import io.github.universalprogressions.nexus.library.ViewerNavigation
 import io.github.universalprogressions.nexus.library.WorkDetailScreen
 import io.github.universalprogressions.nexus.library.toMetadataUi
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.selfcheck.AndroidSelfCheckDriver
 import io.github.universalprogressions.nexus.selfcheck.FirstLaunchStore
 import io.github.universalprogressions.nexus.selfcheck.SelfCheckScreen
+import java.io.File
 import io.github.universalprogressions.nexus.selfcheck.SelfCheckViewModel
 import io.github.universalprogressions.nexus.storage.StorageScreen
 import io.github.universalprogressions.nexus.storage.StorageViewModel
@@ -83,6 +95,24 @@ fun NexusAppRoot(
         mutableStateOf(RouteStack.ROOT)
     }
 
+    /**
+     * 查看器切到相邻 work 时的入场方向：
+     * +1 = 下一个 work（从右滑入），-1 = 上一个 work（从左滑入），0 = 首次进入/返回。
+     * 方向只由导航动作决定，不再用「库卡片位置」和「关系树位置」比较。
+     */
+    var viewerEnterDirection by remember { mutableStateOf(0) }
+    LaunchedEffect(stack.current) {
+        // 离开查看器后清掉上一次的方向，避免从标签筛选库返回查看器时重播动画。
+        if (stack.current !is Route.Viewer) viewerEnterDirection = 0
+    }
+
+    // 按路由保存每一屏的 `rememberSaveable` 状态（列表滚动位置、搜索框开合…）。
+    //
+    // 不加这个，从作品返回库会**跳回列表顶部**：`when (current)` 只组合当前路由，
+    // 离开库时 `LibraryScreen` 整个被拆掉，它内部的 `LazyGridState` 也跟着丢了。
+    // 用 `SaveableStateHolder` 把状态挂在路由 key 上，回来时原样恢复。
+    val screenState = rememberSaveableStateHolder()
+
     // ── 处理启动意图 ────────────────────────────────────────
     //
     // 放在 selfCheck 之后：自检是前提，没通过之前什么也做不了。
@@ -112,6 +142,26 @@ fun NexusAppRoot(
         )
     }
 
+    val favoritesVm: FavoritesViewModel = viewModel {
+        val favoriteStore = FavoriteStore(AppGraph.libraryRoot(context))
+        val favoritesClient = AppGraph.danbooruClient()
+        FavoritesViewModel(
+            store = favoriteStore,
+            tagRepository = AppGraph.database(context).tags,
+            client = favoritesClient,
+            auditEngine = FavoriteAuditEngine(
+                store = favoriteStore,
+                client = favoritesClient,
+                postImporter = DanbooruPostImporter(
+                    database = AppGraph.database(context),
+                    deviceId = AppGraph.DEVICE_ID,
+                    rootId = AppGraph.ROOT_ID,
+                ),
+            ),
+            workRepository = AppGraph.database(context).works,
+        )
+    }
+
     // ── 导入任务（全局共享一份）────────────────────────────────
     //
     // 三处共用**同一个** VM：
@@ -133,6 +183,7 @@ fun NexusAppRoot(
                 rootId = AppGraph.ROOT_ID,
             ),
             root = AppGraph.libraryRoot(context),
+            queueStore = ImportQueueStore(File(context.filesDir, "import-queue.json")),
         )
     }
     val importQueue by danbooruVm.queue.collectAsStateWithLifecycle()
@@ -178,46 +229,91 @@ fun NexusAppRoot(
         AppBottomBar(current = currentTab, onSelect = onSelectTab, status = bottomStatus)
     }
 
+    // 从库卡片 / 系列成员 / 作品详情点击后的统一入口：
+    // 单图 work 直接进查看器；多页 work（如 nhentai）先看详情网格。
+    val openWorkFromLibrary: (WorkSummary) -> Unit = { work ->
+        libraryVm.openWork(work.id)
+        val showsSingleImage = work.memberCount == 1L && work.coverPath != null
+        if (showsSingleImage) {
+            viewerEnterDirection = 0
+            stack = stack.push(Route.Viewer(work.id.asUuidString(), page = 0))
+        } else {
+            stack = stack.push(Route.Detail(work.id.asUuidString()))
+        }
+    }
+
     when (val current = stack.current) {
-        is Route.Library -> LibraryRoute(
-            route = current,
-            libraryVm = libraryVm,
-            onOpenWork = { work ->
-                libraryVm.openWork(work.id)
-                // 只有一个成员且文件可用 → 直接进大图查看器。
-                //
-                // 判据是**成员数**，不是来源：Danbooru 单图、Pixiv 单页
-                // 都只有 1 张，先看网格纯属多余。而 nhentai 漫画有多页，
-                // 网格是有用的（能跳页），不该跳过。
-                //
-                // `coverPath != null` 是必要的附加条件：文件全丢时
-                // 成员数仍是 1，但直接进查看器只会看到一片空白，
-                // 不如留在详情页显示“文件不在了”。
-                val showsSingleImage = work.memberCount == 1L && work.coverPath != null
-                stack = if (showsSingleImage) {
-                    stack.push(Route.Viewer(work.id.asUuidString(), page = 0))
-                } else {
-                    stack.push(Route.Detail(work.id.asUuidString()))
+        is Route.Library -> screenState.SaveableStateProvider(current.encode()) {
+            LibraryRoute(
+                route = current,
+                libraryVm = libraryVm,
+                onOpenWork = openWorkFromLibrary,
+                onOpenSeries = { rootId ->
+                    stack = stack.push(Route.Series(rootId.asUuidString()))
+                },
+                onImport = { stack = stack.push(Route.Import) },
+                onOpenFavorites = { stack = stack.push(Route.Favorites) },
+                onSaveFavoriteQuery = { query ->
+                    stack = stack.push(Route.FavoriteEdit(id = null, presetQuery = query))
+                },
+                bottomBar = bottomBar,
+                onFiltersChanged = { tags, sources ->
+                    // 换筛选是横向移动，替换栈顶而不是入栈 ——
+                    // 否则用户要连按两次返回。
+                    stack = stack.replaceTop(
+                        current.copy(tagFilters = tags, sourceFilters = sources.sorted()),
+                    )
+                },
+                onOpenTag = { tag ->
+                    // 在库列表里点一个**已经筛选的**标签，把它从筛选里去掉
+                    // （或加上）。这样多选不用另开界面。
+                    val next = if (tag in current.tagFilters) {
+                        current.tagFilters - tag
+                    } else {
+                        current.tagFilters + tag
+                    }
+                    stack = stack.replaceTop(current.copy(tagFilters = next))
+                },
+                onOpenSource = { key ->
+                    val selected = current.sourceFilters.toSet()
+                    val next = if (key in selected) selected - key else selected + key
+                    stack = stack.replaceTop(current.copy(sourceFilters = next.sorted()))
+                },
+            )
+        }
+
+        Route.Favorites -> FavoritesScreen(
+            vm = favoritesVm,
+            onBack = { stack.pop()?.let { stack = it } },
+            onOpenFavorite = { id -> stack = stack.push(Route.FavoriteEdit(id)) },
+            onOpenLibrary = { query ->
+                val filter = favoriteLibraryFilter(query)
+                if (filter != null) {
+                    libraryVm.applySearch(
+                        query = "",
+                        tagNames = filter.tagFilters,
+                        sourceFilters = filter.sourceFilters.toSet(),
+                    )
+                    stack = stack.push(
+                        Route.Library(
+                            tagFilters = filter.tagFilters,
+                            sourceFilters = filter.sourceFilters,
+                        ),
+                    )
                 }
             },
-            onImport = { stack = stack.push(Route.Import) },
-            bottomBar = bottomBar,
-            onTagFiltersChanged = { tags ->
-                // 换筛选是横向移动，替换栈顶而不是入栈 ——
-                // 否则用户要连按两次返回。
-                stack = stack.replaceTop(Route.Library(tagFilters = tags))
-            },
-            onOpenTag = { tag ->
-                // 在库列表里点一个**已经筛选的**标签，把它从筛选里去掉
-                // （或加上）。这样多选不用另开界面。
-                val next = if (tag in current.tagFilters) {
-                    current.tagFilters - tag
-                } else {
-                    current.tagFilters + tag
-                }
-                stack = stack.replaceTop(Route.Library(tagFilters = next))
-            },
+            onCreate = { stack = stack.push(Route.FavoriteEdit(null)) },
         )
+
+        is Route.FavoriteEdit -> screenState.SaveableStateProvider(current.encode()) {
+            FavoriteEditScreen(
+                vm = favoritesVm,
+                recordId = current.id,
+                presetQuery = current.presetQuery,
+                onOpenCollect = { url -> stack = stack.push(Route.Collect(presetUrl = url)) },
+                onBack = { stack.pop()?.let { stack = it } },
+            )
+        }
 
         Route.ImportHome -> ImportHomeScreen(
             onLocalImport = { stack = stack.push(Route.Import) },
@@ -269,6 +365,9 @@ fun NexusAppRoot(
                     stack = stack.resetToRoot()
                 },
                 presetUrl = current.presetUrl,
+                onSaveFavoriteQuery = { query ->
+                    stack = stack.push(Route.FavoriteEdit(id = null, presetQuery = query))
+                },
                 bottomBar = bottomBar,
             )
         }
@@ -280,12 +379,17 @@ fun NexusAppRoot(
                 // 队列在后台串行跑，页面不阻塞。
                 danbooruVm.enqueue(url, scope)
             },
+            // 画集 / 搜索页：跳到下载页，那边的 LaunchedEffect 会自动预览数量。
+            onOpenCollectionImport = { url ->
+                stack = stack.push(Route.DanbooruImport(url))
+            },
             queuedCount = importQueue.count { it.isActive },
             bottomBar = bottomBar,
         )
 
         Route.Storage -> {
             val storageVm: StorageViewModel = viewModel {
+                val storageClient = AppGraph.danbooruClient()
                 StorageViewModel(
                     database = AppGraph.database(context),
                     organizer = AppGraph.libraryOrganizer(context),
@@ -293,6 +397,18 @@ fun NexusAppRoot(
                     doctor = AppGraph.doctorChecker(context),
                     staleCleaner = StaleRecordCleaner(AppGraph.database(context)),
                     root = AppGraph.libraryRoot(context),
+                    backfill = AppGraph.danbooruMetadataBackfill(context),
+                    danbooruClient = storageClient,
+                    postDownloader = DanbooruPostDownloader(
+                        client = storageClient,
+                        writer = DanbooruLibraryWriter(Sha256Hasher()),
+                        postImporter = DanbooruPostImporter(
+                            database = AppGraph.database(context),
+                            deviceId = AppGraph.DEVICE_ID,
+                            rootId = AppGraph.ROOT_ID,
+                        ),
+                        root = AppGraph.libraryRoot(context),
+                    ),
                 )
             }
             StorageScreen(
@@ -301,20 +417,39 @@ fun NexusAppRoot(
             )
         }
 
-        is Route.Detail -> WorkDetailScreen(
-            vm = libraryVm,
-            onBack = { stack.pop()?.let { stack = it } },
-            onOpenPage = { index ->
-                stack = stack.push(
-                    Route.Viewer(current.workId, index),
+        is Route.Detail -> screenState.SaveableStateProvider(current.encode()) {
+            WorkDetailScreen(
+                vm = libraryVm,
+                onBack = { stack.pop()?.let { stack = it } },
+                onOpenPage = { index ->
+                    viewerEnterDirection = 0
+                    stack = stack.push(
+                        Route.Viewer(current.workId, index),
+                    )
+                },
+                onFilterByTags = { tags ->
+                    // 入栈：返回时回到这个作品，而不是退出
+                    stack = stack.push(Route.Library(tagFilters = tags))
+                },
+                // 删除不在详情页做了 —— 改到库列表多选（见 LibraryScreen）
+            )
+        }
+
+        is Route.Series -> screenState.SaveableStateProvider(current.encode()) {
+            val seriesKey = Id.fromUuidString(current.rootWorkId)
+            if (seriesKey != null) {
+                SeriesDetailScreen(
+                    vm = libraryVm,
+                    seriesKey = seriesKey,
+                    onBack = { stack.pop()?.let { stack = it } },
+                    onOpenWork = openWorkFromLibrary,
                 )
-            },
-            onFilterByTags = { tags ->
-                // 入栈：返回时回到这个作品，而不是退出
-                stack = stack.push(Route.Library(tagFilters = tags))
-            },
-            // 删除不在详情页做了 —— 改到库列表多选（见 LibraryScreen）
-        )
+            } else {
+                LaunchedEffect(current.rootWorkId) {
+                    stack = stack.pop() ?: stack
+                }
+            }
+        }
 
         is Route.Viewer -> {
             // 确保 detail 已加载。
@@ -328,12 +463,24 @@ fun NexusAppRoot(
             }
 
             val detail by libraryVm.detail.collectAsStateWithLifecycle()
+            val viewerSequence by libraryVm.viewerSequence.collectAsStateWithLifecycle()
 
-            // 按库列表顺序找相邻 work。
-            //
-            // 这里读的是 libraryVm.state（当前筛选后的列表），
-            // 所以「翻页」发生在用户屏幕上看到的那个顺序里。
-            val position = workId?.let { libraryVm.workPosition(it) }
+            // 上一项/下一项、树序列回落库卡片、位置显示统一由 ViewerNavigation 决定；
+            // 这里只负责把结果接到路由和查看器参数。
+            val viewerPosition = workId?.let { id ->
+                ViewerNavigation.position(
+                    current = id,
+                    viewerSequence = viewerSequence,
+                    cards = libraryVm.state.value.cards,
+                )
+            }
+            val position = viewerPosition?.let { it.index to it.total }
+            val positionLabel = if (viewerPosition?.isTree == true) "树" else null
+            // detail.summary 还停留在上一个 work 时不能算就绪；否则旧内容会提前触发动效，
+            // 也允许在加载窗口里误触发下一次切 work。
+            val contentReady = workId != null &&
+                !detail.loading &&
+                detail.summary?.id == workId
 
             // 只有 **detail 已加载完** 才允许跳到相邻 work。
             //
@@ -341,15 +488,21 @@ fun NexusAppRoot(
             // 于是一碰屏幕就跳走。
             // `PageViewerScreen` 内部也挡了一层（paths 为空时 goTo 直接 return），
             // 这里是第二层：把回调本身也置空，连 UI 暗示都不给。
-            val readyId: Id? = workId?.takeIf { !detail.loading }
+            val readyId: Id? = workId?.takeIf { contentReady }
 
             val goNext: (() -> Unit)? = readyId?.let { id ->
                 {
-                    libraryVm.neighbourWork(id, +1)?.let { next ->
+                    ViewerNavigation.target(
+                        current = id,
+                        step = +1,
+                        viewerSequence = viewerSequence,
+                        cards = libraryVm.state.value.cards,
+                    )?.let { target ->
                         // 用 replaceTop 而不是 push：
                         // 翻 10 个作品不该在返回栈里留 10 层。
+                        viewerEnterDirection = +1
                         stack = stack.replaceTop(
-                            Route.Viewer(next.id.asUuidString(), page = 0),
+                            Route.Viewer(target.workId.asUuidString(), page = target.page),
                         )
                     }
                 }
@@ -357,9 +510,15 @@ fun NexusAppRoot(
 
             val goPrevious: (() -> Unit)? = readyId?.let { id ->
                 {
-                    libraryVm.neighbourWork(id, -1)?.let { prev ->
+                    ViewerNavigation.target(
+                        current = id,
+                        step = -1,
+                        viewerSequence = viewerSequence,
+                        cards = libraryVm.state.value.cards,
+                    )?.let { target ->
+                        viewerEnterDirection = -1
                         stack = stack.replaceTop(
-                            Route.Viewer(prev.id.asUuidString(), page = 0),
+                            Route.Viewer(target.workId.asUuidString(), page = target.page),
                         )
                     }
                 }
@@ -372,9 +531,19 @@ fun NexusAppRoot(
                 initialIndex = current.page,
                 onBack = { stack.pop()?.let { stack = it } },
                 workPosition = position,
+                workPositionLabel = positionLabel,
+                workKey = current.workId,
+                contentReady = contentReady,
+                enterDirection = viewerEnterDirection,
                 // 元数据在 openWork() 时已经取回来了，这里只是排版；
                 // detail 还没加载完时是 null，浮层会显示「还在加载…」。
                 metadata = detail.toMetadataUi(),
+                // 点标签 → 入栈一个按该标签筛选的库列表；返回时回到这个查看器。
+                // 先清掉标题搜索，否则会变成「标题 ∩ 标签」，看起来像只搜到当前这张。
+                onOpenTag = { tag ->
+                    libraryVm.onQueryChange("")
+                    stack = stack.push(Route.Library(tagFilters = listOf(tag)))
+                },
                 onDeletePage = { assetId ->
                     workId?.let { libraryVm.deleteMember(it, assetId) }
                 },
@@ -396,24 +565,35 @@ private fun LibraryRoute(
     route: Route.Library,
     libraryVm: LibraryViewModel,
     onOpenWork: (WorkSummary) -> Unit,
+    onOpenSeries: (Id) -> Unit,
     onImport: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    onSaveFavoriteQuery: (String) -> Unit,
     bottomBar: @Composable () -> Unit,
-    onTagFiltersChanged: (List<String>) -> Unit,
+    onFiltersChanged: (List<String>, Set<String>) -> Unit,
     onOpenTag: (String) -> Unit,
+    onOpenSource: (String) -> Unit,
 ) {
     // 从别的屏幕回来时刷新，否则新导入的书不会出现
     LaunchedEffect(Unit) { libraryVm.reload() }
 
     // 路由带了筛选条件就同步给 ViewModel
     LaunchedEffect(route.tagFilters) { libraryVm.setTagFilters(route.tagFilters) }
+    LaunchedEffect(route.sourceFilters) {
+        libraryVm.setSourceFilters(route.sourceFilters.toSet())
+    }
 
     LibraryScreen(
         vm = libraryVm,
         onOpenWork = onOpenWork,
-        onImport = onImport,
+        onOpenSeries = onOpenSeries,
+    onImport = onImport,
+    onOpenFavorites = onOpenFavorites,
+    onSaveFavoriteQuery = onSaveFavoriteQuery,
         bottomBar = bottomBar,
-        onTagFiltersChanged = onTagFiltersChanged,
+        onFiltersChanged = onFiltersChanged,
         onOpenTag = onOpenTag,
+        onOpenSource = onOpenSource,
     )
 }
 

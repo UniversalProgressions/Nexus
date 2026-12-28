@@ -1,6 +1,7 @@
 package io.github.universalprogressions.nexus.library
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,16 +19,21 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.favorites.favoriteQueryFromTagFilters
+import io.github.universalprogressions.nexus.model.Id
 
 /**
  * 库列表。
@@ -68,42 +76,29 @@ import io.github.universalprogressions.nexus.database.WorkSummary
 fun LibraryScreen(
     vm: LibraryViewModel,
     onOpenWork: (WorkSummary) -> Unit,
+    /** 点开多 work 的 Danbooru 关系树卡片：进入系列详情页。 */
+    onOpenSeries: (Id) -> Unit = {},
     onImport: () -> Unit,
     /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
-    /** 用户改了标签筛选（加/减/清空）。用于同步路由状态。 */
-    onTagFiltersChanged: (List<String>) -> Unit = {},
+    /** 标题/标签/来源筛选通过浮层一次应用或清空后，同步到路由状态。 */
+    onFiltersChanged: (tags: List<String>, sources: Set<String>) -> Unit = { _, _ -> },
     /** 点击一个筛选 chip：切换它在筛选里的存在。 */
     onOpenTag: (String) -> Unit = {},
+    /** 点击一个来源 chip：切换它在来源筛选里的存在。 */
+    onOpenSource: (String) -> Unit = {},
+    /** 打开收藏查询列表。 */
+    onOpenFavorites: () -> Unit = {},
+    /** 把当前标签筛选作为一个新收藏的 Danbooru 查询预填到编辑页。 */
+    onSaveFavoriteQuery: (String) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
     // 搜索框平时不占地方：点悬浮按钮才展开，收起后只留一枚「标题 · xxx」的 chip。
     var searching by rememberSaveable { mutableStateOf(false) }
+    var sortExpanded by rememberSaveable { mutableStateOf(false) }
 
-    // 批量删除：先确认（预演结果），再执行
-    state.pendingBatchDelete?.let { preview ->
-        BatchDeleteConfirmDialog(
-            preview = preview,
-            onConfirm = { vm.confirmBatchDelete() },
-            onDismiss = vm::cancelBatchDelete,
-            onDeleteFiles = vm::prepareFileDelete,
-        )
-    }
-
-    // 第二次确认：用户主动要求把文件也从磁盘删掉
-    state.pendingFileDelete?.let { preview ->
-        FileDeleteConfirmDialog(
-            preview = preview,
-            onConfirm = { vm.confirmBatchDelete(includeFiles = true) },
-            onDismiss = vm::cancelFileDelete,
-        )
-    }
-
-    // 批量删除结果汇总
-    state.deleteReport?.let { report ->
-        BatchDeleteReportDialog(report = report, onDismiss = vm::dismissDeleteReport)
-    }
+    LibraryDeleteDialogs(vm)
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -120,8 +115,8 @@ fun LibraryScreen(
                         }
                     },
                     actions = {
-                        val allSelected = state.selected.size == state.works.size &&
-                            state.works.isNotEmpty()
+                        val allSelected = state.selected.size == state.cards.size &&
+                            state.cards.isNotEmpty()
                         TextButton(
                             onClick = { if (allSelected) vm.clearSelection() else vm.selectAll() },
                         ) {
@@ -153,8 +148,33 @@ fun LibraryScreen(
             } else {
                 TopAppBar(
                     title = { Text(libraryTitle(state.allWorks.size, state.tagCount)) },
-                    // 顶栏不放任何按钮：入口全部在底部导航。
-                    // 这里只剩标题，于是它能用满整个宽度。
+                    actions = {
+                        IconButton(onClick = onOpenFavorites) {
+                            Icon(Icons.Default.Star, contentDescription = "收藏")
+                        }
+                        IconButton(onClick = { sortExpanded = true }) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序")
+                        }
+                        DropdownMenu(
+                            expanded = sortExpanded,
+                            onDismissRequest = { sortExpanded = false },
+                        ) {
+                            LibrarySort.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    onClick = {
+                                        vm.setSort(option)
+                                        sortExpanded = false
+                                    },
+                                    leadingIcon = {
+                                        if (state.sort == option) {
+                                            Icon(Icons.Default.Check, contentDescription = null)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    },
                 )
             }
         },
@@ -165,12 +185,11 @@ fun LibraryScreen(
                 ContextFab(
                     actions = buildList {
                         add(FabAction("搜索", Icons.Default.Search) { searching = true })
-                        if (state.query.isNotEmpty() || state.tagFilters.isNotEmpty()) {
+                        if (state.query.isNotEmpty() || state.tagFilters.isNotEmpty() || state.sourceFilters.isNotEmpty()) {
                             add(
                                 FabAction("清除筛选", Icons.Default.Clear) {
-                                    vm.onQueryChange("")
-                                    vm.setTagFilters(emptyList())
-                                    onTagFiltersChanged(emptyList())
+                                    vm.applySearch("", emptyList(), emptySet())
+                                    onFiltersChanged(emptyList(), emptySet())
                                     searching = false
                                 },
                             )
@@ -182,7 +201,11 @@ fun LibraryScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
             when {
-                state.loading -> {
+                // 已经有数据时**不**切到转圈：
+                // 每次回到库都会触发一次 reload（loading = true），如果这时把网格拆掉，
+                // `LazyGridState` 的恢复值会被消费掉又重建 → 列表跳回顶部。
+                // 首次加载（allWorks 为空）才显示转圈。
+                state.loading && state.allWorks.isEmpty() -> {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 }
 
@@ -202,7 +225,7 @@ fun LibraryScreen(
                     }
                 }
 
-                // 注意：这里**不能**用 `state.works.isEmpty()` 当作空库的判据。
+                // 注意：这里**不能**用 `state.cards.isEmpty()` 当作空库的判据。
                 // 有筛选时 works 也可能为空，那时应该显示“没有匹配”而不是“库还是空的”。
                 state.allWorks.isEmpty() -> {
                     EmptyLibrary(onImport)
@@ -212,20 +235,25 @@ fun LibraryScreen(
                     Column(Modifier.fillMaxSize()) {
                         // 顶部只在**有筛选内容**时出现一行摘要（标题 chip + 标签 chips）。
                         // 搜索输入本身在浮层里 —— 平时这一行完全不存在，网格从第一行开始。
-                        if (state.query.isNotEmpty() || state.tagFilters.isNotEmpty()) {
+                        if (state.query.isNotEmpty() || state.tagFilters.isNotEmpty() || state.sourceFilters.isNotEmpty()) {
                             ActiveFilters(
                                 query = state.query,
                                 tagFilters = state.tagFilters,
+                                sourceFilters = state.sourceFilters,
                                 onResumeSearch = { searching = true },
                                 onRemoveTag = { tag -> onOpenTag(tag) },
-                                onClearTags = {
-                                    vm.setTagFilters(emptyList())
-                                    onTagFiltersChanged(emptyList())
+                                onRemoveSource = { key -> onOpenSource(key) },
+                                onClearFilters = {
+                                    vm.applySearch(state.query, emptyList(), emptySet())
+                                    onFiltersChanged(emptyList(), emptySet())
+                                },
+                                onSaveFavorite = {
+                                    onSaveFavoriteQuery(favoriteQueryFromTagFilters(state.tagFilters))
                                 },
                             )
                         }
 
-                        if (state.works.isEmpty()) {
+                        if (state.cards.isEmpty()) {
                             Column(
                                 modifier = Modifier.fillMaxSize().padding(32.dp),
                                 verticalArrangement = Arrangement.Center,
@@ -233,7 +261,7 @@ fun LibraryScreen(
                             ) {
                                 Text("没有匹配的作品", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "试试改关键词，或清掉标签筛选。",
+                                    "试试改关键词，或清掉标签 / 来源筛选。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -251,22 +279,24 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(state.works, key = { it.id.asUuidString() }) { work ->
+                                items(state.cards, key = { it.key.asUuidString() }) { card ->
                                     WorkCard(
-                                        work = work,
+                                        card = card,
                                         selecting = state.selecting,
-                                        selected = work.id in state.selected,
+                                        selected = card.key in state.selected,
                                         onClick = {
                                             // 多选模式下点卡片 = 切换选中，不进详情
                                             if (state.selecting) {
-                                                vm.toggleSelected(work.id)
+                                                vm.toggleSelected(card.key)
+                                            } else if (card.isSeries) {
+                                                onOpenSeries(card.key)
                                             } else {
-                                                onOpenWork(work)
+                                                onOpenWork(card.root)
                                             }
                                         },
                                         onLongClick = {
                                             // 长按进多选，并把这一张选上
-                                            if (!state.selecting) vm.startSelecting(work.id)
+                                            if (!state.selecting) vm.startSelecting(card.key)
                                         },
                                     )
                                 }
@@ -282,10 +312,15 @@ fun LibraryScreen(
         // 键盘弹起时如果底栏还露在下面，视觉上会很怪。
         if (searching) {
             SearchOverlay(
-                query = state.query,
-                tagFilters = state.tagFilters,
-                onQueryChange = vm::onQueryChange,
-                onToggleTag = onOpenTag,
+                initialQuery = state.query,
+                initialTagFilters = state.tagFilters,
+                initialSourceFilters = state.sourceFilters,
+                sourceOptions = state.sourceOptions,
+                onApply = { query, tags, sources ->
+                    vm.applySearch(query, tags, sources)
+                    onFiltersChanged(tags, sources)
+                    searching = false
+                },
                 onDismiss = { searching = false },
                 suggestTags = { prefix -> vm.suggestTags(prefix) },
             )
@@ -338,9 +373,12 @@ private fun EmptyLibrary(onImport: () -> Unit) {
 private fun ActiveFilters(
     query: String,
     tagFilters: List<String>,
+    sourceFilters: Set<String>,
     onResumeSearch: () -> Unit,
     onRemoveTag: (String) -> Unit,
-    onClearTags: () -> Unit,
+    onRemoveSource: (String) -> Unit,
+    onClearFilters: () -> Unit,
+    onSaveFavorite: (() -> Unit)? = null,
 ) {
     androidx.compose.foundation.layout.FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -356,6 +394,22 @@ private fun ActiveFilters(
                     Icon(
                         Icons.Default.Search,
                         contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+        }
+
+        // 来源多选是 OR：显示库 API 的 site 标签，未知的新站点原样显示。
+        sourceFilters.sortedBy(::librarySourceLabel).forEach { key ->
+            val label = librarySourceLabel(key)
+            AssistChip(
+                onClick = { onRemoveSource(key) },
+                label = { Text("来源 · $label") },
+                trailingIcon = {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "移除来源 $label",
                         modifier = Modifier.size(16.dp),
                     )
                 },
@@ -378,9 +432,15 @@ private fun ActiveFilters(
         }
 
         // 多于 1 个时给一个“全部清掉”，否则要一个个点
-        if (tagFilters.size > 1) {
-            TextButton(onClick = onClearTags) {
+        if (tagFilters.size + sourceFilters.size > 1) {
+            TextButton(onClick = onClearFilters) {
                 Text("清空", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+
+        if (tagFilters.isNotEmpty() && onSaveFavorite != null) {
+            TextButton(onClick = onSaveFavorite) {
+                Text("收藏标签查询", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -389,12 +449,13 @@ private fun ActiveFilters(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkCard(
-    work: WorkSummary,
+    card: LibraryCard,
     selecting: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val work = card.root
     val combinedClickable = Modifier.combinedClickable(
         onClick = onClick,
         onLongClick = onLongClick,
@@ -414,13 +475,30 @@ private fun WorkCard(
         Column {
             Box {
                 CoverImage(
-                    path = work.coverPath,
+                    path = card.coverPath,
                     contentDescription = work.title,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(0.7f)
                         .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)),
                 )
+
+                // 系列卡：卡面显示根 post，但需要一个标记区分「一张多页图」。
+                if (card.isSeries) {
+                    Text(
+                        text = "系列",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .background(
+                                color = Color.Black.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(4.dp),
+                            )
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
 
                 // 多选模式下右上角显示选中状态，而不是重复标记 ——
                 // 两者位置冲突，而且此时用户关心的是“选没选中”。
@@ -453,19 +531,31 @@ private fun WorkCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${work.memberCount} 页",
+                        text = if (card.isSeries) {
+                            "${card.members.size} 张"
+                        } else {
+                            "${work.memberCount} 页"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    // 来源 gallery，帮用户区分同名作品
-                    work.source?.let { source ->
+                    if (card.matchedWorkIds.isNotEmpty()) {
                         Text(
-                            text = source.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = "匹配 ${card.matchedWorkIds.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
+                    } else {
+                        // 来源 gallery，帮用户区分同名作品
+                        work.source?.let { source ->
+                            Text(
+                                text = source.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

@@ -19,7 +19,8 @@
 
 ## 版本
 
-- **minSdk 30（Android 11）**：`MANAGE_EXTERNAL_STORAGE` 的门槛，一条存储路径；
+- **minSdk 31（Android 12）**：平台 AVIF 解码从 31 开始（走 `ImageDecoder`）；
+  `MANAGE_EXTERNAL_STORAGE` 门槛已满足，仍只有一条存储路径；
 - target/compile：最新稳定；用 `Build.VERSION.SDK_INT` 处理 33/34/35 行为；
 - 固定 Gradle wrapper、AGP、Kotlin、Compose 版本，不让 AI 随手升级。
 
@@ -43,6 +44,22 @@ applicationId / namespace: io.github.universalprogressions.nexus
 - 播放：Media3/ExoPlayer，PiP；
 - 设置：库根、权限、Wi-Fi/充电策略、备份。
 
+## 库页面（已实现）
+
+- 网格：Danbooru 本地 parent/child 树是**一张虚拟系列卡**（根 post 作封面/标题，
+  角标「系列」），其他 work 各一张卡；单成员树仍按原逻辑直接进查看器/作品详情。
+- 系列详情：按 DFS 先序列出全部成员（根标「根」）；有筛选时仍显示全部成员，
+  命中的 work 高亮并标「匹配」；顶栏可进入成员多选，也可删除整个系列。
+- 搜索浮层：标题、标签和**来源**存草稿，点「应用」一次提交；标签是 AND，支持任意数量；
+  来源多选是 OR、不选=全部，和标题/标签整体是 AND。来源选项从库里实际出现的
+  `source.site` 动态生成（含「手动 / 无来源」），并显示各类 work 数；未来新增站点自动出现。
+  已应用来源在顶部摘要以「来源 · Danbooru」chips 展示，可单独移除或清空。
+  系列任一成员命中就保留整张卡，卡片标「匹配 N」。
+- 排序菜单：添加时间（新/旧）与 Danbooru 根 post ID（新/旧）；
+  ID 排序时非 Danbooru work 排在有 ID 的后面；默认添加时间新→旧。
+- 删除复用批量删除预演/二次确认；删后重新从 work_edge 推导，树可能拆分或合并，
+  根与封面随之更新（ADR-AND-034 / 035）。
+
 ## 缩略图
 
 **自己解码，不走系统 API**（ADR-AND-018）：
@@ -51,7 +68,45 @@ applicationId / namespace: io.github.universalprogressions.nexus
   它们**不在 MediaStore 里**，`ContentResolver.loadThumbnail` 无条目可用；
 - `BitmapFactory` **两遍解码**：先 `inJustDecodeBounds` 读尺寸，
   算 `inSampleSize`，再按采样率解 —— 内存与目标尺寸成正比，与源图无关；
-- 缓存到 `cacheDir/thumbs-v1/`，键 = 路径 + mtime + 目标尺寸，自然失效。
+- 缓存到 `cacheDir/thumbs-v2/`，键 = 路径 + mtime + 目标尺寸，自然失效。
+
+实测的缓存形态（2026-12-20，本机，v2）：
+
+| 项 | 值 |
+|---|---|
+| 文件格式 | **WebP lossy q80**（`Bitmap.compress(WEBP_LOSSY, 80)`） |
+| 文件名 | `{hash}.webp`，hash = `路径|mtime|目标尺寸` 的哈希 |
+| 目标尺寸 | 库网格 **256**；作品详情页 **200**；视频 / ugoira / GIF 的首帧按 `targetSize * 2`（400 / 512）解 |
+| 实际尺寸 | `inSampleSize` 只能是 2 的幂：结果 **≥ 目标、< 2× 目标**（目标 256 → 256–512）；**原图小于目标时不放大**，保持原尺寸 |
+| 解码配置 | `RGB_565`（无 alpha、内存减半）；GIF/WebP 走 `ImageDecoder` 的路径可能是 `ARGB_8888` |
+| 内存缓存 | `CoverCache` LRU，按字节计，取堆的 1/8 |
+| 本机实测 | 切换前 v1 PNG 496 个 / 约 78 MB；切换后 5 屏滚动生成 44 个 WebP / 约 1.15 MB；7 个同键样本旧 PNG 平均约 214.5 KB → WebP 平均 26.1 KB（-87.9%） |
+
+> 为什么不是精确 256：采样率只支持 2 的幂（避免昂贵的重采样），所以缓存图会比目标略大
+> （最多 2 倍），显示时由 Compose 的 `ContentScale` 缩小 —— 高 DPI 屏上反而更清晰。
+
+### 缓存格式：WebP lossy q80（v2，2026-12-20 已实施）
+
+缩略图不是源文件：256–512px 下 q80 画质够用，体积却比 PNG 小很多；`BitmapFactory`
+解码 WebP 也快。比较：
+
+| 格式 | 编码 | 解码 | 体积（256–512px） | alpha | minSdk 31 |
+|---|---|---|---|---|---|
+| PNG（旧 v1） | 快 | 快 | 50–150 KB（本机样本更高） | ✅ | ✅ |
+| **WebP lossy q80（v2 现状）** | 快 | 快 | 本机同键样本平均约 26 KB | ✅ | ✅（API 30 有 `WEBP_LOSSY`） |
+| WebP lossless | 快 | 快 | 30–80 KB | ✅ | ✅ |
+| **AVIF** | **`Bitmap.CompressFormat` 没有**，要 libavif/NDK，且编码慢 | 较慢（软解） | 8–30 KB | ✅ | 解码仅 API 31+ |
+
+结论：
+
+- **v2 使用 WebP lossy q80**（`CACHE_VERSION = "v2"`、后缀 `.webp`）；旧 PNG 缩略图不可复用，
+  `Thumbnails.cacheDir()` 首次创建 v2 目录时会删除旧 `thumbs-v1`，避免遗留占空间；
+- **AVIF 仍不用于缩略图缓存**：minSdk 31 已能解码 AVIF，但 API 37 的
+  `Bitmap.CompressFormat` 仍没有 AVIF；要自己带 libavif 等 native 编码器，编码慢、APK 变大。
+  等 Android 原生提供 AVIF 编码 API 后再重新评估 AVIF 缩略图；
+- 缩略图缓存**每次滚动都要解码**（内存 LRU 未命中时），所以**解码速度比编码速度更重要**——
+  这也是优先 WebP、暂不 AVIF 的原因之一。
+- 实现：`Thumbnails.kt`（版本 / 后缀 / 旧目录清理）、`CoverImage.kt`（WEBP_LOSSY q80 写入）。
 
 实现：`app/.../library/Thumbnails.kt`。
 
@@ -115,35 +170,45 @@ applicationId / namespace: io.github.universalprogressions.nexus
 
 | 手势 | 行为 | 适用 |
 |---|---|---|
-| 单击中间 | 切换沉浸（隐藏/显示工具栏）| 全部 |
-| 单击左/右边缘 | 上一页 / 下一页 | **仅图片**（其他没有页）|
+| 单击任意位置 | 切换沉浸（隐藏/显示工具栏）—— **不做左右分区** | 全部 |
 | 左右滑动 | 翻页 | **仅图片** |
 | 双击 / 双指缩放 | 缩放 | 图片；文本可选（字号）；音视频不适用 |
 | 返回手势 / 返回按钮 | 退出查看器 | 全部 |
-| **翻到首/末页时继续翻** | **跳到上一个 / 下一个 work** | 图片 |
+| **翻到首/末页时继续翻** | **跳到上一个 / 下一个 work（Danbooru 关系树内是上/下一个 post）** | 图片 |
 
+> 以前有过「单击左/右 1/3 翻页」，已取消：翻页本身有滑动，
+> 边缘点击属于重复入口，还容易误触。现在点哪儿都一样。
+>
 > 文本查看器虽然没有“页”，但仍然应该支持
-> **单击中间切换工具栏** —— 否则看长文的时工具栏一直挡着很恼人。
+> **单击任意位置切换工具栏** —— 否则看长文的时工具栏一直挡着很恼人。
 
-### work 之间翻页（已实现）
+### work 之间翻页（非关系树按库卡片顺序）
 
 页内翻到头后，再翻会跳到**上一个 / 下一个 work**。
 
 | 项 | 决定 |
 |---|---|
-| **顺序** | **库列表顺序**（屏幕上看到的那个顺序）|
+| **顺序** | **库卡片顺序**（屏幕上看到的那个顺序）|
 | **边界** | **停住，不循环** |
-| **触发** | 在第 1 页继续向前 / 最后一页继续向后 |
+| **触发** | 在第 1 页继续向前 / 最后一页继续向后，**松手时判定** |
+| **门槛** | 拖过 **56dp** 松手，或松手时横向速度 ≥ **500dp/s**（轻轻一甩）—— 和翻页一样轻松，不需要从屏幕边缘起手 |
 
-**为什么按库列表顺序**：「看完一个翻下一个」天然对齐用户在同一屏看到的顺序。
+> 判定放在**松手**而不是拖动中途：越界拖到一半就换作品会让人措手不及，
+> 也没法「拖回来取消」；松手才生效与翻页手感一致。斜向滑动不会误触发
+> （要求横向速度占主导）。
+
+**为什么按库卡片顺序**：「看完一个翻下一个」天然对齐用户在同一屏看到的顺序。
 
 **为什么不循环**：循环会让人永远出不去。
 
+切到上一张卡片时从它的**末尾**开始（多页作品最后一页、系列最后一个成员）；
+切到下一张卡片时从**开头**开始（第一页 / 根）。这样往回翻的阅读方向保持一致。
+
 > [!NOTE]
-> 这里实现的是「**work 之间**」的翻页，而不是「**同一棵树内**的 siblings 切换」。
-> 后者（上下滑切 sibling）已定方向但 **暂缓** —— 它需要先想清楚
-> 「一棵树到底是一个 work 还是多个 work」，而当前模型是**一张图 = 一个 work**
-> （见 gallerydl.md §13.2）。
+> [!NOTE]
+> Danbooru 的 parent/child 关系树有单独的浏览序列：查看器左右滑按 **DFS 先序**
+> 走整棵树，工具栏显示「树 i / n」（见下文「Danbooru：关系树左右切换」）。
+> 系列内部成员不走库卡片顺序；非 Danbooru / 孤立 work 才走这里。
 
 ### 两个 Compose 陷阱（真机跮过）
 
@@ -229,58 +294,67 @@ onWindowFocusChanged(true)    ← 第一个「确定拿到焦点」的时刻，�
 
 ## 大图查看器交互
 
-见 `PageViewerScreen.kt`。按宽度三等分：
-
-```
-┌─────────┬─────────┬─────────┐
-│ 上一页  │ 工具栏  │ 下一页  │
-└─────────┴─────────┴─────────┘
-```
+见 `PageViewerScreen.kt`。**不做点击分区**：点哪儿都是「切换工具栏」。
 
 | 手势 | 行为 |
 |---|---|
-| 单击左 1/3 | 上一页 |
-| 单击右 1/3 | 下一页 |
-| 单击中间 1/3 | 切换沉浸（隐藏工具栏） |
-| 左右滑动 | 翻页（`HorizontalPager`） |
-| **上下滑动** | **切换 siblings（Danbooru）** |
+| 单击任意位置 | 切换沉浸（隐藏/显示工具栏） |
+| 左右滑动 | 翻页（`HorizontalPager`）；Danbooru 单图 post 的边界走关系树序列 |
+| 首/末页继续往外滑 | 切到库卡片或关系树中的下一个 post（松手判定：拖过 56dp 或 500dp/s 的轻甩） |
 | 双击 | 在 1x / 2.5x 之间切换 |
 | 双指缩放 | 1x–4x（**任何缩放级别下都可用**）|
 | 单指拖动 | 仅在已放大时平移，**夹紧在边界内** |
 
-### Danbooru：上下滑动切换 siblings
+### 动图（GIF / WebP / ugoira）
 
-Danbooru 的 parent/child 关系有两个方向，正好对应两个手势轴：
+动图在查看器里**真的会动**，不是首帧静态图：
+
+| 来源 | 播放方式 |
+|---|---|
+| **GIF / 动 WebP** | `ImageDecoder` → `AnimatedImageDrawable`，在 `ImageView` 里循环（`AnimatedImages.kt`）|
+| **ugoira**（Danbooru 的 zip） | 读 zip 里的帧 + `animation.json` 延时轮播（`Ugoira.kt`，见 [spec/gallerydl.md](spec/gallerydl.md) §5.1）|
+
+静态的 GIF / WebP 解出来是 `BitmapDrawable`，直接复用位图走普通图片路径，
+不会为了「可能动」就整页走 `ImageView`。
+
+共同的规则：**只在当前页、未放大时播放**；放大后暂停，点「复位」继续。
+封面 / 网格仍然只取第一帧 —— 列表里不需要动起来。
+
+> 动图的触摸由盖在 `AndroidView` 上的 Compose 手势层处理：
+> `AndroidView` 的触摸分发会把「1x 时单指滑动交给 pager」弄坏，
+> 所以它只负责显示。
+
+### Danbooru：关系树左右切换（已实现）
+
+Danbooru 页面的关系栏只展示直接父/子；children 按上传顺序（post ID 升序）。
+Nexus 把一棵本地 parent/child 树展开成一条固定序列，供查看器左右切换：
 
 ```
-        12175617           ↑
-          │                │  上下滑：切换 siblings
-      12201102  ←─ ── ──   │   （同一 parent 下的不同版本）
-        ╱     ╲            │
-  12132894   12201500      ↓
-
-  ←───── 左右滑：翻页（parent → child，有序）─────→
+        R
+       / \
+      A   B
+      |
+      C
 ```
 
-| 方向 | 切什么 | 依据 |
-|---|---|---|
-| **左右** | work 的**成员**（parent → child 链）| 有先后顺序 |
-| **上下** | 当前 post 的**兄弟**（同一 `parent_id`）| 并列，无顺序 |
+（A、B 为 R 的 children，A 先上传）→ **DFS 先序**：`R → A → C → B`。
 
-**语义确认**：上下切换的是**当前这个 post 的兄弟**，不是整棵树。
-即：翻到 `12132894` 时，上下滑切到 `12201500`；
-翻到 `12201102` 时，上下滑切到它的兄弟（若有）。
+| 规则 | 说明 |
+|---|---|
+| 根 | 从当前 work 沿本地 `work_edge` 向上走，最上面没有本地父的就是根 |
+| 父在子前 | 与 post ID 大小无关；父贴可以比子贴晚上传（如 `12798622 → 11922367`）|
+| children 顺序 | 同一父下按 Danbooru post ID 升序（上传顺序）|
+| 子树 | 一个 child 的整棵子树连续走完，再到下一个 sibling |
+| 边界 | 到树的根/末尾后继续向外滑，按库卡片顺序切到上一张 / 下一张卡片；上一张从末尾（最后成员 / 最后一页）进入，下一张从根 / 第一页进入；没有相邻卡才停住，不循环 |
+| 入口 | 从树中任意 post 打开都是同一条序列；工具栏显示「树 i / n」|
+| 缺节点 | 只遍历本地已有 work；缺父时把本地最上面的节点当根，缺子不联网补齐 |
 
-实现上用一个嵌套的 `VerticalPager`：外层横向翻页，内层纵向切版本。
-两个方向正交，不会重复之前 `detectTransformGestures` 那种手势冲突。
+`DanbooruTreeOrder` 负责算 DFS 序列，`LibraryViewModel` 在 `openWork()` 时计算；
+`NexusApp` 把序列和库卡片交给纯函数 `ViewerNavigation.target/position`，
+由它统一决定树内上一项/下一项、树根/末尾回落库卡片，以及位置显示。
+非 Danbooru 或孤立 work 仍使用库卡片顺序。
 
-> [!NOTE]
-> **没有 siblings 时不要露出上下手势** —— 否则滑了没反应会让人困惑。
-> 顶部/底部的小箭头只在有兄弟时才显示。
-
-> [!WARNING]
-> **siblings 的集合可能在翻页后变化。** 每一页的 siblings 都不同，
-> 所以 `VerticalPager` 的页面数必须在换页时重建（用 `key(postId)`）。
+> 原「上下滑切换 siblings」方案已取消：siblings 已经作为 children 出现在水平序列里。
 
 三个容易踩的点：
 

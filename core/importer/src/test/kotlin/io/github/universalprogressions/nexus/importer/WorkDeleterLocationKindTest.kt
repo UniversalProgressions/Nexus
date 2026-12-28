@@ -9,7 +9,6 @@ import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
@@ -26,20 +25,19 @@ import java.io.File
 import java.util.Properties
 
 /**
- * 归属 × 形态的二维删除语义 —— `docs/spec/storage-layout.md` §1。
+ * 文件位置的 `LocationKind` × 磁盘形态 `WorkLayout` 的二维删除语义。
  *
- * 这个测试存在的理由：以前的 `WorkLayout` 把「能不能删文件」和「文件怎么摆」
- * 混成一个枚举，导致 `original + folder` 这种组合**无法表达**。
- * 拆开后必须验证四种组合都正确。
+ * 「能不能删文件」看成员文件 location 的 kind（`allowsFileDeletion`），
+ * 「删哪些路径」看 WorkLayout；两者独立。
  *
- * | 归属 | 形态 | 期望 |
+ * | 位置 kind | 形态 | 期望 |
  * |---|---|---|
  * | Original | Flat | 不删文件 |
  * | Original | Folder | 不删文件（**旧枚举表达不了这个**） |
  * | Managed | Flat | 只删成员文件，父目录保留 |
  * | Managed | Folder | 删整个目录 |
  */
-class WorkDeleterOwnershipTest {
+class WorkDeleterLocationKindTest {
 
     @get:Rule
     val tmp = TemporaryFolder()
@@ -69,7 +67,7 @@ class WorkDeleterOwnershipTest {
         val a = file(dir, "1.jpg", "aaa")
 
         val workId = insertWork(
-            ownership = Ownership.Original,
+            locationKind = LocationKind.Original,
             layout = WorkLayout.Flat,
             folderPath = dir.absolutePath,
             files = listOf(a),
@@ -93,7 +91,7 @@ class WorkDeleterOwnershipTest {
         val b = file(dir, "2.jpg", "bbb")
 
         val workId = insertWork(
-            ownership = Ownership.Original,
+            locationKind = LocationKind.Original,
             layout = WorkLayout.Folder,
             folderPath = dir.absolutePath,
             files = listOf(a, b),
@@ -126,7 +124,7 @@ class WorkDeleterOwnershipTest {
         )
 
         val workId = insertWork(
-            ownership = Ownership.Original,
+            locationKind = LocationKind.Original,
             layout = WorkLayout.Flat,
             folderPath = dir.absolutePath,
             files = listOf(image),
@@ -156,7 +154,7 @@ class WorkDeleterOwnershipTest {
         val userJson = file(dir, "photo.json", """{"exif":"whatever"}""")
 
         val workId = insertWork(
-            ownership = Ownership.Original,
+            locationKind = LocationKind.Original,
             layout = WorkLayout.Flat,
             folderPath = dir.absolutePath,
             files = listOf(image),
@@ -183,7 +181,7 @@ class WorkDeleterOwnershipTest {
         val sidecar = file(artistDir, "123.json", "{}")
 
         val workId = insertWork(
-            ownership = Ownership.Managed,
+            locationKind = LocationKind.Managed,
             layout = WorkLayout.Flat,
             folderPath = artistDir.absolutePath,
             sidecarPath = sidecar.absolutePath,
@@ -213,7 +211,7 @@ class WorkDeleterOwnershipTest {
         file(workDir, ".nexus.json", "{}")
 
         val workId = insertWork(
-            ownership = Ownership.Managed,
+            locationKind = LocationKind.Managed,
             layout = WorkLayout.Folder,
             folderPath = workDir.absolutePath,
             sidecarPath = File(workDir, ".nexus.json").absolutePath,
@@ -241,7 +239,7 @@ class WorkDeleterOwnershipTest {
         file(workDir, "notes.txt", "not ours")
 
         val workId = insertWork(
-            ownership = Ownership.Managed,
+            locationKind = LocationKind.Managed,
             layout = WorkLayout.Folder,
             folderPath = workDir.absolutePath,
             files = listOf(File(workDir, "1.jpg")),
@@ -265,7 +263,7 @@ class WorkDeleterOwnershipTest {
         }
 
     private fun insertWork(
-        ownership: Ownership,
+        locationKind: LocationKind,
         layout: WorkLayout,
         folderPath: String?,
         files: List<File>,
@@ -278,7 +276,6 @@ class WorkDeleterOwnershipTest {
                 title = "t",
                 kind = WorkKind.Sequence,
                 createdAt = 1L,
-                ownership = ownership,
                 layout = layout,
                 folderPath = folderPath,
                 sidecarPath = sidecarPath,
@@ -302,7 +299,7 @@ class WorkDeleterOwnershipTest {
                     deviceId = "test",
                     path = f.absolutePath,
                     rootId = "test",
-                    kind = LocationKind.Managed,
+                    kind = locationKind,
                     isPrimary = true,
                     isMissing = false,
                     size = f.length(),

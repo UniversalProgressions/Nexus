@@ -1,0 +1,12 @@
+-- v2 → v3：asset 增加来源内容哈希 md5。
+--
+-- md5 来自 Danbooru 的 post 元数据（`raw` 里也有，这里单独存一份并建索引），
+-- 用于**下载前**判断「这个内容已经在库里」：
+-- 不同的 post id 可能是同一张图（转载/重复上传），sha256 要下载完才算得出来，
+-- md5 在元数据里就有。
+--
+-- 旧行保持 NULL；回填任务会按 sidecar / 重新拉取的 post 元数据补上。
+
+ALTER TABLE asset ADD COLUMN md5 TEXT;
+
+CREATE INDEX asset_md5 ON asset(md5);

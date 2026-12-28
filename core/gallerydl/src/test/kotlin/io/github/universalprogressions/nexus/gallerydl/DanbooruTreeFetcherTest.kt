@@ -8,6 +8,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -73,6 +74,7 @@ class DanbooruTreeFetcherTest {
         assertEquals("只应有这一个节点", 1, tree.nodes.size)
         assertEquals(1L, tree.rootId)
         assertEquals(0, tree.edges.size)
+        assertNotNull("原始 post JSON 应被保留，写 sidecar 时要用", tree.root.raw)
         // 不该发子帖请求
         assertTrue(
             "默认不该请求子帖，实际：$requestedPaths",

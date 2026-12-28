@@ -37,6 +37,19 @@ class RouteStackTest {
         assertNull(Route.decode("viewer:no-page"))
     }
 
+    // ---------------------------------------------------------------- 虚拟系列
+
+    @Test
+    fun `series route keeps its root work id`() {
+        val route = Route.Series("0a65f8f3-3000-4201-8994-dd48a19b6f46")
+        assertEquals(route, Route.decode(route.encode()))
+    }
+
+    @Test
+    fun `blank series route is null`() {
+        assertNull(Route.decode("series:"))
+    }
+
     // ---------------------------------------------------------------- Danbooru 导入路由
 
     @Test
@@ -104,6 +117,34 @@ class RouteStackTest {
     @Test
     fun `collect route without colon is an empty preset`() {
         assertEquals(Route.Collect(), Route.decode("collect"))
+    }
+
+    // ---------------------------------------------------------------- 收藏编辑路由
+
+    @Test
+    fun `new favorite route keeps preset query through encoding`() {
+        val route = Route.FavoriteEdit(
+            presetQuery = "kotobuki_mayuki -comic or (foo bar) 100%",
+        )
+        assertEquals(route, Route.decode(route.encode()))
+        assertEquals(
+            "kotobuki_mayuki -comic or (foo bar) 100%",
+            (Route.decode(route.encode()) as Route.FavoriteEdit).presetQuery,
+        )
+        assertNull((Route.decode(route.encode()) as Route.FavoriteEdit).id)
+    }
+
+    @Test
+    fun `existing favorite and plain new favorite routes keep old encoding`() {
+        val id = "9ae3a158-cab6-4962-8ee0-392f0bd52835"
+        assertEquals(Route.FavoriteEdit(id = id), Route.decode("favorite-edit:$id"))
+        assertEquals(Route.FavoriteEdit(), Route.decode("favorite-edit"))
+    }
+
+    @Test
+    fun `favorite route is not confused with favorites list`() {
+        assertEquals(Route.Favorites, Route.decode("favorites"))
+        assertEquals(Route.FavoriteEdit(), Route.decode("favorite-edit"))
     }
 
     // ---------------------------------------------------------------- 导入首页
@@ -245,6 +286,32 @@ class RouteStackTest {
         val restored = RouteStack.decode(stack.encode()).current as Route.Library
 
         assertTrue("no filter must decode as an empty list", restored.tagFilters.isEmpty())
+    }
+
+    @Test
+    fun `source filters survive encoding with tags and future sites`() {
+        val stack = RouteStack(
+            listOf(
+                Route.Library(
+                    tagFilters = listOf("big breasts", "solo"),
+                    sourceFilters = listOf("danbooru", "future_site", "nexus:manual"),
+                ),
+            ),
+        )
+
+        val restored = RouteStack.decode(stack.encode()).current as Route.Library
+
+        assertEquals(listOf("big breasts", "solo"), restored.tagFilters)
+        assertEquals(listOf("danbooru", "future_site", "nexus:manual"), restored.sourceFilters)
+    }
+
+    @Test
+    fun `legacy library encoding decodes with no source filters`() {
+        val decoded = Route.decode("library:one\u0001two") as Route.Library
+
+        assertEquals(listOf("one", "two"), decoded.tagFilters)
+        assertTrue(decoded.sourceFilters.isEmpty())
+        assertEquals("library:one\u0001two", decoded.encode())
     }
 
     // ---------------------------------------------------------------- 容错

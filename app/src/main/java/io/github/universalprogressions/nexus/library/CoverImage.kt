@@ -75,16 +75,25 @@ fun CoverImage(
                     } else {
                         // 视频走抽帧：BitmapFactory 对 mp4/webm 只会返回 null，
                         // 那样列表里就只剩「无法显示」。
-                        val fresh = if (VideoFrames.isVideoPath(path)) {
-                            VideoFrames.firstFrame(file, targetSize * 2)
-                        } else {
-                            Thumbnails.decode(file, targetSize)
+                        // ugoira 是 zip，BitmapFactory 同样解不了 —— 取 zip 里的第一帧。
+                        // GIF / WebP / AVIF 用 ImageDecoder 取首帧：动 WebP 用 BitmapFactory
+                        // 不一定解得出来；AVIF 的平台解码同样由 ImageDecoder 提供（API 31+）。
+                        val fresh = when {
+                            VideoFrames.isVideoPath(path) -> VideoFrames.firstFrame(file, targetSize * 2)
+                            Ugoira.isUgoiraPath(path) -> Ugoira.firstFrame(file, targetSize * 2)
+                            AnimatedImages.isCandidatePath(path) ->
+                                AnimatedImages.firstFrame(file, targetSize * 2)
+                            else -> Thumbnails.decode(file, targetSize)
                         }
                         fresh?.also { frame ->
                             // 写缓存失败不影响显示
                             runCatching {
                                 cacheFile.outputStream().use { out ->
-                                    frame.compress(Bitmap.CompressFormat.PNG, 90, out)
+                                    frame.compress(
+                                        Bitmap.CompressFormat.WEBP_LOSSY,
+                                        Thumbnails.CACHE_QUALITY,
+                                        out,
+                                    )
                                 }
                             }
                         }

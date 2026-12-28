@@ -5,26 +5,35 @@
 
 ## 1. 范围
 
-只做 **Danbooru 单帖**：
+只做 **Danbooru 的帖子 / 画集 / 标签搜索**：
 
-- URL → 帖子元数据 → 下载文件 → 写旁车 JSON；
-- 不做 tag 搜索、列表分页、Pixiv、E-Hentai；
-- 不追求覆盖原项目的站点数量。
+- URL → 元数据 → 下载文件 → 写旁车 JSON；
+- 单帖：可只拉这一张，或拉整棵 parent/child 树（§13）；
+- 画集（pool）：按 pool 顺序拉全部帖子（§13.5）；
+- 标签搜索：拉全部匹配的帖子，自动翻页（§13.6）；
+- 不做 Pixiv、E-Hentai；不追求覆盖原项目的站点数量。
 
 ## 2. URL
 
 接受：
 
-- `https://danbooru.donmai.us/posts/{id}`
-- `https://danbooru.donmai.us/post/show/{id}`
+- 帖子：`https://danbooru.donmai.us/posts/{id}`、`/post/show/{id}`
+- 画集：`https://danbooru.donmai.us/pools/{id}`、`/pool/show/{id}`
+- 标签搜索：`https://danbooru.donmai.us/posts?tags={query}`
+  （解码 `+` / `%20`；忽略 `page` / `limit` 等其他参数）
 - `*.donmai.us` 镜像、`donmai.moe`
-- 忽略 query/fragment
+- 帖子 URL 忽略 query/fragment
 
-拒绝：非 `posts/post` 路径、非数字 id、非白名单主机。
+拒绝：非白名单主机、非数字 id、空搜索、未知路径。
 
 ## 3. API
 
-`GET https://danbooru.donmai.us/posts/{id}.json`
+单帖：`GET https://danbooru.donmai.us/posts/{id}.json`
+
+画集：`GET /pools/{id}.json`（`post_ids` / `post_count`），
+帖子列表用 `GET /posts.json?tags=ordpool:{id}&limit=200&page={n}`。
+
+标签搜索：`GET /posts.json?tags={query}&limit=200&page={n}`。
 
 需要的字段：
 
@@ -38,7 +47,12 @@
 
 - 公开帖子不需要认证；
 - 受限标签需要 HTTP Basic：用户名 + API key；
-- 凭据存 app 私有存储，不进日志、不进备份明文；
+- 凭据存 app 私有存储，不进日志、不进备份明文；当前使用只读 API key（`Nexus-Readonly`）即可，
+  不调用写入接口；用 `GET /profile.json` 验证并显示用户名/级别；
+- Android 实现：用户名 + API key 用 Android Keystore 的 AES-GCM 加密；Authorization 按请求动态下发。
+  **只发给 Danbooru 官方 API 源站**，不发给 CDN / 镜像站（现有 `DanbooruClient` 的 provider 按 URL 前缀判断）。
+  多标签搜索限制：匿名 2、普通登录 3、Gold 无限；本功能需要登录才能突破普通标签限制；
+- 登录后不要求重启：现有 client 通过 authorization provider 在下一次请求自动带新头；
 - `User-Agent` 固定；
 - 默认 1 req/s；429/5xx 退避重试；404 不重试；
 - 同一 post 有缓存，避免重复请求。
@@ -46,33 +60,61 @@
 ## 5. 下载
 
 - `file_url` 可能是相对路径，按站点根解析；
-- `file_ext == "zip"`（ugoira）→ 用 `large_file_url`（webm），不拆帧；
+- `file_ext == "zip"`（ugoira）→ 下**原 zip**（内部是逐帧图片 + `animation.json`，带每帧延时），
+  查看器按延时轮播；不再退回 `large_file_url` 的 sample webm（只有 850px，且丢了帧延时）；
 - 文件名用 CDN basename；
 - 下载到目标目录，`.part` + rename，校验大小（未知大小则跳过）；
 - CDN 403/404：记录错误，不重试无限。
 
+### 5.1 ugoira（动图）
+
+- 原 zip 按内容 hash 落到 `danbooru/{hh}/{hh}/{sha256}.zip`，不拆帧、不转码；
+- `animation.json` 的 `frames[].delay` 单位是**毫秒**，每帧可不同（解析见 `UgoiraAnimation`）；
+- 查看器直接读 zip entry 解码（`Ugoira.Frames`），按 manifest 顺序与延时轮播；
+- 封面 / 缩略图取 zip 里的第一帧；
+- manifest 缺失时退回「按文件名排序 + 固定 100ms」，仍不黑屏。
+
 ## 6. 旁车 JSON
+
+Danbooru 的 sidecar 是 `DanbooruPostSidecar`（schema v2）：
 
 ```json
 {
+  "schema": 2,
   "site": "danbooru",
-  "id": "1234567",
-  "url": "https://danbooru.donmai.us/posts/1234567",
-  "rating": "s",
-  "tags": [{"name": "1girl", "category": "general"}],
-  "files": [{"url": "...", "name": "abc.png", "size": 123}]
+  "post_id": 12700185,
+  "parent_id": null,
+  "has_children": false,
+  "title": "blue_archive · mimizukuro",
+  "url": "https://danbooru.donmai.us/posts/12700185",
+  "rating": "e",
+  "fetched_at": 1765080000000,
+  "sha256": "7ec1…",
+  "size": 6333795,
+  "file": "7ec1….zip",
+  "source_url": "https://cdn.donmai.us/original/…",
+  "md5": "cab57d22d2b780c6754ffe05c4242122",
+  "raw": { "id": 12700185, "md5": "cab57d22…", "media_asset": { … }, … },
+  "tags": [{ "name": "hare_(blue_archive)", "category": "character" }]
 }
 ```
 
-- 与媒体同名（`abc.png` → `abc.json`）；
-- 导入器消费；扫描器忽略 JSON；
-- 字段变更要兼容旧旁车。
+- **`raw` 原样保存站点返回的整个 post 对象**：不裁剪、不改名，以后发现某个字段有用
+  时不需要重新请求；派生字段（title / tags / sha256…）仍写在顶层，便于恢复与快速读取。
+- **`md5`**：从原始 post 复制一份，下载前做内容去重时可直接用。
+- 与媒体同名（`abc.png` → `abc.json`），导入器消费，扫描器忽略 JSON。
+- 字段变更要兼容旧旁车：`raw` / `md5` 可空，v1 文件照常解析（`schema <= CURRENT_SCHEMA`）。
 
 ## 7. 去重与刷新
 
 - `external_ref(site, post, page)` 唯一；
-- 同一 post 重复下载：已存在则跳过/刷新；
-- 文件 hash 相同 → 复用 asset；
+- 同一 post 重复下载：`hasLocalCopy`（work + 文件 + sidecar 都在）→ 跳过；
+- 文件 hash 相同 → 复用 asset（写盘去重）；
+- **不同 post、相同内容**：`asset.md5` 有索引（来自 post 元数据）；
+  pool / 搜索 / 单帖在**建 work 之前**按 md5 过滤，命中则跳过整个重复 post，
+  不会留下空 work。整棵树为了关系完整不做 md5 跳过，只做同 post 判断。
+- 旧库的 md5 是空的：先在 Storage 页跑「回填 Danbooru 元数据」
+  （重新拉 post JSON → sidecar `raw`/`md5` → `asset.md5`）。
 - 标签按 [tagging.md](tagging.md) 的导入规则写。
 
 ## 8. Kotlin 接口（概念）
@@ -108,7 +150,7 @@ interface SourceAdapter {
 - URL 解析（有效/无效/镜像）；
 - JSON fixture → 标签分类；
 - 相对 `file_url`；
-- ugoira 回退；
+- ugoira 的 `animation.json` 帧延时解析；
 - 429/404；
 - 旁车导入幂等。
 
@@ -139,8 +181,10 @@ interface SourceAdapter {
 
 ### 实现范围声明
 
-当前仅实现：**Danbooru 单帖 → 图片下载 → metadata JSON 旁车**。
-其余（标签搜索、列表分页、其他站点、配置系统、后处理器、ugoira 拆帧）**均未实现**，按需再加。
+当前仅实现：**Danbooru 单帖 → 图片 / ugoira 下载 → metadata JSON 旁车**。
+其余（标签搜索、列表分页、其他站点、配置系统、后处理器）**均未实现**，按需再加。
+
+ugoira 的**拆帧播放**在 app 层（`library/Ugoira.kt`），`core/gallerydl` 只负责把原 zip 下下来。
 
 Kotlin 模块：`core/gallerydl`。
 
@@ -175,6 +219,10 @@ Danbooru 下 **`post_id` 就是 work 的身份**，与 nhentai 的 `gallery_id` 
 
 关系（parent/child/siblings）用 `work_edge` 表达，**不影响 work 的身份**。
 
+> 展示层（2026-12-19）：一棵本地关系树在库页面显示为**一张虚拟系列卡**
+> （根 work 作封面/标题），但这不是新 Work；虚拟系列不入库、不改变 work 身份。
+> 详见 ADR-AND-034。
+
 **孪生是推导出来的，不是存储的：**
 
 ```sql
@@ -207,17 +255,36 @@ WHERE e1.child_id = :a AND e2.child_id = :b
 
 - **保留已完成的** 29 张（含 sidecar，它们是完整的 work）；
 - 失败的那几个**记在任务结果里**，标出 `post_id` 与原因；
-- 用户在 UI 上能看到「47 张里成功 46、失败 1」，并重试失败的那几张。
+- 用户在 UI 上能看到「47 张里成功 46、失败 1」，点重试；
+- 当前实现是**整条任务重跑**（重新拉列表 + 逐张下载），下载/写库幂等；
+  只重试失败的那几张需要额外持久化失败项，属于后续优化。
 
 **不回滚**。理由：下载是幂等的，重试便宜；
 而回滚要删已落盘的几十个文件，风险更大（万一只删一半）。
 
-### 13.5 Pool 不参与导入
+### 13.5 Pool：默认不自动带出，但可以显式导入
 
-**完全不管 pool。** 理由见 §12 的反面案例（一条 post 属 20 个 pool）。
+**导入一个 post 时，不自动拉它所属的 pool。** 理由见 §12（一条 post 可属多个 pool，
+pool 是策展集合，不是父子关系）。
 
-但 pool 信息仍可写进 sidecar 作元数据（如果以后拿到），
-只作展示，不影响导入范围。
+但用户**明确贴一个 pool 链接**时，按 pool 的顺序导入全部帖子：
+
+- 用 `GET /pools/{id}.json` 校验并拿名称；
+- 用 `?tags=ordpool:{id}` 翻页取帖子（与 gallery-dl 的 `_collection_posts` 一致）；
+- 顺序 = pool 的 `post_ids` 顺序（而不是 id 倒序）。
+
+这是「用户显式选择」的结果，不是 post 导入的副作用。
+
+### 13.6 标签搜索：显式导入 + 先预览数量
+
+- 画集页（`/pools/{id}`）和搜索页（`/posts?tags=…`）在 WebView 工具栏都有整体导入按钮：
+  画集显示「导入画集」，搜索显示「导入搜索」；点它跳到下载页，**自动预览数量**，
+  确认后才入队（不直接下载）。搜索页的 URL query 原样保留，多标签组合（AND）也适用。
+- 翻页 `limit=200`，页数上限 50（防御异常分页）；过滤删除/无文件的帖。
+- 「下载」页先**预览**：只拉元数据、不写库、不下载，显示「共 N 张」；
+  用户确认后才入队。
+- pool / 搜索都是**扁平列表**：`DanbooruTree` 只是复用容器，`rootId` 取第一个节点
+  作锚点；只有列表内父子都存在时才连边。
 
 ---
 
@@ -232,6 +299,10 @@ Danbooru 上有三种看起来都像「一组图片」的东西，**但语义与
 | **Pool** | `/pools/{id}.json` 的 **`post_ids` 数组** | ✅ 站点权威 | 多对多（一 post 可属多 pool）|
 | **Parent/Child** | 帖子上的 **`parent_id`** 单亲链/树 | ❌ 无顺序概念 | 一个 post 只有一个 parent |
 | **Artist 散图** | `tag_string_artist` 标签匹配 | ❌ | 搜索式，无权威边界 |
+
+> 展示补记（2026-12-19）：网站关系栏的实际展示顺序是**父在前、children 按上传顺序**
+> （即 post ID 升序），但用户不能自定义 parent/child 顺序。Nexus 查看器把这套顺序
+> 展开为 DFS 先序（见 ADR-AND-031）；这不是站点定义的全局线性顺序。
 
 ### 实测案例（post 12201102）
 

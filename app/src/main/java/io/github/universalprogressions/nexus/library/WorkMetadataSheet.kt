@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,7 +34,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.universalprogressions.nexus.ui.capacityLabel
-import io.github.universalprogressions.nexus.model.Ownership
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
 import java.text.SimpleDateFormat
@@ -53,7 +53,6 @@ data class WorkMetadataUi(
     /** 来源 id（帖子号 / gallery id）。 */
     val post: String?,
     val kind: String,
-    val ownership: String,
     val layout: String,
     val createdAt: Long,
     val memberCount: Long,
@@ -74,6 +73,8 @@ data class WorkMetadataUi(
 fun WorkMetadataSheet(
     metadata: WorkMetadataUi?,
     onDismiss: () -> Unit,
+    /** 点标签：回到库列表并按这个标签筛选。 */
+    onTagClick: (String) -> Unit = {},
 ) {
     val noRipple = remember { MutableInteractionSource() }
 
@@ -137,7 +138,6 @@ fun WorkMetadataSheet(
                     })
                 }
                 MetaRow("类型", metadata.kind)
-                MetaRow("归属", metadata.ownership)
                 MetaRow("形态", metadata.layout)
                 MetaRow("加入时间", formatTime(metadata.createdAt))
                 MetaRow(
@@ -150,7 +150,7 @@ fun WorkMetadataSheet(
 
                 if (metadata.tags.isNotEmpty()) {
                     HorizontalDivider()
-                    TagSection(metadata.tags)
+                    TagSection(metadata.tags, onTagClick)
                 }
             }
         }
@@ -190,7 +190,10 @@ private fun MetaRow(label: String, value: String, monospace: Boolean = false) {
  * 元数据每次打开位置一致，用户能形成肌肉记忆。
  */
 @Composable
-private fun TagSection(tags: List<Pair<String, String>>) {
+private fun TagSection(
+    tags: List<Pair<String, String>>,
+    onTagClick: (String) -> Unit,
+) {
     val order = listOf("artist", "copyright", "character", "general", "meta")
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -217,11 +220,25 @@ private fun TagSection(tags: List<Pair<String, String>>) {
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.width(48.dp),
                 )
-                Text(
-                    text = names.joinToString("  "),
-                    style = MaterialTheme.typography.bodySmall,
+                FlowRow(
                     modifier = Modifier.weight(1f),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    names.forEach { name ->
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.clickable { onTagClick(name) },
+                        ) {
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -262,10 +279,6 @@ fun WorkDetailUiState.toMetadataUi(): WorkMetadataUi? {
             // 其它类型（Parallel / Series …）直接用枚举名，
             // 总比漏一个分支编译不过强 —— 加新类型时这里是唯一要回来看的地方。
             else -> summary.kind.name
-        },
-        ownership = when (summary.ownership) {
-            Ownership.Managed -> "托管"
-            Ownership.Original -> "就地"
         },
         layout = when (summary.layout) {
             WorkLayout.Folder -> "目录"

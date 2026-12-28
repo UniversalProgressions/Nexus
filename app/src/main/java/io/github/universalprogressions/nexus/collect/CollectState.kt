@@ -1,6 +1,9 @@
 package io.github.universalprogressions.nexus.collect
 
 import io.github.universalprogressions.nexus.common.LinkAnalysis
+import io.github.universalprogressions.nexus.gallerydl.DanbooruPoolRef
+import io.github.universalprogressions.nexus.gallerydl.DanbooruSearchRef
+import io.github.universalprogressions.nexus.gallerydl.DanbooruUrl
 import io.github.universalprogressions.nexus.importer.LinkAnalyzer
 
 /**
@@ -50,6 +53,28 @@ sealed interface CollectOffer {
         val url: String,
     ) : CollectOffer
 
+    /**
+     * 画集 / 标签搜索页面：可以一键导入整个集合。
+     *
+     * 和 [Importable] 分开，因为交互不同：集合不需要选「这一张 / 整棵树」，
+     * 而是先到下载页预览数量再确认。
+     */
+    data class CollectionImportable(
+        val site: String,
+        val summary: String,
+        val url: String,
+        val kind: Kind,
+    ) : CollectOffer {
+        enum class Kind { Pool, Search }
+
+        /** 工具栏按钮文案。 */
+        val actionLabel: String
+            get() = when (kind) {
+                Kind.Pool -> "导入画集"
+                Kind.Search -> "导入搜索"
+            }
+    }
+
     /** 认出了站点，但当前功能不足以处理——只解释，不给假按钮。 */
     data class NoticeOnly(
         val site: String,
@@ -73,11 +98,37 @@ object CollectDecision {
 
     fun offer(pageUrl: String): CollectOffer =
         when (val analysis = LinkAnalyzer.analyze(pageUrl)) {
-            is LinkAnalysis.Supported -> CollectOffer.Importable(
-                site = analysis.site,
-                summary = analysis.summary,
-                url = analysis.raw,
-            )
+            is LinkAnalysis.Supported -> {
+                // 画集 / 标签搜索可能一次匹配几百上千张，不能像单帖那样
+                // 在采集页一键入队（这里没有数量确认）。引导到下载页粘贴，
+                // 那边会先预览数量再决定。
+                val ref = if (analysis.site == "danbooru") {
+                    DanbooruUrl.parseAny(analysis.raw)
+                } else {
+                    null
+                }
+                if (ref is DanbooruPoolRef) {
+                    CollectOffer.CollectionImportable(
+                        site = analysis.site,
+                        summary = analysis.summary,
+                        url = analysis.raw,
+                        kind = CollectOffer.CollectionImportable.Kind.Pool,
+                    )
+                } else if (ref is DanbooruSearchRef) {
+                    CollectOffer.CollectionImportable(
+                        site = analysis.site,
+                        summary = analysis.summary,
+                        url = analysis.raw,
+                        kind = CollectOffer.CollectionImportable.Kind.Search,
+                    )
+                } else {
+                    CollectOffer.Importable(
+                        site = analysis.site,
+                        summary = analysis.summary,
+                        url = analysis.raw,
+                    )
+                }
+            }
 
             is LinkAnalysis.RecognizedButUnavailable -> CollectOffer.NoticeOnly(
                 site = analysis.site,

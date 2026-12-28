@@ -226,7 +226,7 @@ class GalleryImporterTest {
     }
 
     @Test
-    fun `unknown tags are skipped rather than invented`() = runTest {
+    fun `unknown tags are stored as source tags`() = runTest {
         // 词表里只有 big breasts，没有 not_in_vocabulary
         seedTags("big breasts")
         val dir = gallery("1.jpg" to "x")
@@ -239,8 +239,11 @@ class GalleryImporterTest {
 
         val result = importer.import(dir, s, sidecarFile(dir, s))
 
-        assertEquals("only the known tag is applied", 1, result.tagsApplied)
-        assertEquals("vocabulary must not grow", 1L, db.tags.count())
+        assertEquals("两个标签都应写入", 2, result.tagsApplied)
+        val unknown = db.tags.findByName("not_in_vocabulary")
+        assertNotNull("词表里没有的标签应被建为来源标签", unknown)
+        assertEquals(0L, unknown!!.postCount)
+        assertEquals(2L, db.tags.count())
     }
 
     // ---------------------------------------------------------------- 溯源

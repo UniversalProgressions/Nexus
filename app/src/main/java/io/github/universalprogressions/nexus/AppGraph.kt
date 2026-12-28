@@ -3,14 +3,17 @@ package io.github.universalprogressions.nexus
 import android.content.Context
 import android.os.Environment
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
+import io.github.universalprogressions.nexus.account.DanbooruAccountStore
 import io.github.universalprogressions.nexus.browse.DirectoryBrowser
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.PresetDatabase
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.gallerydl.DanbooruClient
 import io.github.universalprogressions.nexus.gallerydl.DanbooruTreeFetcher
+import io.github.universalprogressions.nexus.importer.DanbooruMetadataBackfill
 import io.github.universalprogressions.nexus.importer.GalleryImporter
 import io.github.universalprogressions.nexus.importer.WorkDeleter
+import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
 import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
@@ -254,9 +257,32 @@ object AppGraph {
      */
     fun danbooruClient(): DanbooruClient = DanbooruClient(
         httpClient = SharedHttpClient.instance,
+        // Login state is read per request, so existing ViewModels pick up
+        // the new credentials immediately after the user signs in.
+        authorizationProvider = { url -> DanbooruAccountStore.authorizationFor(url) },
     )
 
+    /** 登录页测试凭据用：候选凭据只对这个临时 client 生效，验证通过后才保存。 */
+    fun danbooruClientForCredentials(login: String, apiKey: String): DanbooruClient =
+        DanbooruClient(
+            httpClient = SharedHttpClient.instance,
+            authorization = DanbooruClient.basicAuth(login, apiKey),
+        )
+
     fun browser(): DirectoryBrowser = DirectoryBrowser(DirectoryBrowser.sharedRoot())
+
+    /**
+     * Danbooru 元数据回填（sidecar raw/md5 + asset.md5）。
+     *
+     * 每次新建：它是一个一次性的维护任务，不需要常驻单例。
+     */
+    fun danbooruMetadataBackfill(context: Context): DanbooruMetadataBackfill =
+        DanbooruMetadataBackfill(
+            database = database(context),
+            client = danbooruClient(),
+            writer = DanbooruLibraryWriter(Sha256Hasher()),
+            hasher = Sha256Hasher(),
+        )
 
     // 目前单设备单根。以后做多库根时这里要变成真正的标识。
     const val DEVICE_ID = "local"

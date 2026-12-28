@@ -10,6 +10,7 @@ import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -92,6 +93,51 @@ class DanbooruPostImporterTest {
             io.github.universalprogressions.nexus.model.LocationKind.Managed,
             locations.single().kind,
         )
+    }
+
+    @Test
+    fun `hasLocalCopy requires image and sidecar`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val post = post(42, parentId = null)
+        treeImporter.import(DanbooruTree(rootId = 42, nodes = listOf(post)))
+
+        val written = writer.write(
+            post,
+            "image-bytes".toByteArray(),
+            root,
+            "https://cdn/x.jpg",
+        ) as DanbooruLibraryWriter.Result.Success
+        postImporter.import(post, written)
+
+        assertTrue("图片 + sidecar 都在才算已下载", postImporter.hasLocalCopy(42))
+
+        assertTrue(written.sidecarFile.delete())
+        assertFalse("sidecar 缺失时必须重下", postImporter.hasLocalCopy(42))
+
+        assertTrue(written.imageFile.delete())
+        assertFalse(postImporter.hasLocalCopy(42))
+    }
+
+    @Test
+    fun `hasLocalContent dedups a different post with the same md5`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val first = post(42, parentId = null).copy(md5 = "aabbccdd")
+        treeImporter.import(DanbooruTree(rootId = 42, nodes = listOf(first)))
+
+        val written = writer.write(
+            first,
+            "image-bytes".toByteArray(),
+            root,
+            "https://cdn/x.jpg",
+        ) as DanbooruLibraryWriter.Result.Success
+        postImporter.import(first, written)
+
+        // 不同 post id、相同 md5：内容已经在库里。
+        val repost = post(43, parentId = null).copy(md5 = "aabbccdd")
+        assertTrue("相同 md5 的不同 post 应判定为已有内容", postImporter.hasLocalContent(repost))
+
+        assertTrue(written.imageFile.delete())
+        assertFalse("文件删了就不能再跳过", postImporter.hasLocalContent(repost))
     }
 
     @Test

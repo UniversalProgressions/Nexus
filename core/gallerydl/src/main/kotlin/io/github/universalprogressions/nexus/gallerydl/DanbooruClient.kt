@@ -6,11 +6,19 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.net.URLEncoder
 
 /**
  * Danbooru 单帖 API 客户端。
@@ -35,6 +43,11 @@ class DanbooruClient(
     private val authorization: String? = null,
     private val minIntervalMillis: Long = 1_000L,
     private val maxRetries: Int = 3,
+    /**
+     * 按请求 URL 动态取 Authorization 头（登录后无需重建客户端）。
+     * 调用方可以只在匹配的 API 源站返回凭据，避免把 key 发给 CDN / 镜像站。
+     */
+    private val authorizationProvider: ((String) -> String?)? = null,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -50,6 +63,60 @@ class DanbooruClient(
     /** 按 id 取单个 post。关系树遍历时用（手里只有 id，没有 URL）。 */
     suspend fun fetchPost(postId: Long, siteRoot: String = DEFAULT_SITE_ROOT): DanbooruPostDto =
         decodePost(get("${siteRoot.trimEnd('/')}/posts/$postId.json"))
+
+    /**
+     * 用当前认证身份读取自己的资料；登录页的「测试连接」用。
+     *
+     * `/profile.json` 需要认证；凭据无效时会由 [get] 抛出
+     * [GalleryDlException.Restricted]。只读 API key 也应当可以读取这里。
+     */
+    suspend fun fetchProfile(siteRoot: String = DEFAULT_SITE_ROOT): DanbooruProfile {
+        val raw = get("${siteRoot.trimEnd('/')}/profile.json")
+        val obj = try {
+            json.parseToJsonElement(raw) as? JsonObject
+                ?: throw IllegalArgumentException("profile response is not a JSON object")
+        } catch (e: Exception) {
+            throw GalleryDlException.BadResponse("failed to parse profile JSON", e)
+        }
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull
+            ?: throw GalleryDlException.BadResponse("profile JSON has no name")
+        return DanbooruProfile(
+            id = obj["id"]?.jsonPrimitive?.longOrNull,
+            name = name,
+            level = obj["level_string"]?.jsonPrimitive?.contentOrNull,
+        )
+    }
+
+    /**
+     * 按精确名字查询一个 Danbooru 标签的当前分类（0 general / 1 artist /
+     * 3 copyright / 4 character / 5 meta）。标签不存在时返回 null。
+     *
+     * 用于收藏条目的「角色 / 作者」徽标；本地词表缺失时由上层调用。
+     * 只读 GET `/tags.json?search[name]=...`，同样走动态认证和全局限流。
+     */
+    suspend fun fetchTag(
+        tagName: String,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+    ): DanbooruTag? {
+        if (tagName.isBlank()) return null
+        val encoded = URLEncoder.encode(tagName, "UTF-8")
+        val raw = get(
+            "${siteRoot.trimEnd('/')}/tags.json?search[name]=$encoded&limit=5",
+        )
+        val array = try {
+            json.parseToJsonElement(raw).jsonArray
+        } catch (e: Exception) {
+            throw GalleryDlException.BadResponse("failed to parse tag JSON", e)
+        }
+        for (element in array) {
+            val obj = element as? JsonObject ?: continue
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: continue
+            if (!name.equals(tagName, ignoreCase = true)) continue
+            val category = obj["category"]?.jsonPrimitive?.intOrNull ?: continue
+            return DanbooruTag(name = name, category = category)
+        }
+        return null
+    }
 
     /**
      * 取一个 post 的**全部直接子帖**，自动翻页。
@@ -87,11 +154,7 @@ class DanbooruClient(
                 append("&limit=").append(limit)
                 append("&page=").append(page)
             }
-            val batch = try {
-                json.decodeFromString<List<DanbooruPostDto>>(get(url))
-            } catch (e: Exception) {
-                throw GalleryDlException.BadResponse("failed to parse posts list JSON", e)
-            }
+            val batch = decodePosts(get(url))
             all += batch
             // 拿到的不足一页 → 已经到底
             if (batch.size < limit) break
@@ -107,10 +170,146 @@ class DanbooruClient(
         return all.filter { it.id != postId }
     }
 
+    /**
+     * 取一个 pool 的元数据。
+     *
+     * 404 / 删除的 pool 抛 [GalleryDlException.PostNotFound]；空的 pool 由调用方
+     * 决定怎么提示（通常和「搜索没结果」同一条路）。
+     */
+    suspend fun fetchPool(poolId: Long, siteRoot: String = DEFAULT_SITE_ROOT): DanbooruPoolDto {
+        val body = get("${siteRoot.trimEnd('/')}/pools/$poolId.json")
+        val pool = try {
+            json.decodeFromString<DanbooruPoolDto>(body)
+        } catch (e: Exception) {
+            throw GalleryDlException.BadResponse("failed to parse pool JSON", e)
+        }
+        if (pool.isDeleted) throw GalleryDlException.PostNotFound(poolId)
+        return pool
+    }
+
+    /**
+     * 取一个 pool 的元数据 + **按 pool 顺序**排列的全部帖子。
+     *
+     * 用搜索接口 `?tags=ordpool:{id}`（gallery-dl 的 `_collection_posts` 同款）：
+     * 这样不用按 `post_ids` 逐个发请求，也能自动翻页。
+     */
+    suspend fun fetchPoolContents(
+        poolId: Long,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+        limit: Int = MAX_PAGE_SIZE,
+        maxPages: Int = MAX_PAGES,
+    ): DanbooruPoolContents {
+        val pool = fetchPool(poolId, siteRoot)
+        val posts = fetchAllByTags("ordpool:$poolId", siteRoot, limit, maxPages)
+        if (posts.isEmpty()) throw GalleryDlException.EmptyResult(pool.label())
+        return DanbooruPoolContents(pool, posts)
+    }
+
+    /**
+     * 按标签搜索全部帖子（自动翻页）。
+     *
+     * 行为依据：gallery-dl 的 `DanbooruTagExtractor.posts()` ——
+     * `GET /posts.json?tags={tags}&limit={page_size}&page={n}`。
+     * 默认按 id 倒序；我们**不关心顺序**，只负责取全。
+     */
+    suspend fun searchPosts(
+        tags: String,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+        limit: Int = MAX_PAGE_SIZE,
+        maxPages: Int = MAX_PAGES,
+        /**
+         * 增量游标（UTC ISO-8601）。传入后附加
+         * `search[updated_at]=>=<游标>`；null 表示全量搜索。
+         */
+        updatedAfter: String? = null,
+    ): List<DanbooruPostDto> {
+        if (tags.isBlank()) throw GalleryDlException.BadResponse("empty tag query")
+        val posts = fetchAllByTags(tags, siteRoot, limit, maxPages, updatedAfter)
+        if (posts.isEmpty()) throw GalleryDlException.EmptyResult("tags: $tags")
+        return posts
+    }
+
+    /**
+     * 全量核对用的轻量搜索：只取 id、updated_at 和判断能否下载所需的字段。
+     *
+     * Danbooru 的列表默认没有 status；缺失时 DTO 按 active 处理，和普通搜索一致。
+     * 空结果返回空列表，方便核对报告「远端匹配 0 条」。
+     */
+    suspend fun searchPostStamps(
+        tags: String,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+        limit: Int = MAX_PAGE_SIZE,
+        maxPages: Int = MAX_PAGES,
+    ): List<DanbooruPostStamp> {
+        if (tags.isBlank()) throw GalleryDlException.BadResponse("empty tag query")
+        val posts = fetchAllByTags(
+            tags = tags,
+            siteRoot = siteRoot,
+            limit = limit,
+            maxPages = maxPages,
+            only = "id,updated_at,file_url,file_ext",
+        )
+        return posts.map { DanbooruPostStamp(id = it.id, updatedAt = it.updatedAt) }
+    }
+
+    /**
+     * 按 `tags` 参数翻页取帖子。
+     *
+     * 停止条件：某页不足 [limit]（到底）、或达到 [maxPages]（防御）。
+     * 服务端可能因为权限隐藏部分帖子，所以**不能**用第一页数量推断总数。
+     */
+    private suspend fun fetchAllByTags(
+        tags: String,
+        siteRoot: String,
+        limit: Int,
+        maxPages: Int,
+        updatedAfter: String? = null,
+        only: String? = null,
+    ): List<DanbooruPostDto> {
+        val encoded = URLEncoder.encode(tags, "UTF-8")
+        val updatedFilter = updatedAfter?.takeIf { it.isNotBlank() }?.let {
+            URLEncoder.encode(">=${it.trim()}", "UTF-8")
+        }
+        val all = LinkedHashMap<Long, DanbooruPostDto>()
+        var page = 1
+        while (true) {
+            val url = buildString {
+                append(siteRoot.trimEnd('/'))
+                append("/posts.json?tags=").append(encoded)
+                if (updatedFilter != null) {
+                    append("&search[updated_at]=").append(updatedFilter)
+                }
+                if (only != null) {
+                    append("&only=").append(URLEncoder.encode(only, "UTF-8"))
+                }
+                append("&limit=").append(limit)
+                append("&page=").append(page)
+            }
+            val batch = decodePosts(get(url))
+            batch.filter { it.isUsable }.forEach { all[it.id] = it }
+            if (batch.size < limit) break
+            page++
+            if (page > maxPages) break
+        }
+        return all.values.toList()
+    }
+
     private fun decodePost(body: String): DanbooruPostDto = try {
-        json.decodeFromString<DanbooruPostDto>(body)
+        val obj = json.parseToJsonElement(body) as? JsonObject
+            ?: throw IllegalArgumentException("post response is not a JSON object")
+        json.decodeFromJsonElement<DanbooruPostDto>(obj).copy(raw = obj)
     } catch (e: Exception) {
         throw GalleryDlException.BadResponse("failed to parse post JSON", e)
+    }
+
+    /** 列表接口：每个元素都保留原始 JSON（写 sidecar 用）。 */
+    private fun decodePosts(body: String): List<DanbooruPostDto> = try {
+        json.parseToJsonElement(body).jsonArray.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            json.decodeFromJsonElement<DanbooruPostDto>(obj).copy(raw = obj)
+        }
+    } catch (e: Exception) {
+        throw GalleryDlException.BadResponse("failed to parse posts list JSON", e)
     }
 
 
@@ -123,7 +322,7 @@ class DanbooruClient(
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
-            .apply { authorization?.let { header("Authorization", it) } }
+            .apply { authorizationFor(url)?.let { header("Authorization", it) } }
             .build()
 
         return execute(request)
@@ -133,7 +332,7 @@ class DanbooruClient(
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
-            .apply { authorization?.let { header("Authorization", it) } }
+            .apply { authorizationFor(url)?.let { header("Authorization", it) } }
             .build()
 
         execute(request).use { response ->
@@ -173,6 +372,22 @@ class DanbooruClient(
                         ?.removeSuffix(".json")
                         ?.toLongOrNull() ?: 0L
                     throw GalleryDlException.Restricted(postId)
+                }
+
+                response.code == 422 -> {
+                    // 标签数量超限时 Danbooru 返回 422 + JSON：
+                    // {"error":"PostQuery::TagLimitError","message":"You cannot search for more than N tags at a time."}
+                    // 把它转成能让 UI 提示「减少标签 / 升级账号」的专门错误，
+                    // 而不是只显示一个 HTTP 422。
+                    val body = response.body?.string().orEmpty()
+                    response.close()
+                    throw if (body.contains("PostQuery::TagLimitError")) {
+                        val limit = TAG_LIMIT_MESSAGE.find(body)
+                            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        GalleryDlException.TagLimit(limit)
+                    } else {
+                        GalleryDlException.BadResponse("HTTP 422")
+                    }
                 }
 
                 response.code == 429 -> {
@@ -220,6 +435,9 @@ class DanbooruClient(
     private fun backoffMillis(attempt: Int): Long =
         (1L shl (attempt - 1).coerceIn(0, 5)) * 500L
 
+    private fun authorizationFor(url: String): String? =
+        authorization ?: authorizationProvider?.invoke(url)
+
     companion object {
         /** 固定 UA（spec §4）。上游 gallery-dl 也固定 UA。 */
         const val USER_AGENT = "Nexus/0.1 (+https://github.com/UniversalProgressions/nexus)"
@@ -246,5 +464,27 @@ class DanbooruClient(
          */
         fun basicAuth(login: String, apiKey: String): String =
             Credentials.basic(login, apiKey)
+
+        private val TAG_LIMIT_MESSAGE =
+            Regex("""more than (\d+) tags at a time""", RegexOption.IGNORE_CASE)
     }
 }
+
+/** 已认证的 Danbooru 用户；`level` 来自 `level_string`，旧响应缺失时为 null。 */
+data class DanbooruProfile(
+    val id: Long?,
+    val name: String,
+    val level: String?,
+)
+
+/** `/tags.json` 里我们关心的最小字段。 */
+data class DanbooruTag(
+    val name: String,
+    val category: Int,
+)
+
+/** 全量核对用的轻量远端条目。 */
+data class DanbooruPostStamp(
+    val id: Long,
+    val updatedAt: String,
+)

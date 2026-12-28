@@ -15,3 +15,10 @@ INSERT OR REPLACE INTO meta(meta_key, meta_value) VALUES (?, ?);
 
 deleteMeta:
 DELETE FROM meta WHERE meta_key = ?;
+
+/**
+ * 本连接累计的已修改行数。只用于判断本地库是否发生过写入（收藏缩略图缓存失效），
+ * 不是业务版本号；进程/连接重建后重新开始。
+ */
+selectTotalChanges:
+SELECT total_changes();

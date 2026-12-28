@@ -13,7 +13,8 @@
 | 溯源 | Danbooru API、旁车 JSON、EXIF | 网络/文件 | 高 |
 | AI | 本地/远程模型 | 算力 | 视模型，默认 pending |
 
-AI 已明确搁置，但模型里保留位置：`source=ai`、`producer=模型名+版本`、`review` 默认 `pending`。
+AI **暂缓实现**，但模型里保留位置：`source=ai`、`producer=模型名+版本`、`review` 默认 `pending`。
+模型选型与实测见 [auto-tagging.md](auto-tagging.md)（PixAI Tagger v1.0，2026-12-07 实验）。
 
 ## 词表与标签身份
 

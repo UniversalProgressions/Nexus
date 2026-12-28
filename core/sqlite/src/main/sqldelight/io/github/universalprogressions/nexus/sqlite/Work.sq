@@ -2,14 +2,15 @@
 --
 -- 表结构在 migrations/1.sqm —— 本文件只放查询。
 --
--- **两个独立的维度**（见 core:model 的 Ownership / WorkLayout）：
---   ownership = original | managed   ← 能不能删文件
---   layout    = flat     | folder    ← 文件怎么摆
+-- 能不能删文件由 asset_location.kind 决定（见 core:model 的 LocationKind）。
+-- layout = flat | folder 决定文件怎么摆。
+-- 历史兼容：work.ownership 列仍在 SQLite 表里（不重建表/不丢数据），
+-- 但应用代码不再读取它，新插入使用列默认值。
 
 insertWork:
 INSERT INTO work(id, title, work_kind, created_at, source_site, source_post,
-                 ownership, layout, folder_path, sidecar_path)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                 layout, folder_path, sidecar_path)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 /** 按来源查 work。用于「同一 gallery 已导入过」的去重判断。 */
 selectWorkBySource:
@@ -35,17 +36,28 @@ selectWorkById:
 SELECT * FROM work WHERE id = ?;
 
 /**
- * 把 work 迁到新归属/新路径 —— 「整理」成功后调用（storage-layout.md §6）。
+ * 把 work 迁到新路径 —— 「整理」成功后调用（storage-layout.md §6）。
  *
- * 只动归属与位置，**不动 title / kind / source**：整理不改变作品是什么。
+ * 只动布局与位置，**不动 title / kind / source**：整理不改变作品是什么。
  */
 updateWorkPlacement:
 UPDATE work
-SET ownership = ?, layout = ?, folder_path = ?, sidecar_path = ?
+SET layout = ?, folder_path = ?, sidecar_path = ?
 WHERE id = ?;
 
 countWorks:
 SELECT COUNT(*) FROM work;
+
+/**
+ * 每个 work 的成员文件当前落在哪些 location.kind 上。
+ *
+ * 存储页/整理/删除用它推断文件由谁管理；不再从 work.ownership 推断。
+ * 没有任何 location 的 work 不会出现在结果里。
+ */
+selectWorkLocationKinds:
+SELECT DISTINCT wa.work_id AS work_id, l.kind AS kind
+FROM work_asset AS wa
+JOIN asset_location AS l ON l.asset_id = wa.asset_id;
 
 insertWorkAsset:
 INSERT OR IGNORE INTO work_asset(work_id, asset_id, role) VALUES (?, ?, ?);
@@ -79,6 +91,15 @@ ORDER BY position_hint, child_id;
 /** 直接父节点。理论上最多一个（单亲），但表允许 DAG，所以返回列表。 */
 selectParentWorks:
 SELECT parent_id FROM work_edge WHERE child_id = ?;
+
+/**
+ * 全部父子边。
+ *
+ * 库页面推导 Danbooru 虚拟系列、查看器推导整棵树的浏览序列时，
+ * 一次读齐后在前端做图遍历 —— 不用逐节点查询。库规模目前是几十到几百个 work。
+ */
+selectAllWorkEdges:
+SELECT parent_id, child_id FROM work_edge;
 
 /**
  * 同一父下的**孪生（siblings）** —— 除自己以外的兄弟。
@@ -119,7 +140,6 @@ SELECT
     w.created_at    AS created_at,
     w.source_site   AS source_site,
     w.source_post   AS source_post,
-    w.ownership     AS ownership,
     w.layout        AS layout,
     w.folder_path   AS folder_path,
     w.sidecar_path  AS sidecar_path,

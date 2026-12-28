@@ -18,6 +18,7 @@ import io.github.universalprogressions.nexus.model.Tagging
 import io.github.universalprogressions.nexus.model.WorkAssetRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 把**一个已下载好的 Danbooru post** 完整入库：
@@ -63,11 +64,16 @@ class DanbooruPostImporter(
 
         val hash = ContentHash(hexToBytes(written.sha256))
         val now = clock()
+        val sourceMd5 = post.md5?.takeIf { it.isNotBlank() }
 
         database.inTransaction {
             // ── 1. asset：按 hash 复用（同内容不同 post → 同一个 asset）──
             val existing = database.assets.findByHash(hash)
             val assetId: Id = if (existing != null) {
+                // 旧 asset 可能还没有来源 md5；顺手补上。
+                if (existing.md5 == null && sourceMd5 != null) {
+                    database.assets.updateMd5(existing.id, sourceMd5)
+                }
                 existing.id
             } else {
                 val created = Asset(
@@ -76,6 +82,7 @@ class DanbooruPostImporter(
                     indexedAt = now,
                     byteSize = written.size,
                     mediaKind = mediaKindOf(post.fileExt),
+                    md5 = sourceMd5,
                 )
                 database.assets.insert(created)
                 created.id
@@ -120,9 +127,9 @@ class DanbooruPostImporter(
             )
 
             // ── 5. 标签：打在 work 上（importer.md §2.1）─────────────
-            // 只有词表里存在的才写；未知的跳过（importer.md §2.2）。
+            // 词表里没有的标签也会新建（来源标签，importer.md §2.2）。
             post.tags().forEach { tag ->
-                val entity = database.tags.resolve(tag.name) ?: return@forEach
+                val entity = database.tags.resolveOrCreate(tag.name, tag.category) ?: return@forEach
                 database.taggings.upsert(
                     Tagging(
                         targetKind = TagTargetKind.Work,
@@ -143,6 +150,8 @@ class DanbooruPostImporter(
         "jpg", "jpeg", "png", "gif", "webp", "bmp", "avif" -> MediaKind.Image
         "mp4", "webm", "mkv", "avi", "mov" -> MediaKind.Video
         "mp3", "flac", "ogg", "m4a", "wav" -> MediaKind.Audio
+        // ugoira：原样保存的 zip，播放由查看器的 `Ugoira` 负责（不在这里拆帧）。
+        "zip" -> MediaKind.Archive
         else -> MediaKind.Other
     }
 
@@ -150,6 +159,43 @@ class DanbooruPostImporter(
         require(hex.length % 2 == 0) { "odd hex length: ${hex.length}" }
         return ByteArray(hex.length / 2) { i ->
             hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+    }
+
+    /**
+     * 这个 post 是否已经**完整落盘**：work 存在、成员路径存在、且 sidecar 也在。
+     *
+     * 用于下载前跳过：pool / 搜索可能重叠，重试也会再次遇到已经下过的 post。
+     * 只看路径存在还不够 —— `DanbooruLibraryWriter` 先写图片、后写 sidecar，
+     * 中途失败可能留下「图片在、sidecar 缺」的残局；那种情况必须重下。
+     */
+    fun hasLocalCopy(postId: Long): Boolean {
+        val work = database.works.findBySource(SITE, postId.toString()) ?: return false
+        return database.works.members(work.id).any { member ->
+            val path = member.path ?: return@any false
+            val image = File(path)
+            if (!image.isFile) return@any false
+            val sidecar = File(image.parentFile, image.nameWithoutExtension + ".json")
+            sidecar.isFile
+        }
+    }
+
+    /**
+     * 是否已经有这份**内容**：
+     *
+     * 1. 同一个 post 已完整落盘（[hasLocalCopy]）；
+     * 2. 或 `post.md5` 命中一个已有 asset，且该 asset 的文件还在。
+     *
+     * 第 2 条覆盖「不同 post id、同一张图」的转载。md5 来自元数据，
+     * 所以可以在下载前判断，不需要先下完算 sha256。
+     */
+    fun hasLocalContent(post: DanbooruPostDto): Boolean {
+        if (hasLocalCopy(post.id)) return true
+
+        val md5 = post.md5?.takeIf { it.isNotBlank() } ?: return false
+        val asset = database.assets.findByMd5(md5) ?: return false
+        return database.assets.locationsOf(asset.id).any { location ->
+            File(location.path).isFile
         }
     }
 

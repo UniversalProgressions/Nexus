@@ -17,6 +17,14 @@ sqldelight = "2.4.1"
 # Media3：视频播放。选 1.5.x 是因为它按 compileSdk 34/35 编译，
 # 在 minSdk 30 上跑没问题，且不要求更新的 AGP。
 media3 = "1.5.1"
+# 编译器目前是 Kotlin 2.2.10。0.43+ 用 Kotlin 2.4 发布，0.38.0 是
+# 与当前工具链对齐的最后一版；不要随手升到 0.46。
+markdownRenderer = "0.38.0"
+# Ktor 3.3.x 仍与当前 Kotlin 2.2.x 对齐；3.4+ 已升到 Kotlin 2.3，不要随手跟着升。
+ktor = "3.3.3"
+# smiley4/ktor-openapi 5.6.x 属于 Ktor 3.3.x 线（3.3.2 编译）。
+ktorOpenApi = "5.6.0"
+schemaKenerator = "2.6.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -38,11 +46,25 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
+markdown-renderer = { group = "com.mikepenz", name = "multiplatform-markdown-renderer", version.ref = "markdownRenderer" }
+markdown-renderer-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
 
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+ktor-server-core = { group = "io.ktor", name = "ktor-server-core", version.ref = "ktor" }
+ktor-server-cio = { group = "io.ktor", name = "ktor-server-cio", version.ref = "ktor" }
+ktor-server-cors = { group = "io.ktor", name = "ktor-server-cors", version.ref = "ktor" }
+ktor-server-content-negotiation = { group = "io.ktor", name = "ktor-server-content-negotiation", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { group = "io.ktor", name = "ktor-serialization-kotlinx-json", version.ref = "ktor" }
+ktor-openapi = { group = "io.github.smiley4", name = "ktor-openapi", version.ref = "ktorOpenApi" }
+# ktor-openapi 5.6.0 的 Gradle 元数据把 schema-kenerator 放在 runtimeElements；
+# Kotlin 编译 `SchemaGenerator.kotlinx(...)` 时需要编译器直接看到这些类。
+schema-kenerator-core = { group = "io.github.smiley4", name = "schema-kenerator-core", version.ref = "schemaKenerator" }
+schema-kenerator-reflection = { group = "io.github.smiley4", name = "schema-kenerator-reflection", version.ref = "schemaKenerator" }
+schema-kenerator-serialization = { group = "io.github.smiley4", name = "schema-kenerator-serialization", version.ref = "schemaKenerator" }
+schema-kenerator-swagger = { group = "io.github.smiley4", name = "schema-kenerator-swagger", version.ref = "schemaKenerator" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
 sqldelight-sqlite-driver = { group = "app.cash.sqldelight", name = "sqlite-driver", version.ref = "sqldelight" }
 sqldelight-ad = { group = "app.cash.sqldelight", name = "android-driver", version.ref = "sqldelight" }

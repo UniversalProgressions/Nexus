@@ -3,6 +3,7 @@ package io.github.universalprogressions.nexus.importer.layout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Danbooru 的 **post 级 sidecar** —— 一个 post 一份，与图片同名。
@@ -68,6 +69,20 @@ data class DanbooruPostSidecar(
     /** 原始文件 URL，重新下载时用。 */
     @SerialName("source_url") val sourceUrl: String = "",
 
+    /** 内容 md5（来自 API 原始 post；Danbooru 正常帖子都有）。 */
+    @SerialName("md5") val md5: String? = null,
+
+    /**
+     * 站点返回的**原始 post JSON**：不裁剪、不重命名，所有字段原样保留。
+     *
+     * 以前我们只存自己用到的字段，结果 API 里明明有 `md5`、`media_asset`
+     * 等信息，进了库就没了。现在把整份 post 对象留在这里；派生字段
+     * （title / tags / sha256…）仍写在顶层，方便快速读取与恢复。
+     *
+     * 旧 sidecar 没有这个字段，解码为 null，不影响兼容。
+     */
+    @SerialName("raw") val raw: JsonObject? = null,
+
     /** 站点原始标签。DB 重建时用它恢复 tagging。 */
     @SerialName("tags") val tags: List<Tag> = emptyList(),
 ) {
@@ -78,7 +93,8 @@ data class DanbooruPostSidecar(
     )
 
     companion object {
-        const val CURRENT_SCHEMA = 1
+        /** v2：新增 `md5` 与 `raw`（原始 post JSON）。v1 文件仍可读。 */
+        const val CURRENT_SCHEMA = 2
         const val SITE = "danbooru"
 
         val json: Json = Json {

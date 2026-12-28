@@ -90,7 +90,8 @@ fun tabOf(route: Route): AppTab? = when (route) {
     is Route.Collect -> AppTab.Collect
     Route.ImportHome, Route.Import, is Route.DanbooruImport -> AppTab.Import
     Route.Storage -> AppTab.Storage
-    is Route.Detail, is Route.Viewer -> null
+    is Route.Detail, is Route.Series, is Route.Viewer,
+    Route.Favorites, is Route.FavoriteEdit -> null
 }
 
 /**
