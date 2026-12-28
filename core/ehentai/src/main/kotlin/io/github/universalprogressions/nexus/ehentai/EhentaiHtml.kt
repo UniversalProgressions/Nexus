@@ -51,6 +51,12 @@ object EhentaiHtml {
         """id=["']gdn["'][^>]*>.*?<a[^>]*>(.*?)</a>""",
         RegexOption.DOT_MATCHES_ALL,
     )
+    private val imgTagPattern = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val anchorTagPattern = Regex("""<a\b[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+    private val idAttrPattern = Regex("""\bid\s*=\s*["']img["']""", RegexOption.IGNORE_CASE)
+    private val hrefAttrPattern = Regex("""\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
+    private val widthStylePattern = Regex("""\bwidth\s*:\s*(\d+)px""", RegexOption.IGNORE_CASE)
+    private val heightStylePattern = Regex("""\bheight\s*:\s*(\d+)px""", RegexOption.IGNORE_CASE)
 
     fun parse(html: String, ref: EhentaiRef): Snapshot {
         val title = text(titlePattern.find(html)?.groupValues?.get(1).orEmpty())
@@ -84,6 +90,39 @@ object EhentaiHtml {
             uploader = text(uploaderPattern.find(html)?.groupValues?.get(1).orEmpty())
                 .takeIf { it.isNotBlank() },
         )
+    }
+
+
+    /** 解析 `/s/<pageToken>/<gid>-<index>` 单页。 */
+    fun parsePage(html: String, page: EhentaiPage): EhentaiPageImage {
+        val imgTag = imgTagPattern.findAll(html)
+            .map { it.value }
+            .firstOrNull { idAttrPattern.containsMatchIn(it) }
+            ?: throw EhentaiException.BadResponse("missing page image (page ${page.index})")
+        val src = attrValue(imgTag, "src")
+            ?.let { decodeEntities(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: throw EhentaiException.BadResponse("missing page image src (page ${page.index})")
+        val style = attrValue(imgTag, "style").orEmpty()
+        val originalUrl = anchorTagPattern.findAll(html).firstNotNullOfOrNull { anchor ->
+            val text = text(anchor.groupValues[1])
+            if (!text.startsWith("Download original", ignoreCase = true)) null
+            else hrefAttrPattern.find(anchor.value)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }
+                ?.let(::decodeEntities)
+        }
+        return EhentaiPageImage(
+            pageIndex = page.index,
+            url = src,
+            originalUrl = originalUrl,
+            width = widthStylePattern.find(style)?.groupValues?.get(1)?.toIntOrNull() ?: 0,
+            height = heightStylePattern.find(style)?.groupValues?.get(1)?.toIntOrNull() ?: 0,
+        )
+    }
+
+    private fun attrValue(tag: String, name: String): String? {
+        val attr = Regex("""\b${Regex.escape(name)}\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
+            .find(tag) ?: return null
+        return attr.groupValues[1].ifBlank { attr.groupValues[2] }
     }
 
     private fun parseTags(block: String): List<EhentaiTag> {

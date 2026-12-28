@@ -59,6 +59,33 @@ class EhentaiClient(
         )
     }
 
+    /** 取单页 HTML 的显示图 URL（不下载图片）。 */
+    suspend fun fetchPageImage(page: EhentaiPage): EhentaiPageImage {
+        val html = get(page.url)
+        return try {
+            EhentaiHtml.parsePage(html, page)
+        } catch (e: EhentaiException.BadResponse) {
+            if (page.url.startsWith("https://exhentai.org/", ignoreCase = true)) {
+                throw EhentaiException.LoginRequired("exhentai 页面图片需要登录 cookies 或登录已失效")
+            }
+            throw e
+        }
+    }
+
+    /**
+     * 打开图片字节流（调用方 close）。
+     *
+     * 图片 CDN/hath 不需要 cookie；这里**不附带 Cookie**，避免把登录凭据发给旁站。
+     */
+    suspend fun openImage(url: String): Response {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", "https://e-hentai.org/")
+            .build()
+        return execute(request)
+    }
+
     private fun pageUrl(ref: EhentaiRef, index: Int): String {
         val base = baseUrlForHost(ref.host).trimEnd('/')
         val path = "$base/g/${ref.gid}/${ref.token}/"

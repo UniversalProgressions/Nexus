@@ -36,6 +36,7 @@ fun ImportHomeScreen(
     onLocalImport: () -> Unit,
     onDanbooruImport: () -> Unit,
     onNhentaiDirect: () -> Unit,
+    onEhentaiDirect: () -> Unit,
     /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
 ) {
@@ -65,6 +66,13 @@ fun ImportHomeScreen(
                 detail = "粘贴 nhentai gallery 链接，下载所有页面并自动保存到 Nexus/gallery。",
                 footnote = "需要「所有文件访问」权限；下载完成前不会创建作品。",
                 onClick = onNhentaiDirect,
+            )
+
+            ImportOptionCard(
+                title = "e-hentai / exhentai 直接下载",
+                detail = "粘贴 e-hentai 或 exhentai gallery 链接，按页下载页面图片并保存到 Nexus/gallery。",
+                footnote = "exhentai 需要先在下载页的 Cookies 设置里粘贴登录 cookie。",
+                onClick = onEhentaiDirect,
             )
 
             ImportOptionCard(

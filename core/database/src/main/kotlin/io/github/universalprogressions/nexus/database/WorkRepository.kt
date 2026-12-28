@@ -544,4 +544,4 @@ data class WorkSourceTagRef(
 )
 
 private fun defaultSourceKind(site: String): String =
-    if (site == "nhentai") "gallery" else "post"
+    if (site == "nhentai" || site == "e-hentai") "gallery" else "post"

@@ -1,7 +1,7 @@
 # 多来源画廊与来源内资产身份（e-hentai / nhentai）
 
 > 状态：v1 · 2026-12-28 · **设计定稿；尚未施工**。本页是施工前冻结的基线。
-> 施工进展（2026-12-28）：**第 1–4 步已完成**。3.sqm 已落地并真机迁移成功——
+> 施工进展（2026-12-28）：**第 1–5 步已完成**。3.sqm 已落地并真机迁移成功——
 > `asset.file_source_site` + `(file_source_site, content_hash)` 唯一、
 > `work_source`/`work_source_tag` 建表并回填、`work_asset.position` 及唯一索引、
 > `/Nexus/gallery/<workId>/` 与旧 nhentai 迁移、sidecar v2 读写均已完成。
@@ -14,7 +14,11 @@
 > staging；导入首页有「nhentai 直接下载」入口。
 > 第 4 步已完成：新增 `core:ehentai`（URL 解析、gallery HTML 解析、namespace 标签、
 > 全部分页页列表、cookie 客户端、加密 cookie 存储），并映射到
-> `WorkSourceMetadataService` 的 source/tag 输入；暂未做文件下载与登录 UI。
+> `WorkSourceMetadataService` 的 source/tag 输入。
+> 第 5 步已完成：单页 `#img` 显示图直链下载（`fullimg` 原图需登录，留作后续）、
+> `.nexus-staging` → EhentaiGalleryImporter → Organizer 的共享 gallery 流程、
+> file_source_site=e-hentai 的来源内资产身份；exhentai 复用 e-hentai/gallery/gid；
+> 下载页有 Cookies 设置对话框（加密保存）。
 > 完整进展见 [../todo.md](../todo.md)。
 > 相关：[data-model.md](data-model.md) · [storage-layout.md](storage-layout.md) ·
 > [nhentai.md](nhentai.md) · [decisions.md](../decisions.md)（ADR-AND-038）

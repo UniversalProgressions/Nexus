@@ -33,6 +33,15 @@ data class EhentaiPage(
     val url: String,
 )
 
+/** 单页 HTML 中实际可下载的图片（页面显示图；原始 fullimg 需要登录，另行处理）。 */
+data class EhentaiPageImage(
+    val pageIndex: Int,
+    val url: String,
+    val originalUrl: String? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
 @Serializable
 data class EhentaiTag(
     /** 站点原始 namespace（不含冒号，如 `female` / `artist`）。 */

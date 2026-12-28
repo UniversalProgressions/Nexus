@@ -122,6 +122,56 @@ class EhentaiAdapterTest {
         assertTrue(error.toString(), error is EhentaiException.LoginRequired)
     }
 
+    @Test
+    fun `page html exposes display image and original link`() {
+        val page = EhentaiPage(1, "tok1", "https://e-hentai.org/s/tok1/4438041-1")
+        val parsed = EhentaiHtml.parsePage(
+            """
+            <div id="i3"><a onclick="return load_image(2, 'tok2')">
+              <img id="img" src="https://cdn.example/h/1.webp" style="height:1611px;width:800px" />
+            </a></div>
+            <a href="https://e-hentai.org/fullimg/4438041/1/abc/1.png">Download original 1017 x 2048 1.47 MiB</a>
+            """.trimIndent(),
+            page,
+        )
+
+        assertEquals(1, parsed.pageIndex)
+        assertEquals("https://cdn.example/h/1.webp", parsed.url)
+        assertEquals(800, parsed.width)
+        assertEquals(1611, parsed.height)
+        assertEquals("https://e-hentai.org/fullimg/4438041/1/abc/1.png", parsed.originalUrl)
+    }
+
+    @Test
+    fun `page image fetch carries cookies but image download does not`() = runTest {
+        val imageUrl = server.url("/h/1.webp").toString()
+        server.enqueue(
+            MockResponse().setBody(
+                """<img id="img" src="$imageUrl" style="height:10px;width:20px" />""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("image-bytes"))
+        val client = EhentaiClient(
+            httpClient = OkHttpClient(),
+            cookieProvider = { "ipb_member_id=1; igneous=abc" },
+            minIntervalMillis = 0,
+        )
+        val page = EhentaiPage(1, "tok1", server.url("/s/tok1/4438041-1").toString())
+
+        val image = client.fetchPageImage(page)
+        client.openImage(image.url).use { response ->
+            assertEquals("image-bytes", response.body!!.string())
+        }
+
+        val pageRequest = server.takeRequest()
+        val imageRequest = server.takeRequest()
+        assertEquals("ipb_member_id=1; igneous=abc", pageRequest.getHeader("Cookie"))
+        assertEquals("20", image.width.toString())
+        assertEquals("10", image.height.toString())
+        assertEquals(null, imageRequest.getHeader("Cookie"))
+        assertEquals("https://e-hentai.org/", imageRequest.getHeader("Referer"))
+    }
+
     private fun pageHtml(
         numbers: IntRange,
         total: Int,

@@ -337,7 +337,7 @@ class LibraryOrganizer(
 
         fun toPath(root: File, multiFile: Boolean, galleryWorkId: String): LibraryPath {
             // e-hentai / nhentai（旧数据源 id 仍为 nhentai）共用来源中立的 gallery 目录。
-            if (site == LibraryPath.SITE_NHENTAI) {
+            if (site == LibraryPath.SITE_NHENTAI || site == LibraryPath.SITE_EHENTAI) {
                 return LibraryPath.Gallery(root, galleryWorkId)
             }
 

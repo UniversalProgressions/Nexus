@@ -160,6 +160,7 @@ sealed interface LibraryPath {
 
     companion object {
         const val SITE_NHENTAI = "nhentai"
+        const val SITE_EHENTAI = "e-hentai"
         const val SITE_DANBOORU = "danbooru"
         const val SITE_PIXIV = "pixiv"
 

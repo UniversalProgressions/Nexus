@@ -41,6 +41,8 @@ import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectViewModel
+import io.github.universalprogressions.nexus.importflow.EhentaiDirectScreen
+import io.github.universalprogressions.nexus.importflow.EhentaiDirectViewModel
 import io.github.universalprogressions.nexus.library.LibraryScreen
 import io.github.universalprogressions.nexus.library.LibraryViewModel
 import io.github.universalprogressions.nexus.library.PageViewerScreen
@@ -321,6 +323,7 @@ fun NexusAppRoot(
             onLocalImport = { stack = stack.push(Route.Import) },
             onDanbooruImport = { stack = stack.push(Route.DanbooruImport()) },
             onNhentaiDirect = { stack = stack.push(Route.NhentaiDirect) },
+            onEhentaiDirect = { stack = stack.push(Route.EhentaiDirect) },
             bottomBar = bottomBar,
         )
 
@@ -356,6 +359,31 @@ fun NexusAppRoot(
             }
             NhentaiDirectScreen(
                 vm = directVm,
+                onBack = { stack.pop()?.let { stack = it } },
+                onFinished = {
+                    libraryVm.reload()
+                    stack = stack.resetToRoot()
+                },
+                bottomBar = bottomBar,
+            )
+        }
+
+        Route.EhentaiDirect -> {
+            val ehentaiVm: EhentaiDirectViewModel = viewModel {
+                EhentaiDirectViewModel(
+                    importer = io.github.universalprogressions.nexus.importer.EhentaiGalleryImporter(
+                        database = AppGraph.database(context),
+                        hasher = io.github.universalprogressions.nexus.hashing.Sha256Hasher(),
+                        deviceId = AppGraph.DEVICE_ID,
+                        rootId = AppGraph.ROOT_ID,
+                    ),
+                    organizer = AppGraph.libraryOrganizer(context),
+                    root = AppGraph.libraryRoot(context),
+                    client = AppGraph.ehentaiClient(),
+                )
+            }
+            EhentaiDirectScreen(
+                vm = ehentaiVm,
                 onBack = { stack.pop()?.let { stack = it } },
                 onFinished = {
                     libraryVm.reload()
