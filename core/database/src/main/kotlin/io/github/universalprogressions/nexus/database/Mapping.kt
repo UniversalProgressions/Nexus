@@ -63,6 +63,7 @@ internal fun io.github.universalprogressions.nexus.sqlite.Asset.toModel(): Asset
     mediaKind = MediaKind.fromWireName(media_kind),
     forgottenAt = forgotten_at,
     md5 = md5,
+    fileSourceSite = file_source_site,
 )
 
 internal fun AssetLocationRow.toModel(): AssetLocation = AssetLocation(

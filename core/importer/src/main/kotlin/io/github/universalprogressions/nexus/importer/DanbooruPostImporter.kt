@@ -68,7 +68,7 @@ class DanbooruPostImporter(
 
         database.inTransaction {
             // ── 1. asset：按 hash 复用（同内容不同 post → 同一个 asset）──
-            val existing = database.assets.findByHash(hash)
+            val existing = database.assets.findByHash(SITE, hash)
             val assetId: Id = if (existing != null) {
                 // 旧 asset 可能还没有来源 md5；顺手补上。
                 if (existing.md5 == null && sourceMd5 != null) {
@@ -82,6 +82,7 @@ class DanbooruPostImporter(
                     indexedAt = now,
                     byteSize = written.size,
                     mediaKind = mediaKindOf(post.fileExt),
+                    fileSourceSite = SITE,
                     md5 = sourceMd5,
                 )
                 database.assets.insert(created)
@@ -193,7 +194,7 @@ class DanbooruPostImporter(
         if (hasLocalCopy(post.id)) return true
 
         val md5 = post.md5?.takeIf { it.isNotBlank() } ?: return false
-        val asset = database.assets.findByMd5(md5) ?: return false
+        val asset = database.assets.findByMd5(SITE, md5) ?: return false
         return database.assets.locationsOf(asset.id).any { location ->
             File(location.path).isFile
         }

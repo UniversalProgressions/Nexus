@@ -60,7 +60,7 @@ FROM work_asset AS wa
 JOIN asset_location AS l ON l.asset_id = wa.asset_id;
 
 insertWorkAsset:
-INSERT OR IGNORE INTO work_asset(work_id, asset_id, role) VALUES (?, ?, ?);
+INSERT OR IGNORE INTO work_asset(work_id, asset_id, role, position) VALUES (?, ?, ?, ?);
 
 /**
  * 把一个 asset 从 work 的成员里摘掉。
@@ -192,6 +192,7 @@ selectWorkMembers:
 SELECT
     wa.asset_id AS asset_id,
     wa.role     AS role,
+    wa.position AS position,
     a.byte_size AS byte_size,
     a.media_kind AS media_kind,
     COALESCE(
@@ -203,4 +204,4 @@ SELECT
 FROM work_asset AS wa
 JOIN asset AS a ON a.id = wa.asset_id
 WHERE wa.work_id = ?
-ORDER BY wa.role, path, wa.asset_id;
+ORDER BY wa.role, wa.position, path, wa.asset_id;

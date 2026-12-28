@@ -189,7 +189,7 @@ class LibraryRecovery(
             .filter { it.isFile && isMedia(it.name) && it.absolutePath !in claimed }
             .forEach { file ->
                 val hash = runCatching { hasher.hash(file) }.getOrNull() ?: return@forEach
-                linkOrCreate(file, hash, clock())
+                linkOrCreate(file, hash, clock(), fileSourceSite = "unknown")
                 assetsLinked++
                 unlisted += file
             }
@@ -264,7 +264,7 @@ class LibraryRecovery(
         database.inTransaction {
             resolved.forEach { item ->
                 val post = item.sidecar
-                val assetId = linkOrCreate(item.image, item.hash, now).also { linked++ }
+        val assetId = linkOrCreate(item.image, item.hash, now, SITE_DANBOORU).also { linked++ }
 
                 val existing = database.works.findBySource(SITE_DANBOORU, post.postId.toString())
                 val workId = existing?.id ?: run {
@@ -441,7 +441,7 @@ class LibraryRecovery(
 
         database.inTransaction {
             val assetIds = hashedFiles.map { (file, hash) ->
-                linkOrCreate(file, hash, now).also { linked++ }
+                linkOrCreate(file, hash, now, sidecar.site).also { linked++ }
             }
 
             if (assetIds.isEmpty()) return@inTransaction
@@ -507,14 +507,20 @@ class LibraryRecovery(
     // ------------------------------------------------------------ asset
 
     /** 登记一个文件为 asset + location；已存在则只补 location。 */
-    private fun linkOrCreate(file: File, hash: ContentHash, now: Long): Id {
-        val asset = database.assets.findByHash(hash) ?: run {
+    private fun linkOrCreate(
+        file: File,
+        hash: ContentHash,
+        now: Long,
+        fileSourceSite: String,
+    ): Id {
+        val asset = database.assets.findByHash(fileSourceSite, hash) ?: run {
             val created = Asset(
                 id = IdFactory.random(),
                 contentHash = hash,
                 indexedAt = now,
                 byteSize = file.length(),
                 mediaKind = mediaKindOf(file.name),
+                fileSourceSite = fileSourceSite,
             )
             database.assets.insert(created)
             created

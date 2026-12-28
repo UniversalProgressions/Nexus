@@ -1,25 +1,26 @@
 -- asset 与 location 的查询。
 --
 -- 表结构在 migrations/1.sqm —— 本文件只放查询。
--- 身份是 content_hash，不是路径（docs/spec/data-model.md §1）。
+-- 身份是 (file_source_site, content_hash)，不是路径；跨来源不比较/复用内容哈希。
+-- 见 docs/spec/multi-source-gallery.md（ADR-AND-038）。
 
 insertAsset:
-INSERT INTO asset(id, content_hash, indexed_at, byte_size, media_kind, md5)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO asset(id, content_hash, indexed_at, byte_size, media_kind, md5, file_source_site)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 
 insertAssetIfAbsent:
-INSERT OR IGNORE INTO asset(id, content_hash, indexed_at, byte_size, media_kind, md5)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT OR IGNORE INTO asset(id, content_hash, indexed_at, byte_size, media_kind, md5, file_source_site)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 
 selectAssetById:
 SELECT * FROM asset WHERE id = ?;
 
 selectAssetByHash:
-SELECT * FROM asset WHERE content_hash = ?;
+SELECT * FROM asset WHERE file_source_site = ? AND content_hash = ?;
 
-/** 按来源内容哈希查（Danbooru 的 post.md5）。用于下载前去重。 */
+/** 同一文件来源内、按来源内容哈希查（Danbooru 的 post.md5）。用于下载前去重。 */
 selectAssetByMd5:
-SELECT * FROM asset WHERE md5 = ? LIMIT 1;
+SELECT * FROM asset WHERE file_source_site = ? AND md5 = ? LIMIT 1;
 
 /** 补写 md5（旧行 / 回填任务用）。 */
 updateAssetMd5:

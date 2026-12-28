@@ -1,0 +1,29 @@
+-- 多来源元数据记录（ADR-AND-038）。表在 3.sqm。
+
+insertWorkSource:
+INSERT INTO work_source(
+    id, work_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectWorkSourcesForWork:
+SELECT * FROM work_source WHERE work_id = ? ORDER BY created_at, id;
+
+selectWorkSourceByIdentity:
+SELECT * FROM work_source
+WHERE site = ? AND source_kind = ? AND source_id = ?
+LIMIT 1;
+
+updateWorkSourceMetadata:
+UPDATE work_source
+SET url = ?, metadata_json = ?, fetched_at = ?
+WHERE id = ?;
+
+insertWorkSourceTag:
+INSERT OR REPLACE INTO work_source_tag(work_source_id, tag_id, raw_name, raw_category)
+VALUES (?, ?, ?, ?);
+
+selectWorkSourceTags:
+SELECT tag_id, raw_name, raw_category
+FROM work_source_tag
+WHERE work_source_id = ?
+ORDER BY raw_name;

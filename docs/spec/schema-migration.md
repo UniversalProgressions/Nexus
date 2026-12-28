@@ -11,6 +11,9 @@
 core/sqlite/src/main/sqldelight/io/github/universalprogressions/nexus/sqlite/
 ├─ 1.sqm      ← v1 → v2（同时也是 v2 的完整 schema）
 ├─ 2.sqm      ← v2 → v3：asset 增加 md5（来源内容哈希）
+├─ 3.sqm      ← v3 → v4（施工中，ADR-AND-038）：asset 增加 file_source_site 并改
+│                (file_source_site, content_hash) 唯一；新增 work_source /
+│                work_source_tag（并从旧 work.source_* 回填）；work_asset 增加 position
 ├─ Asset.sq   ← 只有查询
 ├─ Work.sq
 └─ …

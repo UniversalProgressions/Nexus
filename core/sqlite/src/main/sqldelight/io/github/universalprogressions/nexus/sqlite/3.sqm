@@ -1,0 +1,80 @@
+-- v3 → v4：多来源画廊基础（ADR-AND-038）
+--
+-- 1. asset 的资产身份按文件来源隔离：file_source_site + (file_source_site, content_hash)。
+-- 2. Work 级多来源元数据：work_source、work_source_tag。
+-- 3. 多页顺序准备：work_asset.position（已有成员默认 0，按文件名自然序兼容）。
+--    不在这里建唯一索引：旧成员全是 0，必须先按自然序回填后再加（见施工 TODO 第 1 步）。
+
+ALTER TABLE asset ADD COLUMN file_source_site TEXT NOT NULL DEFAULT 'unknown';
+
+-- 旧资产按它所在的唯一来源回填；被多个来源共享的旧资产保守归 unknown。
+UPDATE asset
+SET file_source_site = COALESCE(
+    (
+        SELECT MIN(w.source_site)
+        FROM work_asset AS wa
+        JOIN work AS w ON w.id = wa.work_id
+        WHERE wa.asset_id = asset.id AND w.source_site IS NOT NULL AND w.source_site <> ''
+    ),
+    'unknown'
+)
+WHERE (
+    SELECT COUNT(DISTINCT w.source_site)
+    FROM work_asset AS wa
+    JOIN work AS w ON w.id = wa.work_id
+    WHERE wa.asset_id = asset.id AND w.source_site IS NOT NULL AND w.source_site <> ''
+) <= 1;
+
+DROP INDEX asset_hash;
+CREATE UNIQUE INDEX asset_source_hash ON asset(file_source_site, content_hash);
+
+-- 旧 work.source_* 兼容索引与新表 work_source 同名；先改名保留旧查询兼容。
+DROP INDEX work_source;
+CREATE UNIQUE INDEX work_source_legacy ON work(source_site, source_post)
+    WHERE source_site IS NOT NULL AND source_post IS NOT NULL;
+
+CREATE TABLE work_source (
+    id            BLOB NOT NULL PRIMARY KEY,
+    work_id       BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    site          TEXT NOT NULL,
+    source_kind   TEXT NOT NULL,
+    source_id     TEXT NOT NULL,
+    url           TEXT,
+    metadata_json TEXT,
+    fetched_at    INTEGER,
+    created_at    INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX work_source_identity
+    ON work_source(site, source_kind, source_id);
+CREATE INDEX work_source_work ON work_source(work_id);
+
+CREATE TABLE work_source_tag (
+    work_source_id BLOB NOT NULL REFERENCES work_source(id) ON DELETE CASCADE,
+    tag_id         BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+    raw_name       TEXT NOT NULL,
+    raw_category   TEXT,
+    PRIMARY KEY (work_source_id, tag_id)
+) WITHOUT ROWID;
+
+CREATE INDEX work_source_tag_tag ON work_source_tag(tag_id);
+
+-- 现有 Work.source_site/source_post 回填成第一条 WorkSource。
+INSERT INTO work_source(
+    id, work_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
+)
+SELECT
+    randomblob(16),
+    id,
+    source_site,
+    CASE source_site WHEN 'nhentai' THEN 'gallery' ELSE 'post' END,
+    source_post,
+    NULL,
+    NULL,
+    NULL,
+    created_at
+FROM work
+WHERE source_site IS NOT NULL AND source_site <> ''
+  AND source_post IS NOT NULL AND source_post <> '';
+
+ALTER TABLE work_asset ADD COLUMN position INTEGER NOT NULL DEFAULT 0;

@@ -21,12 +21,17 @@ class AssetRepository(private val db: NexusDb) {
     fun findById(id: Id): Asset? =
         queries.selectAssetById(id.toBytes()).executeAsOneOrNull()?.toModel()
 
-    fun findByHash(hash: ContentHash): Asset? =
-        queries.selectAssetByHash(hash.toBytes()).executeAsOneOrNull()?.toModel()
+    /**
+     * 只在同一文件来源内按 SHA-256 查重；跨来源不比较、不复用 Asset。
+     *
+     * @param fileSourceSite `danbooru` / `nhentai` / `e-hentai` / `local` / `unknown`
+     */
+    fun findByHash(fileSourceSite: String, hash: ContentHash): Asset? =
+        queries.selectAssetByHash(fileSourceSite, hash.toBytes()).executeAsOneOrNull()?.toModel()
 
-    /** 按来源内容哈希查（Danbooru `post.md5`）；下载前去重用。 */
-    fun findByMd5(md5: String): Asset? =
-        queries.selectAssetByMd5(md5).executeAsOneOrNull()?.toModel()
+    /** 在同一文件来源内按来源内容哈希查（Danbooru `post.md5`）；下载前去重用。 */
+    fun findByMd5(fileSourceSite: String, md5: String): Asset? =
+        queries.selectAssetByMd5(fileSourceSite, md5).executeAsOneOrNull()?.toModel()
 
     /** 给旧 asset 补写来源 md5（回填/导入时）。 */
     fun updateMd5(id: Id, md5: String) {
@@ -41,6 +46,7 @@ class AssetRepository(private val db: NexusDb) {
             asset.byteSize,
             asset.mediaKind.wireName,
             asset.md5,
+            asset.fileSourceSite,
         )
     }
 
@@ -58,9 +64,10 @@ class AssetRepository(private val db: NexusDb) {
             asset.byteSize,
             asset.mediaKind.wireName,
             asset.md5,
+            asset.fileSourceSite,
         )
         // 无论插入成功与否，都返回「这个 hash 现在的 asset」
-        return findByHash(asset.contentHash) ?: asset
+        return findByHash(asset.fileSourceSite, asset.contentHash) ?: asset
     }
 
     /** 遗忘：写墓碑，不删行（data-model.md §4）。 */

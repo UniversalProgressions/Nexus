@@ -169,10 +169,11 @@ class LibraryOrganizer(
         target: LibraryPath,
     ): Int {
         var moved = 0
+        val fileSourceSite = database.works.findById(workId)?.source?.site ?: "unknown"
 
         written.all.forEach { file ->
             val hash = hasherHash(file.sha256) ?: return@forEach
-            val asset = database.assets.findByHash(hash) ?: return@forEach
+            val asset = database.assets.findByHash(fileSourceSite, hash) ?: return@forEach
 
             // 旧位置：不在新 work 目录下的那些。分三种情况，**不能一律删行**：
             // - Original（就地的源）：整理完就不属于这个 work 了，删行、不动文件；

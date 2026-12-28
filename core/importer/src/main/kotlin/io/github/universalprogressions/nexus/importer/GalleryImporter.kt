@@ -132,7 +132,7 @@ class GalleryImporter(
 
             // ── 3. asset / location ────────────────────────────────────
             batch.hashes.forEach { (file, hash) ->
-                val existing = database.assets.findByHash(hash)
+                val existing = database.assets.findByHash(NhentaiSidecar.SITE, hash)
                 val assetId: Id
 
                 if (existing != null) {
@@ -145,6 +145,7 @@ class GalleryImporter(
                         indexedAt = now,
                         byteSize = file.length(),
                         mediaKind = MediaKind.Image,
+                        fileSourceSite = NhentaiSidecar.SITE,
                     )
                     database.assets.insert(asset)
                     assetId = asset.id

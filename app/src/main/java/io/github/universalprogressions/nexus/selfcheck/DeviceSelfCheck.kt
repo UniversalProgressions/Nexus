@@ -127,7 +127,9 @@ object DeviceSelfCheck {
             val rejected = runCatching {
                 val assetId = ByteArray(16) { 1 }
                 val hash = ByteArray(32) { 2 }
-                db.db.assetQueries.insertAsset(assetId, hash, System.currentTimeMillis(), 0, "image", null)
+                db.db.assetQueries.insertAsset(
+                    assetId, hash, System.currentTimeMillis(), 0, "image", null, "unknown",
+                )
                 db.db.assetQueries.insertLocation(
                     ByteArray(16) { 10 }, assetId, "dev", "/a.png",
                     "root", "original", 1, 0, 1, 1, 1,

@@ -3,7 +3,8 @@ package io.github.universalprogressions.nexus.model
 /**
  * 一份内容。
  *
- * 身份是 [contentHash] —— **路径不是身份，路径只是位置**（见 data-model.md §1）。
+ * 身份是 **同一文件来源内**的 [contentHash]；路径不是身份。
+ * 不同来源即使内容哈希相同也不复用 Asset（见 multi-source-gallery.md / ADR-AND-038）。
  * 同一个文件出现在多个位置 → 一个 asset、多个 [AssetLocation]。
  *
  * @param id 实体 ID。
@@ -29,6 +30,13 @@ data class Asset(
      * 非 Danbooru 来源或旧数据为 null。
      */
     val md5: String? = null,
+    /**
+     * 实际文件字节来自哪个来源（`danbooru` / `nhentai` / `e-hentai` / `local` / `unknown`）。
+     *
+     * 与元数据的 `work_source.site` 分离：一个 Work 可以同时有 e-hentai 和 nhentai
+     * 元数据，但图片文件实际来自哪个来源就记录在这里；去重只看同一来源内部。
+     */
+    val fileSourceSite: String = "unknown",
 ) {
     /** 是否已被遗忘（墓碑）。 */
     val isForgotten: Boolean get() = forgottenAt != null

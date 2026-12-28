@@ -144,7 +144,12 @@ class LibraryScanner(
                                 val existingLocation =
                                     database.assets.findLocation(deviceId, entry.path)
 
-                                val existingAsset = database.assets.findByHash(hash)
+                                // 保留该路径原来所属的来源；新发现的文件归 unknown。
+                                // 扫描不做跨来源哈希去重。
+                                val fileSourceSite = existingLocation
+                                    ?.let { database.assets.findById(it.assetId)?.fileSourceSite }
+                                    ?: "unknown"
+                                val existingAsset = database.assets.findByHash(fileSourceSite, hash)
                                 val assetId: Id
 
                                 if (existingAsset != null) {
@@ -156,6 +161,7 @@ class LibraryScanner(
                                         indexedAt = now,
                                         byteSize = entry.size,
                                         mediaKind = mediaKindOf(entry.path),
+                                        fileSourceSite = fileSourceSite,
                                     )
                                     database.assets.insert(created)
                                     assetId = created.id

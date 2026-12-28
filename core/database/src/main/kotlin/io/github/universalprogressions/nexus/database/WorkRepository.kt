@@ -3,6 +3,7 @@ package io.github.universalprogressions.nexus.database
 import io.github.universalprogressions.nexus.common.NaturalOrder
 import io.github.universalprogressions.nexus.common.tag.TagCategory
 import io.github.universalprogressions.nexus.model.Id
+import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.MediaKind
 import io.github.universalprogressions.nexus.model.Work
@@ -11,6 +12,7 @@ import io.github.universalprogressions.nexus.model.WorkEdge
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
 import io.github.universalprogressions.nexus.model.WorkSource
+import io.github.universalprogressions.nexus.model.WorkSourceRecord
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 
 /**
@@ -85,7 +87,120 @@ class WorkRepository(private val db: NexusDb) {
             work.folderPath,
             work.sidecarPath,
         )
+        // 多来源模型的兼容写入：旧单 source 字段会自动生成第一条 work_source。
+        // 后续 Step 2 会切到显式的多来源写入；这里先保证新 Work 不会漏掉 SourceRecord。
+        val source = work.source
+        if (source != null && source.site.isNotBlank() && source.post.isNotBlank()) {
+            addSource(
+                workId = work.id,
+                site = source.site,
+                sourceKind = if (source.site == "nhentai") "gallery" else "post",
+                sourceId = source.post,
+                createdAt = work.createdAt,
+            )
+        }
     }
+
+    // ------------------------------------------------------------ 多来源
+
+    fun sources(workId: Id): List<WorkSourceRecord> =
+        db.workSourceQueries.selectWorkSourcesForWork(workId.toBytes())
+            .executeAsList()
+            .map { row ->
+                WorkSourceRecord(
+                    id = row.id.toId(),
+                    workId = row.work_id.toId(),
+                    site = row.site,
+                    sourceKind = row.source_kind,
+                    sourceId = row.source_id,
+                    url = row.url,
+                    metadataJson = row.metadata_json,
+                    fetchedAt = row.fetched_at,
+                    createdAt = row.created_at,
+                )
+            }
+
+    fun findSource(site: String, sourceKind: String, sourceId: String): WorkSourceRecord? =
+        db.workSourceQueries.selectWorkSourceByIdentity(site, sourceKind, sourceId)
+            .executeAsOneOrNull()
+            ?.let { row ->
+                WorkSourceRecord(
+                    id = row.id.toId(),
+                    workId = row.work_id.toId(),
+                    site = row.site,
+                    sourceKind = row.source_kind,
+                    sourceId = row.source_id,
+                    url = row.url,
+                    metadataJson = row.metadata_json,
+                    fetchedAt = row.fetched_at,
+                    createdAt = row.created_at,
+                )
+            }
+
+    /**
+     * 追加一条来源元数据；同一 (site, source_kind, source_id) 已存在时返回已有记录。
+     * 注意：existence 代表它已挂在某个 Work 上；调用方据此决定是否合并/提示冲突。
+     */
+    fun addSource(
+        workId: Id,
+        site: String,
+        sourceKind: String,
+        sourceId: String,
+        url: String? = null,
+        metadataJson: String? = null,
+        fetchedAt: Long? = null,
+        createdAt: Long = System.currentTimeMillis(),
+    ): WorkSourceRecord {
+        findSource(site, sourceKind, sourceId)?.let { return it }
+        val id = IdFactory.random()
+        db.workSourceQueries.insertWorkSource(
+            id.toBytes(),
+            workId.toBytes(),
+            site,
+            sourceKind,
+            sourceId,
+            url,
+            metadataJson,
+            fetchedAt,
+            createdAt,
+        )
+        return WorkSourceRecord(
+            id = id,
+            workId = workId,
+            site = site,
+            sourceKind = sourceKind,
+            sourceId = sourceId,
+            url = url,
+            metadataJson = metadataJson,
+            fetchedAt = fetchedAt,
+            createdAt = createdAt,
+        )
+    }
+
+    fun addSourceTag(
+        workSourceId: Id,
+        tagId: Id,
+        rawName: String,
+        rawCategory: String?,
+    ) {
+        db.workSourceQueries.insertWorkSourceTag(
+            workSourceId.toBytes(),
+            tagId.toBytes(),
+            rawName,
+            rawCategory,
+        )
+    }
+
+    fun sourceTags(workSourceId: Id): List<WorkSourceTagRef> =
+        db.workSourceQueries.selectWorkSourceTags(workSourceId.toBytes())
+            .executeAsList()
+            .map { row ->
+                WorkSourceTagRef(
+                    tagId = row.tag_id.toId(),
+                    rawName = row.raw_name,
+                    rawCategory = row.raw_category,
+                )
+            }
 
     /**
      * 把 asset 加进 work。
@@ -93,8 +208,13 @@ class WorkRepository(private val db: NexusDb) {
      * 复合主键 `(work_id, asset_id, role)` 允许同一个 asset 在同一 work 里
      * 担任多个 role（data-model.md §2）。
      */
-    fun addAsset(workId: Id, assetId: Id, role: WorkAssetRole = WorkAssetRole.Page) {
-        queries.insertWorkAsset(workId.toBytes(), assetId.toBytes(), role.wireName)
+    fun addAsset(
+        workId: Id,
+        assetId: Id,
+        role: WorkAssetRole = WorkAssetRole.Page,
+        position: Int = 0,
+    ) {
+        queries.insertWorkAsset(workId.toBytes(), assetId.toBytes(), role.wireName, position.toLong())
     }
 
     /**
@@ -330,19 +450,22 @@ class WorkRepository(private val db: NexusDb) {
      * SQL 里已经按 `path` 粗排过了，这里只是把 `2.jpg` 修正到 `10.jpg` 前面。
      */
     fun members(workId: Id): List<WorkMember> =
-        queries.selectWorkMembers(workId.toBytes()) { assetId, role, byteSize, mediaKind, path ->
+        queries.selectWorkMembers(workId.toBytes()) { assetId, role, position, byteSize, mediaKind, path ->
             WorkMember(
                 assetId = assetId.toId(),
                 role = WorkAssetRole.fromWireName(role),
+                position = position.toInt(),
                 byteSize = byteSize,
                 mediaKind = MediaKind.fromWireName(mediaKind),
                 path = path,
             )
         }.executeAsList()
-            // 按 role 分组，组内按文件名自然排序。
+            // 按 role 分组；先看显式 position（新导入），position 相同/旧数据全 0 时
+            // 回退到文件名自然排序，保证升级前已有作品顺序不变。
             // 直接对整表排会把 `cover` 之类的角色混进页序里。
             .sortedWith(
                 compareBy<WorkMember> { it.role.ordinal }
+                    .thenBy { it.position }
                     .thenBy(NaturalOrder.ByPath) { it.path.orEmpty() },
             )
 }
@@ -376,4 +499,13 @@ data class WorkMember(
     val mediaKind: MediaKind,
     /** 展示路径；null 表示文件不可用。 */
     val path: String?,
+    /** 作品内显式页序（ADR-AND-038）；旧数据全 0，用自然文件名排序兜底。 */
+    val position: Int = 0,
+)
+
+/** work_source_tag 的读模型（来源标签的原始值 + 映射后的 tag）。 */
+data class WorkSourceTagRef(
+    val tagId: Id,
+    val rawName: String,
+    val rawCategory: String?,
 )
