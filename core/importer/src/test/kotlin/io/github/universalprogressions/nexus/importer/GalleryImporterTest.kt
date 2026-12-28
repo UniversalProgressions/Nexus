@@ -206,6 +206,11 @@ class GalleryImporterTest {
         assertEquals(2, taggings.size)
         assertTrue(taggings.all { it.review == TagReview.Accepted })
         assertTrue(taggings.all { it.source == TagSource.Import })
+
+        val source = db.works.findSource("nhentai", "gallery", s.galleryId.toString())!!
+        val sourceTags = db.works.sourceTags(source.id)
+        assertEquals(setOf("big breasts", "sole female"), sourceTags.map { it.rawName }.toSet())
+        assertTrue(sourceTags.all { it.rawCategory == "general" })
     }
 
     @Test

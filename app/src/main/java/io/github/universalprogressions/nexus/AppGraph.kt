@@ -17,6 +17,7 @@ import io.github.universalprogressions.nexus.importer.WorkDeleter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importer.layout.GalleryDirectoryMigration
 import io.github.universalprogressions.nexus.database.WorkMemberPositionBackfill
+import io.github.universalprogressions.nexus.database.WorkSourceTagBackfill
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
 import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
@@ -118,6 +119,9 @@ object AppGraph {
                     // 旧多成员 work：按自然序把 position 固化，并启用 work_asset_order 唯一索引。
                     runCatching { WorkMemberPositionBackfill.run(db) }
                         .onFailure { Log.w("NexusMigration", "member position backfill failed", it) }
+                    // 旧 nhentai work 的 Import 标签补成 work_source_tag；新导入由 importer 写原始标签。
+                    runCatching { WorkSourceTagBackfill.run(db) }
+                        .onFailure { Log.w("NexusMigration", "work source tag backfill failed", it) }
                 }
             }
         }

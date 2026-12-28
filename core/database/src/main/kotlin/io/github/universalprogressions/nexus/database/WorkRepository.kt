@@ -60,20 +60,17 @@ class WorkRepository(private val db: NexusDb) {
             )
         }
 
-    /** 按来源查 work。用于「这个 gallery 已经导入过」的判断。 */
+    /**
+     * 按来源查 work（新模型：work_source）。用于「这个 gallery/post 已经导入过」的判断。
+     *
+     * 旧调用方只带 site + 站点内 id；site 的默认 kind 仍按 nhentai=gallery、
+     * 其它=post 兼容。新代码应优先用显式 [findWorkBySource]。
+     */
     fun findBySource(site: String, post: String): Work? =
-        queries.selectWorkBySource(site, post).executeAsOneOrNull()?.let { row ->
-            Work(
-                id = row.id.toId(),
-                title = row.title,
-                kind = WorkKind.fromWireName(row.work_kind),
-                createdAt = row.created_at,
-                source = WorkSource(site = site, post = post),
-                layout = WorkLayout.fromWireName(row.layout),
-                folderPath = row.folder_path,
-                sidecarPath = row.sidecar_path,
-            )
-        }
+        findWorkBySource(site, defaultSourceKind(site), post)
+
+    fun findWorkBySource(site: String, sourceKind: String, sourceId: String): Work? =
+        findSource(site, sourceKind, sourceId)?.let { findById(it.workId) }
 
     fun insert(work: Work) {
         queries.insertWork(
@@ -94,7 +91,7 @@ class WorkRepository(private val db: NexusDb) {
             addSource(
                 workId = work.id,
                 site = source.site,
-                sourceKind = if (source.site == "nhentai") "gallery" else "post",
+                sourceKind = defaultSourceKind(source.site),
                 sourceId = source.post,
                 createdAt = work.createdAt,
             )
@@ -138,8 +135,9 @@ class WorkRepository(private val db: NexusDb) {
             }
 
     /**
-     * 追加一条来源元数据；同一 (site, source_kind, source_id) 已存在时返回已有记录。
-     * 注意：existence 代表它已挂在某个 Work 上；调用方据此决定是否合并/提示冲突。
+     * 追加一条来源元数据；同一 (site, source_kind, source_id) 已挂在同一个 Work 时
+     * 幂等返回已有记录。若身份已属于另一个 Work，则抛 [IllegalStateException]：
+     * 同一远程对象只能挂一个 Work，不能静默“抢”过来。
      */
     fun addSource(
         workId: Id,
@@ -151,7 +149,12 @@ class WorkRepository(private val db: NexusDb) {
         fetchedAt: Long? = null,
         createdAt: Long = System.currentTimeMillis(),
     ): WorkSourceRecord {
-        findSource(site, sourceKind, sourceId)?.let { return it }
+        findSource(site, sourceKind, sourceId)?.let { existing ->
+            check(existing.workId == workId) {
+                "work_source identity $site/$sourceKind/$sourceId already belongs to ${existing.workId}"
+            }
+            return existing
+        }
         val id = IdFactory.random()
         db.workSourceQueries.insertWorkSource(
             id.toBytes(),
@@ -539,3 +542,6 @@ data class WorkSourceTagRef(
     val rawName: String,
     val rawCategory: String?,
 )
+
+private fun defaultSourceKind(site: String): String =
+    if (site == "nhentai") "gallery" else "post"

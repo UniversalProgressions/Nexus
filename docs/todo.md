@@ -11,17 +11,18 @@
   设计已冻结（2026-12-28）：来源中立的 `/Nexus/gallery/<workId>/`、`work_source` 多来源
   元数据、`asset.file_source_site` 与来源内去重、`work_source_tag`、`work_asset.position`
   及现有 nhentai 目录/data 迁移。**施工前先读**
-  [spec/multi-source-gallery.md](spec/multi-source-gallery.md)；施工中：第 1 步已完成
-  （2026-12-28），下一步第 2 步。
+  [spec/multi-source-gallery.md](spec/multi-source-gallery.md)；施工中：第 1、2 步已完成
+  （2026-12-28），下一步第 3 步。
   施工顺序（2026-12-28 确认）：
   - [x] **1. Schema + 数据迁移基础**（2026-12-28 完成：schema v4、来源内资产身份、
     gallery 目录与旧 nhentai 迁移、sidecar v2、position 回填与唯一索引）
     `work_source` / `work_source_tag` / `asset.file_source_site` / `work_asset.position`，
     来源内唯一键与 `findByHash(fileSourceSite, hash)`，`/Nexus/gallery/<workId>/` 与
     sidecar v2，迁移现有 nhentai 目录与数据。
-  - [ ] **2. 手动导入 / 元数据附加**
-    把现有 nhentai 导入流程切到新模型；支持对已有 Work 追加 nhentai/e-hentai 元数据
-    （可以先只做 metadata）。
+  - [x] **2. 手动导入 / 元数据附加**（2026-12-28 完成：findBySource 走 work_source、
+    nhentai 导入写 work_source_tag、WorkSourceMetadataService 支持给已有 Work 追加
+    另一来源 metadata+tags 且冲突拒绝/幂等、旧 nhentai Import 标签已回填
+    work_source_tag；UI 添加来源入口归第 7 步）
   - [ ] **3. nhentai 直接下载**
     暴露 v2 API 的 pages，下载到 staging，再提交为统一 gallery Work。
   - [ ] **4. e-hentai / exhentai 元数据适配器**

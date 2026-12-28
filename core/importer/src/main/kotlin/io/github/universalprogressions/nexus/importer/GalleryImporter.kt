@@ -129,6 +129,11 @@ class GalleryImporter(
                     sidecarPath = sidecarFile.absolutePath,
                 ),
             )
+            val workSource = database.works.findSource(
+                NhentaiSidecar.SITE,
+                "gallery",
+                sidecar.galleryId.toString(),
+            )
 
             // ── 3. asset / location ────────────────────────────────────
             batch.hashes.forEach { (file, hash) ->
@@ -205,6 +210,14 @@ class GalleryImporter(
                     ),
                 )
                 if (inserted) applied++
+                if (workSource != null) {
+                    database.works.addSourceTag(
+                        workSourceId = workSource.id,
+                        tagId = entity.id,
+                        rawName = tag.name,
+                        rawCategory = tag.sourceType.ifBlank { tag.category },
+                    )
+                }
             }
 
             // ── 5. ExternalRef：这个 work 来自哪个 gallery ─────────────

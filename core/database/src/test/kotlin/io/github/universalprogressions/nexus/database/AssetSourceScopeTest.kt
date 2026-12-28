@@ -97,14 +97,29 @@ class AssetSourceScopeTest {
         assertEquals(2, db.works.sources(workId).size)
         assertEquals(nhentai.id, db.works.findSource("nhentai", "gallery", "691431")?.id)
 
-        // same remote identity returns the existing record, not a second row
-        val duplicate = db.works.addSource(
-            workId = IdFactory.random(),
+        // same remote identity is already owned by this work: idempotent same work returns it
+        val sameWork = db.works.addSource(
+            workId = workId,
             site = "nhentai",
             sourceKind = "gallery",
             sourceId = "691431",
         )
-        assertEquals(nhentai.id, duplicate.id)
+        assertEquals(nhentai.id, sameWork.id)
+
+        // but another work cannot silently claim that identity
+        val otherWork = IdFactory.random()
+        db.works.insert(Work(id = otherWork, title = "other", createdAt = 30L))
+        assertTrue(
+            "same remote identity must be rejected for another work",
+            runCatching {
+                db.works.addSource(
+                    workId = otherWork,
+                    site = "nhentai",
+                    sourceKind = "gallery",
+                    sourceId = "691431",
+                )
+            }.isFailure,
+        )
         assertEquals(2, db.works.sources(workId).size)
     }
 
