@@ -17,13 +17,30 @@ data class LibrarySourceOption(
     val workCount: Int,
 )
 
-internal fun librarySourceKey(work: WorkSummary): String =
-    work.source?.site ?: MANUAL_SOURCE_FILTER
+/**
+ * 一个 Work 可以同时属于多个来源筛选项（一个 Work 多条 work_source）。
+ * 无任何来源时落到 manual；没有 sources 快照的旧测试数据回退到 legacy source。
+ */
+internal fun librarySourceKeys(work: WorkSummary): Set<String> {
+    val fromSources = work.sources.map { it.site }.filter { it.isNotBlank() }.toSet()
+    if (fromSources.isNotEmpty()) return fromSources
+    val legacy = work.source?.site
+    return if (legacy.isNullOrBlank()) setOf(MANUAL_SOURCE_FILTER) else setOf(legacy)
+}
+
+/** 卡片上紧凑显示的来源徽标（站点名；多来源用 · 连接）。 */
+internal fun librarySourceBadges(work: WorkSummary): List<String> {
+    val sites = work.sources.map { it.site }.filter { it.isNotBlank() }.distinct()
+    if (sites.isNotEmpty()) return sites.map(::librarySourceLabel)
+    return work.source?.site?.takeIf { it.isNotBlank() }?.let { listOf(librarySourceLabel(it)) }
+        .orEmpty()
+}
 
 internal fun librarySourceLabel(key: String): String = when (key) {
     MANUAL_SOURCE_FILTER -> "手动 / 无来源"
     "danbooru" -> "Danbooru"
     "nhentai" -> "nhentai"
+    "e-hentai" -> "e-hentai"
     "pixiv" -> "Pixiv"
     else -> key
 }
@@ -33,7 +50,12 @@ internal fun librarySourceLabel(key: String): String = when (key) {
  * 未来新增 source.site 时，只要有作品导入就会自动出现在筛选里。
  */
 internal fun librarySourceOptions(works: List<WorkSummary>): List<LibrarySourceOption> {
-    val counts = works.groupingBy(::librarySourceKey).eachCount()
+    val counts = mutableMapOf<String, Int>()
+    for (work in works) {
+        for (key in librarySourceKeys(work)) {
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+    }
     return counts
         .map { (key, count) -> LibrarySourceOption(key, librarySourceLabel(key), count) }
         .sortedWith(
@@ -48,7 +70,8 @@ internal fun librarySourceOptions(works: List<WorkSummary>): List<LibrarySourceO
 private fun sourceOrder(key: String): Int = when (key) {
     "danbooru" -> 0
     "nhentai" -> 1
-    "pixiv" -> 2
+    "e-hentai" -> 2
+    "pixiv" -> 3
     MANUAL_SOURCE_FILTER -> 10
     else -> 5
 }

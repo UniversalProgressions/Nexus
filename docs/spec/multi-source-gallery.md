@@ -19,6 +19,8 @@
 > `.nexus-staging` → EhentaiGalleryImporter → Organizer 的共享 gallery 流程、
 > file_source_site=e-hentai 的来源内资产身份；exhentai 复用 e-hentai/gallery/gid；
 > 下载页有 Cookies 设置对话框（加密保存）。
+> 第 6 步暂缓：2026-12-28 检查仓库没有现有 BT sidecar/引擎（仅设计文档），
+> 用户决定先跳过 torrent；第 7 步 UI 收尾进行中（已做多来源筛选/徽标显示）。
 > 完整进展见 [../todo.md](../todo.md)。
 > 相关：[data-model.md](data-model.md) · [storage-layout.md](storage-layout.md) ·
 > [nhentai.md](nhentai.md) · [decisions.md](../decisions.md)（ADR-AND-038）

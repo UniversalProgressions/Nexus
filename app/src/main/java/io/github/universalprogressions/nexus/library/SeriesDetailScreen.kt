@@ -337,8 +337,9 @@ private fun SeriesMemberCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val sourceBadges = librarySourceBadges(work)
                 Text(
-                    text = work.source?.label ?: "${work.memberCount} 页",
+                    text = sourceBadges.joinToString(" · ").ifBlank { "${work.memberCount} 页" },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

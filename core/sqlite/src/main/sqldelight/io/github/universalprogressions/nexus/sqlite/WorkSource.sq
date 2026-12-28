@@ -8,6 +8,9 @@ INSERT INTO work_source(
 selectWorkSourcesForWork:
 SELECT * FROM work_source WHERE work_id = ? ORDER BY created_at, id;
 
+selectAllWorkSources:
+SELECT * FROM work_source ORDER BY work_id, created_at, id;
+
 selectWorkSourceByIdentity:
 SELECT * FROM work_source
 WHERE site = ? AND source_kind = ? AND source_id = ?

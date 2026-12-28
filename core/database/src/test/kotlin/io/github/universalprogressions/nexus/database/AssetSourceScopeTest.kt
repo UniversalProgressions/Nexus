@@ -95,6 +95,10 @@ class AssetSourceScopeTest {
             createdAt = 20L,
         )
         assertEquals(2, db.works.sources(workId).size)
+        assertEquals(
+            setOf("nhentai", "danbooru"),
+            db.works.summaries().single { it.id == workId }.sources.map { it.site }.toSet(),
+        )
         assertEquals(nhentai.id, db.works.findSource("nhentai", "gallery", "691431")?.id)
 
         // same remote identity is already owned by this work: idempotent same work returns it

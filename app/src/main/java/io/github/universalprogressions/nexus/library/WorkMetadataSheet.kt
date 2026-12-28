@@ -52,6 +52,8 @@ data class WorkMetadataUi(
     val site: String?,
     /** 来源 id（帖子号 / gallery id）。 */
     val post: String?,
+    /** 所有来源元数据（多来源用多行展示：`site · sourceId`）。 */
+    val sources: List<String> = emptyList(),
     val kind: String,
     val layout: String,
     val createdAt: Long,
@@ -131,7 +133,9 @@ fun WorkMetadataSheet(
 
                 HorizontalDivider()
 
-                metadata.site?.let { site ->
+                if (metadata.sources.isNotEmpty()) {
+                    MetaRow("来源", metadata.sources.joinToString("\n"))
+                } else metadata.site?.let { site ->
                     MetaRow("来源", buildString {
                         append(site)
                         metadata.post?.let { append(" · ").append(it) }
@@ -268,11 +272,14 @@ private fun formatTime(millis: Long): String {
  */
 fun WorkDetailUiState.toMetadataUi(): WorkMetadataUi? {
     val summary = summary ?: return null
+    val sourceLines = summary.sources.map { "${it.site} · ${it.sourceId}" }
+        .ifEmpty { listOfNotNull(summary.source?.let { "${it.site} · ${it.post}" }) }
 
     return WorkMetadataUi(
         title = summary.title,
-        site = summary.source?.site,
-        post = summary.source?.post,
+        site = summary.sources.firstOrNull()?.site ?: summary.source?.site,
+        post = summary.sources.firstOrNull()?.sourceId ?: summary.source?.post,
+        sources = sourceLines,
         kind = when (summary.kind) {
             WorkKind.Standalone -> "单张"
             WorkKind.Sequence -> "组图"

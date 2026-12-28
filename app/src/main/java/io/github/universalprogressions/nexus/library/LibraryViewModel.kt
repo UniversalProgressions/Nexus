@@ -592,7 +592,9 @@ class LibraryViewModel(
 
         if (sourceFilters.isNotEmpty()) {
             // 多选来源是并集（OR）；标题/标签条件在上面已经过滤，整体是 AND。
-            result = result.filter { librarySourceKey(it) in sourceFilters }
+            result = result.filter { work ->
+                librarySourceKeys(work).any { key -> key in sourceFilters }
+            }
         }
 
         return result

@@ -328,7 +328,7 @@ class WorkRepository(private val db: NexusDb) {
         // 加列后重名，SQLDelight 自动加了尾随下划线。
         // 我们只用 work 表上的 source_site / source_post，这两列忽略。
         // 历史兼容：SQL 查询不再选出 work.ownership 列。
-        return queries.selectWorkSummaries { workId, title, kind, createdAt, sourceSite,
+        val works = queries.selectWorkSummaries { workId, title, kind, createdAt, sourceSite,
             sourcePost, layout, folderPath, sidecarPath, memberCount, coverPath,
             _, _ ->
             WorkSummary(
@@ -344,6 +344,23 @@ class WorkRepository(private val db: NexusDb) {
                 sidecarPath = sidecarPath,
             )
         }.executeAsList()
+        val sourcesByWork = db.workSourceQueries.selectAllWorkSources().executeAsList()
+            .groupBy({ it.work_id.toId() }) { row ->
+                WorkSourceRecord(
+                    id = row.id.toId(),
+                    workId = row.work_id.toId(),
+                    site = row.site,
+                    sourceKind = row.source_kind,
+                    sourceId = row.source_id,
+                    url = row.url,
+                    metadataJson = row.metadata_json,
+                    fetchedAt = row.fetched_at,
+                    createdAt = row.created_at,
+                )
+            }
+        return works.map { work ->
+            work.copy(sources = sourcesByWork[work.id].orEmpty())
+        }
     }
 
     /** work 的标签（已审核通过的）。 */
@@ -514,6 +531,8 @@ data class WorkSummary(
     val coverPath: String?,
     /** 来源；null 表示手动导入、无外部来源。 */
     val source: WorkSource? = null,
+    /** 多来源元数据记录（ADR-AND-038）。UI 的来源筛选/徽标以它为准；source 仅兼容旧逻辑。 */
+    val sources: List<WorkSourceRecord> = emptyList(),
     /** 形态。**决定删哪些路径**，见 [WorkLayout]。 */
     val layout: WorkLayout = WorkLayout.Flat,
     /** Work 对应的目录；仅目录类形态有值。 */

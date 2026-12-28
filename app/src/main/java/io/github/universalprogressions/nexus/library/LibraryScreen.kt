@@ -546,10 +546,11 @@ private fun WorkCard(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     } else {
-                        // 来源 gallery，帮用户区分同名作品
-                        work.source?.let { source ->
+                        // 多来源徽标；同一 Work 可有 nhentai + e-hentai 等元数据
+                        val sourceBadges = librarySourceBadges(work)
+                        if (sourceBadges.isNotEmpty()) {
                             Text(
-                                text = source.label,
+                                text = sourceBadges.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
