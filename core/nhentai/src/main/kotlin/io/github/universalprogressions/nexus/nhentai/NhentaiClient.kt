@@ -191,11 +191,11 @@ class NhentaiClient(
  * 实测返回 200。注意 nhentai 自己的路径有时带重复扩展名，
  * 原样使用——不要“修正”它。
  *
- * ## 为什么不要 pages
+ * ## pages 只用于直接下载
  *
  * 用户手上的 gallery 文件夹不一定是从这里下载的。常见情况是从别处拿到
  * **去广告的纯净版**，图片数量比 nhentai 上显示的少。
- * 所以页数不参与任何逻辑，也就不进模型——避免调用方误以为应当校验。
+ * 因此手动导入不能校验本地数量；pages 只给直接下载使用。
  */
 internal fun NhentaiGalleryDto.toDomain(): NhentaiGallery {
     val cover = if (cover.path.isBlank()) {
@@ -226,5 +226,16 @@ internal fun NhentaiGalleryDto.toDomain(): NhentaiGallery {
                 rawType = raw.type,
             )
         },
+        pages = pages
+            .filter { it.path.isNotBlank() }
+            .sortedBy { it.number }
+            .map { raw ->
+                NhentaiPage(
+                    number = raw.number,
+                    url = "${NhentaiUrl.IMAGE_HOST}/${raw.path.trimStart('/')}",
+                    width = raw.width,
+                    height = raw.height,
+                )
+            },
     )
 }

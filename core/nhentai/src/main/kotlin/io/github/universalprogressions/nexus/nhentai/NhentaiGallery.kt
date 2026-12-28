@@ -83,15 +83,17 @@ internal data class NhentaiTagDto(
  * 这是**来源数据**，不是我们的 asset —— 入库时由导入器转换成
  * `Asset` / `Work` / `Tagging`。
  *
- * ## 为什么没有 pages
+ * ## pages 只用于直接下载
  *
  * 用户手上的 gallery 文件夹不一定是从这里下载的。常见情况是从别处拿到
  * **去广告的纯净版**，图片数量比 nhentai 上显示的少。
- * 所以页数不参与任何逻辑，也就不进模型 —— 避免调用方误以为应当校验。
+ * 因此手动导入**不能**用 pages/num_pages 校验本地文件数量；pages 只用于
+ * nhentai 直接下载（按 API 顺序逐页下载）。
  *
  * @param mediaId 图片服务器上的目录名。**不是 gallery id**。
  * @param cover 封面 URL（已拼好完整地址），可能为空串。
  * @param tags 全部标签，已按 [TagCategory] 分类。
+ * @param pages v2 API 的逐页信息（已按 number 排序）；旧测试/纯元数据场景可空。
  */
 data class NhentaiGallery(
     val galleryId: Long,
@@ -99,6 +101,7 @@ data class NhentaiGallery(
     val titles: NhentaiTitles,
     val cover: NhentaiImage,
     val tags: List<NhentaiTag>,
+    val pages: List<NhentaiPage> = emptyList(),
 ) {
     /** 规范页面地址。 */
     val canonicalUrl: String get() = "https://nhentai.net/g/$galleryId"
@@ -125,6 +128,14 @@ data class NhentaiImage(
 ) {
     val isEmpty: Boolean get() = url.isBlank()
 }
+
+/** 一页可下载图片：站内页号、完整 URL、尺寸。 */
+data class NhentaiPage(
+    val number: Int,
+    val url: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
 
 /** 一个标签，已映射到我们的分类体系。 */
 data class NhentaiTag(

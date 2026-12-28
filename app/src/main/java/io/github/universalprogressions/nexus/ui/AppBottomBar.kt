@@ -88,7 +88,7 @@ fun AppTab.route(): Route? = when (this) {
 fun tabOf(route: Route): AppTab? = when (route) {
     is Route.Library -> AppTab.Library
     is Route.Collect -> AppTab.Collect
-    Route.ImportHome, Route.Import, is Route.DanbooruImport -> AppTab.Import
+    Route.ImportHome, Route.Import, Route.NhentaiDirect, is Route.DanbooruImport -> AppTab.Import
     Route.Storage -> AppTab.Storage
     is Route.Detail, is Route.Series, is Route.Viewer,
     Route.Favorites, is Route.FavoriteEdit -> null

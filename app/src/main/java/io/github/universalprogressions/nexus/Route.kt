@@ -56,6 +56,9 @@ sealed interface Route {
 
     data object Import : Route
 
+    /** nhentai 直接下载：粘贴 gallery 链接，pages 下载到 staging 后进入统一 gallery。 */
+    data object NhentaiDirect : Route
+
     /**
      * 导入首页：先选「本地文件夹登记」还是「Danbooru 链接导入」。
      *
@@ -126,6 +129,7 @@ sealed interface Route {
         is Series -> "series:$rootWorkId"
         is Viewer -> "viewer:$workId:$page"
         Import -> "import"
+        NhentaiDirect -> "nhentai-download"
         ImportHome -> "import-home"
         Favorites -> "favorites"
         is FavoriteEdit -> when {
@@ -164,6 +168,7 @@ sealed interface Route {
         /** 从字符串还原。无法识别时返回 null，调用方决定回退到哪。 */
         fun decode(text: String): Route? = when {
             text == "import" -> Import
+            text == "nhentai-download" -> NhentaiDirect
             text == "import-home" -> ImportHome
             text == "favorites" -> Favorites
             text == "favorite-edit" -> FavoriteEdit(null)

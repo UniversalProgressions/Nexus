@@ -39,6 +39,8 @@ import io.github.universalprogressions.nexus.importflow.ImportHomeScreen
 import io.github.universalprogressions.nexus.importflow.ImportQueueStore
 import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
+import io.github.universalprogressions.nexus.importflow.NhentaiDirectScreen
+import io.github.universalprogressions.nexus.importflow.NhentaiDirectViewModel
 import io.github.universalprogressions.nexus.library.LibraryScreen
 import io.github.universalprogressions.nexus.library.LibraryViewModel
 import io.github.universalprogressions.nexus.library.PageViewerScreen
@@ -318,6 +320,7 @@ fun NexusAppRoot(
         Route.ImportHome -> ImportHomeScreen(
             onLocalImport = { stack = stack.push(Route.Import) },
             onDanbooruImport = { stack = stack.push(Route.DanbooruImport()) },
+            onNhentaiDirect = { stack = stack.push(Route.NhentaiDirect) },
             bottomBar = bottomBar,
         )
 
@@ -337,6 +340,25 @@ fun NexusAppRoot(
                 onFinished = {
                     libraryVm.reload()
                     // 导入完成回库列表，清掉中间层级
+                    stack = stack.resetToRoot()
+                },
+                bottomBar = bottomBar,
+            )
+        }
+
+        Route.NhentaiDirect -> {
+            val directVm: NhentaiDirectViewModel = viewModel {
+                NhentaiDirectViewModel(
+                    importer = AppGraph.importer(context),
+                    organizer = AppGraph.libraryOrganizer(context),
+                    root = AppGraph.libraryRoot(context),
+                )
+            }
+            NhentaiDirectScreen(
+                vm = directVm,
+                onBack = { stack.pop()?.let { stack = it } },
+                onFinished = {
+                    libraryVm.reload()
                     stack = stack.resetToRoot()
                 },
                 bottomBar = bottomBar,

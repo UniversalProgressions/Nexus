@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 fun ImportHomeScreen(
     onLocalImport: () -> Unit,
     onDanbooruImport: () -> Unit,
+    onNhentaiDirect: () -> Unit,
     /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
 ) {
@@ -57,6 +58,13 @@ fun ImportHomeScreen(
                 // 现在真的会移动文件了，必须说清楚——这决定了用户还能不能找回原位置。
                 footnote = "复制并校验通过后，原文件夹里的图片会被删除。",
                 onClick = onLocalImport,
+            )
+
+            ImportOptionCard(
+                title = "nhentai 直接下载",
+                detail = "粘贴 nhentai gallery 链接，下载所有页面并自动保存到 Nexus/gallery。",
+                footnote = "需要「所有文件访问」权限；下载完成前不会创建作品。",
+                onClick = onNhentaiDirect,
             )
 
             ImportOptionCard(

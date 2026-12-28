@@ -71,10 +71,27 @@ class NhentaiMappingTest {
         assertTrue(g.cover.isEmpty)
     }
 
-    // ---------------------------------------------------------------- 页数
+    // ---------------------------------------------------------------- pages
     //
-    // 页数刻意不建模：用户手上的文件夹常常是去广告的纯净版，数量本就对不上。
-    // 由类型系统保证 —— NhentaiGallery 根本没有 pages 属性。
+    // pages 只用于直接下载；手动导入仍然不能用它校验本地文件夹数量。
+
+    @Test
+    fun `pages are exposed in order with full image urls and dimensions`() {
+        val pages = parse(FIXTURE).pages
+
+        assertEquals(2, pages.size)
+        assertEquals(1, pages[0].number)
+        assertEquals("https://i.nhentai.net/galleries/987654/1.webp", pages[0].url)
+        assertEquals(1280, pages[0].width)
+        assertEquals(1813, pages[0].height)
+        assertEquals(2, pages[1].number)
+        assertEquals("https://i.nhentai.net/galleries/987654/2.webp", pages[1].url)
+    }
+
+    @Test
+    fun `gallery without pages still works for metadata-only flows`() {
+        assertTrue(parse(FIXTURE_NO_COVER).pages.isEmpty())
+    }
 
     // ---------------------------------------------------------------- 标签
 
