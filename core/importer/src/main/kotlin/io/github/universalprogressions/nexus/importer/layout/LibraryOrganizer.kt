@@ -106,6 +106,12 @@ class LibraryOrganizer(
             return@withContext Result.Failed(Reason.TargetExists)
         }
 
+        val workSources = database.works.sources(workId)
+        val fileSourceSite = database.works.members(workId)
+            .asSequence()
+            .mapNotNull { database.assets.findById(it.assetId)?.fileSourceSite }
+            .firstOrNull()
+            ?: style.site
         val sidecar = LibrarySidecar(
             site = style.site,
             workId = style.workId,
@@ -115,6 +121,18 @@ class LibraryOrganizer(
             fetchedAt = System.currentTimeMillis(),
             artist = style.artist,
             tags = style.tags,
+            fileSourceSite = fileSourceSite,
+            sources = workSources.map { source ->
+                LibrarySidecar.Source(
+                    id = source.id.asUuidString(),
+                    site = source.site,
+                    sourceKind = source.sourceKind,
+                    sourceId = source.sourceId,
+                    url = source.url.orEmpty(),
+                    metadataJson = source.metadataJson,
+                    fetchedAt = source.fetchedAt,
+                )
+            },
         )
 
         // ── copy-first：先落盘，再动 DB ────────────────────────────
@@ -174,10 +192,17 @@ class LibraryOrganizer(
     ): Int {
         var moved = 0
         val fileSourceSite = database.works.findById(workId)?.source?.site ?: "unknown"
+        val roleByAsset = database.works.members(workId).associate { it.assetId to it.role }
+        val nextPosition = mutableMapOf<io.github.universalprogressions.nexus.model.WorkAssetRole, Int>()
 
         written.all.forEach { file ->
             val hash = hasherHash(file.sha256) ?: return@forEach
             val asset = database.assets.findByHash(fileSourceSite, hash) ?: return@forEach
+            val role = roleByAsset[asset.id]
+                ?: io.github.universalprogressions.nexus.model.WorkAssetRole.Page
+            val position = nextPosition.getOrDefault(role, 0)
+            database.works.setAssetPosition(workId, asset.id, role, position)
+            nextPosition[role] = position + 1
 
             // 旧位置：不在新 work 目录下的那些。分三种情况，**不能一律删行**：
             // - Original（就地的源）：整理完就不属于这个 work 了，删行、不动文件；

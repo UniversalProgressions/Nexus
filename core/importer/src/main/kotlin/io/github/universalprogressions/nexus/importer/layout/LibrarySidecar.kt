@@ -19,13 +19,12 @@ import kotlinx.serialization.json.Json
  * 一个 work 恰好一份 sidecar，无论它是 1 个文件还是 100 个文件。
  * 单文件 work 的 sidecar 命名为 `{work_id}.json`，多文件 work 是 `.nexus.json`。
  *
- * ## 为什么不存顺序
+ * ## 顺序与来源（v2）
  *
- * 顺序由**文件名**表达（storage-layout.md §4.4）。再存一份 `order`
- * 就是需要与磁盘同步的冗余数据，多一个损坏源，且 sidecar 就不再轻量可手改。
- *
- * 唯一例外的是 Danbooru pool —— 它的原始文件名不含顺序（`__artist_danbooru_123.jpg`），
- * 所以**写入时**在文件名前加 `{num:04}_` 前缀（§4.4.1）。顺序仍然是文件名的一部分。
+ * schema 2 起 files[] 的**数组顺序**是恢复成员页序（work_asset.position）的依据；
+ * 新写入的 sidecar 还保存 `sources[]`（一个 Work 的多条 work_source 快照）与
+ * `file_source_site`（实际文件的来源）。旧 schema 1 没有这些字段也能读：
+ * 用 legacy `site/work_id/kind` 作为唯一来源，成员顺序仍按旧 files 数组/文件名兼容。
  */
 @Serializable
 data class LibrarySidecar(
@@ -60,6 +59,12 @@ data class LibrarySidecar(
 
     /** 站点原始标签，已规范化。DB 重建时用它恢复 tagging。 */
     @SerialName("tags") val tags: List<Tag> = emptyList(),
+
+    /** schema 2：实际图片文件字节的来源（与元数据 site 区分）。旧文件为 null。 */
+    @SerialName("file_source_site") val fileSourceSite: String? = null,
+
+    /** schema 2：该 Work 的多来源元数据快照（旧 schema 1 为空，回退 legacy 字段）。 */
+    @SerialName("sources") val sources: List<Source> = emptyList(),
 ) {
 
     /**
@@ -98,8 +103,21 @@ data class LibrarySidecar(
         @SerialName("category") val category: String = "general",
     )
 
+    /** 一条 work_source 的 sidecar 快照。 */
+    @Serializable
+    data class Source(
+        /** 稳定来源记录 id；旧恢复时可以为空。 */
+        @SerialName("id") val id: String = "",
+        @SerialName("site") val site: String,
+        @SerialName("source_kind") val sourceKind: String,
+        @SerialName("source_id") val sourceId: String,
+        @SerialName("url") val url: String = "",
+        @SerialName("metadata_json") val metadataJson: String? = null,
+        @SerialName("fetched_at") val fetchedAt: Long? = null,
+    )
+
     companion object {
-        const val CURRENT_SCHEMA = 1
+        const val CURRENT_SCHEMA = 2
 
         const val SITE_NHENTAI = LibraryPath.SITE_NHENTAI
         const val SITE_DANBOORU = LibraryPath.SITE_DANBOORU

@@ -176,7 +176,14 @@ class GalleryImporter(
                     )
                 }
 
-                database.works.addAsset(workId, assetId, WorkAssetRole.Page)
+                // 唯一索引 work_asset_order 使用显式 position；organizer 之后会按最终
+                // 文件名自然序重写它，这里先保证导入阶段每个成员的位置唯一。
+                database.works.addAsset(
+                    workId,
+                    assetId,
+                    WorkAssetRole.Page,
+                    position = imported.size - 1,
+                )
             }
 
             // ── 4. 标签：打在 Work 上 ─────────────────────────────────

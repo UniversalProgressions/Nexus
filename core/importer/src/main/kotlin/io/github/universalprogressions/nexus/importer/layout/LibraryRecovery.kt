@@ -470,7 +470,34 @@ class LibraryRecovery(
                 )
             }
 
-            assetIds.forEach { database.works.addAsset(workId, it, WorkAssetRole.Page) }
+            // files[] 的数组顺序就是页序；恢复时同时回写 position。
+            assetIds.forEachIndexed { index, assetId ->
+                database.works.addAsset(workId, assetId, WorkAssetRole.Page, position = index)
+                database.works.setAssetPosition(workId, assetId, WorkAssetRole.Page, index)
+            }
+
+            // sidecar 2 的多来源快照恢复为 work_source；旧 sidecar 没有 sources[] 时
+            // 上面的 insert 已通过 legacy source 字段生成第一条。
+            sidecar.sources.forEach { source ->
+                if (source.site.isBlank() || source.sourceKind.isBlank() || source.sourceId.isBlank()) {
+                    return@forEach
+                }
+                val record = database.works.addSource(
+                    workId = workId,
+                    site = source.site,
+                    sourceKind = source.sourceKind,
+                    sourceId = source.sourceId,
+                    url = source.url.ifBlank { null },
+                    metadataJson = source.metadataJson,
+                    fetchedAt = source.fetchedAt,
+                )
+                database.works.updateSourceMetadata(
+                    record.id,
+                    source.url.ifBlank { null },
+                    source.metadataJson,
+                    source.fetchedAt,
+                )
+            }
 
             // external_ref：挂在第一张图上，page = 0 表示 work 级
             database.externalRefs.upsert(

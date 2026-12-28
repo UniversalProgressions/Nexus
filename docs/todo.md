@@ -11,9 +11,11 @@
   设计已冻结（2026-12-28）：来源中立的 `/Nexus/gallery/<workId>/`、`work_source` 多来源
   元数据、`asset.file_source_site` 与来源内去重、`work_source_tag`、`work_asset.position`
   及现有 nhentai 目录/data 迁移。**施工前先读**
-  [spec/multi-source-gallery.md](spec/multi-source-gallery.md)；尚未实施。
+  [spec/multi-source-gallery.md](spec/multi-source-gallery.md)；施工中：第 1 步已完成
+  （2026-12-28），下一步第 2 步。
   施工顺序（2026-12-28 确认）：
-  - [ ] **1. Schema + 数据迁移基础**
+  - [x] **1. Schema + 数据迁移基础**（2026-12-28 完成：schema v4、来源内资产身份、
+    gallery 目录与旧 nhentai 迁移、sidecar v2、position 回填与唯一索引）
     `work_source` / `work_source_tag` / `asset.file_source_site` / `work_asset.position`，
     来源内唯一键与 `findByHash(fileSourceSite, hash)`，`/Nexus/gallery/<workId>/` 与
     sidecar v2，迁移现有 nhentai 目录与数据。

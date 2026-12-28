@@ -202,6 +202,21 @@ class WorkRepository(private val db: NexusDb) {
                 )
             }
 
+    /** 恢复/追加来源时回写快照字段。 */
+    fun updateSourceMetadata(
+        id: Id,
+        url: String?,
+        metadataJson: String?,
+        fetchedAt: Long?,
+    ) {
+        db.workSourceQueries.updateWorkSourceMetadata(
+            url,
+            metadataJson,
+            fetchedAt,
+            id.toBytes(),
+        )
+    }
+
     /**
      * 把 asset 加进 work。
      *
@@ -215,6 +230,21 @@ class WorkRepository(private val db: NexusDb) {
         position: Int = 0,
     ) {
         queries.insertWorkAsset(workId.toBytes(), assetId.toBytes(), role.wireName, position.toLong())
+    }
+
+    /** 设置已有成员的位置（迁移/恢复/整理后使用）。 */
+    fun setAssetPosition(
+        workId: Id,
+        assetId: Id,
+        role: WorkAssetRole,
+        position: Int,
+    ) {
+        queries.updateWorkAssetPosition(
+            position.toLong(),
+            workId.toBytes(),
+            assetId.toBytes(),
+            role.wireName,
+        )
     }
 
     /**

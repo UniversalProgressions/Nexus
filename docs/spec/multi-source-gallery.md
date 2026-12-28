@@ -1,10 +1,12 @@
 # 多来源画廊与来源内资产身份（e-hentai / nhentai）
 
 > 状态：v1 · 2026-12-28 · **设计定稿；尚未施工**。本页是施工前冻结的基线。
-> 施工进展（2026-12-28）：3.sqm 已落地并真机迁移成功——`asset.file_source_site` +
-> `(file_source_site, content_hash)` 唯一、`work_source`/`work_source_tag` 建表并回填、
-> `work_asset.position` 列；`/Nexus/gallery/<workId>/`、position 回填/唯一索引、
-> work_source 读取切换与 UI 等仍未完成。完整进展见 [../todo.md](../todo.md)。
+> 施工进展（2026-12-28）：**第 1 步已完成**。3.sqm 已落地并真机迁移成功——
+> `asset.file_source_site` + `(file_source_site, content_hash)` 唯一、
+> `work_source`/`work_source_tag` 建表并回填、`work_asset.position` 及唯一索引、
+> `/Nexus/gallery/<workId>/` 与旧 nhentai 迁移、sidecar v2 读写均已完成。
+> work_source 的 UI 读取切换、多来源标签写入等属于后续步骤；完整进展见
+> [../todo.md](../todo.md)。
 > 相关：[data-model.md](data-model.md) · [storage-layout.md](storage-layout.md) ·
 > [nhentai.md](nhentai.md) · [decisions.md](../decisions.md)（ADR-AND-038）
 

@@ -94,6 +94,10 @@ class LibraryRecoveryTest {
 
         // 成员是两个
         assertEquals(2, database.works.members(work.id).size)
+        // files[] 的顺序恢复成显式 position
+        val recoveredMembers = database.works.members(work.id)
+        assertEquals(listOf("1.jpg", "2.jpg"), recoveredMembers.map { File(it.path!!).name })
+        assertEquals(listOf(0, 1), recoveredMembers.map { it.position })
 
         // location 是 managed 且指向真实文件
         val member = database.works.members(work.id).first()

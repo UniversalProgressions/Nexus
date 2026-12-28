@@ -7,11 +7,12 @@
 > v1.3：**退役 Work 级 `Ownership` / “托管”用户分类**。文件能不能删由每个
 > `asset_location.kind` 判断（`LocationKind.allowsFileDeletion`），不再有 Work 上的人工归属；
 > `work.ownership` 旧列仅留在 SQLite 表里兼容历史 DB（代码不读不写）。见 ADR-AND-036。
-> v1.4（**设计定稿，未施工**）：e-hentai/nhentai 未来共用来源中立的
+> v1.4（**第 1 步已施工，2026-12-28**）：e-hentai/nhentai 共用来源中立的
 > `/Nexus/gallery/<workId>/`，Work 可有多条 `work_source`；Danbooru 仍用
 > `danbooru/<sha 分桶>/`。目标目录、schema、来源内去重与迁移见
-> [multi-source-gallery.md](multi-source-gallery.md)（ADR-AND-038）。本文下文关于
-> `nhentai/<galleryId>/` 路径、单 source 的记载在施工前仍描述当前实现。
+> [multi-source-gallery.md](multi-source-gallery.md)（ADR-AND-038）。
+> 现有 6 个 nhentai Work 已从旧 `nhentai/<galleryId>/` 迁到新目录；本文下文关于
+> 旧 nhentai 路径、单 source 的记载仅作为历史/兼容说明，实际路径以上述说明为准。
 > 相关：[storage.md](../storage.md) · [core-storage.md](core-storage.md) · [importer.md](importer.md)
 > · [ingest.md](ingest.md) · [works.md](works.md) · [data-model.md](data-model.md)
 

@@ -1,5 +1,6 @@
 package io.github.universalprogressions.nexus
 
+import android.util.Log
 import android.content.Context
 import android.os.Environment
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
@@ -15,6 +16,7 @@ import io.github.universalprogressions.nexus.importer.GalleryImporter
 import io.github.universalprogressions.nexus.importer.WorkDeleter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importer.layout.GalleryDirectoryMigration
+import io.github.universalprogressions.nexus.database.WorkMemberPositionBackfill
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
 import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
@@ -112,7 +114,10 @@ object AppGraph {
                     // 幂等；失败不阻止启动（下次启动或 Storage 刷新仍可重试）。
                     runCatching {
                         GalleryDirectoryMigration(db).migrateLegacyNhentaiDirectories(libraryRoot(app))
-                    }
+                    }.onFailure { Log.w("NexusMigration", "gallery directory migration failed", it) }
+                    // 旧多成员 work：按自然序把 position 固化，并启用 work_asset_order 唯一索引。
+                    runCatching { WorkMemberPositionBackfill.run(db) }
+                        .onFailure { Log.w("NexusMigration", "member position backfill failed", it) }
                 }
             }
         }

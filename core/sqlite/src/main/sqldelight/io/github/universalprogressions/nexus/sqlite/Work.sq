@@ -62,6 +62,10 @@ JOIN asset_location AS l ON l.asset_id = wa.asset_id;
 insertWorkAsset:
 INSERT OR IGNORE INTO work_asset(work_id, asset_id, role, position) VALUES (?, ?, ?, ?);
 
+updateWorkAssetPosition:
+UPDATE work_asset SET position = ?
+WHERE work_id = ? AND asset_id = ? AND role = ?;
+
 /**
  * 把一个 asset 从 work 的成员里摘掉。
  *

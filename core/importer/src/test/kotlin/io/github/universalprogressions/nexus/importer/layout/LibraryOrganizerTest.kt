@@ -12,6 +12,7 @@ import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
+import io.github.universalprogressions.nexus.model.WorkSource
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -64,6 +65,8 @@ class LibraryOrganizerTest {
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a, b),
+            source = WorkSource("nhentai", "691431"),
+            fileSourceSite = "nhentai",
         )
 
         val root = tmp.newFolder("Nexus")
@@ -89,9 +92,16 @@ class LibraryOrganizerTest {
         val sidecarFile = File(workDir, ".nexus.json")
         assertTrue(sidecarFile.isFile)
         val sidecar = LibrarySidecar.decodeOrNull(sidecarFile.readText())!!
+        assertEquals(2, sidecar.schema)
+        assertEquals("nhentai", sidecar.fileSourceSite)
         assertEquals("nhentai", sidecar.site)
         assertEquals("691431", sidecar.workId)
         assertEquals(setOf("1.jpg", "2.jpg"), sidecar.files.map { it.name }.toSet())
+        val sourceRef = sidecar.sources.single()
+        assertEquals("nhentai", sourceRef.site)
+        assertEquals("gallery", sourceRef.sourceKind)
+        assertEquals("691431", sourceRef.sourceId)
+        assertEquals(listOf(0, 1), database.works.members(workId).map { it.position })
 
         // 源文件**还在**（默认不删）
         assertTrue("整理不该删用户的源文件", a.exists())
@@ -339,6 +349,8 @@ class LibraryOrganizerTest {
         folderPath: String?,
         files: List<File>,
         locationKind: LocationKind = LocationKind.Original,
+        source: WorkSource? = null,
+        fileSourceSite: String = "unknown",
     ): Id {
         val workId = IdFactory.random()
         database.works.insert(
@@ -347,6 +359,7 @@ class LibraryOrganizerTest {
                 title = "t",
                 kind = WorkKind.Sequence,
                 createdAt = 1L,
+                source = source,
                 layout = layout,
                 folderPath = folderPath,
             ),
@@ -360,6 +373,7 @@ class LibraryOrganizerTest {
                     contentHash = RealHasher().hex(f.readBytes()),
                     indexedAt = 1L,
                     byteSize = f.length(),
+                    fileSourceSite = fileSourceSite,
                 ),
             )
             database.assets.insertLocation(

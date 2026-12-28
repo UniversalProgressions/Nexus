@@ -21,6 +21,9 @@ import io.github.universalprogressions.nexus.sqlite.NexusDb
  */
 class NexusDatabase(driver: SqlDriver) {
 
+    /** 原始 driver：仅给迁移完成后的 DDL（如 position 唯一索引）使用。 */
+    val driver: SqlDriver = driver
+
     val db: NexusDb = NexusDb(driver)
 
     val tags = TagRepository(db)
