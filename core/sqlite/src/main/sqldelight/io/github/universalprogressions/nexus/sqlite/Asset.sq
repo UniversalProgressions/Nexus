@@ -79,6 +79,10 @@ UPDATE asset_location
 SET last_seen_run = ?, is_missing = 0, size = ?, mtime_sec = ?
 WHERE id = ?;
 
+/** 目录迁移后更新位置路径（调用方负责确认新路径没有 (device, path) 冲突）。 */
+updateLocationPath:
+UPDATE asset_location SET path = ? WHERE id = ?;
+
 /**
  * 显式设置某个位置的 missing 标记。
  *

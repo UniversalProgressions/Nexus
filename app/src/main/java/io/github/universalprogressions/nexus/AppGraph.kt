@@ -14,6 +14,7 @@ import io.github.universalprogressions.nexus.importer.DanbooruMetadataBackfill
 import io.github.universalprogressions.nexus.importer.GalleryImporter
 import io.github.universalprogressions.nexus.importer.WorkDeleter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.GalleryDirectoryMigration
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
 import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
@@ -105,7 +106,14 @@ object AppGraph {
                     name = dbFile.absolutePath,
                 )
 
-                NexusDatabase(driver).also { database = it }
+                NexusDatabase(driver).also { db ->
+                    database = db
+                    // ADR-AND-038：旧 /Nexus/nhentai/... 一次性迁到来源中立的 gallery/<workId>/。
+                    // 幂等；失败不阻止启动（下次启动或 Storage 刷新仍可重试）。
+                    runCatching {
+                        GalleryDirectoryMigration(db).migrateLegacyNhentaiDirectories(libraryRoot(app))
+                    }
+                }
             }
         }
     }

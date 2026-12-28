@@ -150,6 +150,11 @@ class AssetRepository(private val db: NexusDb) {
         queries.deleteLocation(id.toBytes())
     }
 
+    /** 目录迁移：只改 location 的路径，不碰 file 本身或 asset 身份。 */
+    fun updateLocationPath(id: Id, newPath: String) {
+        queries.updateLocationPath(newPath, id.toBytes())
+    }
+
     /**
      * 显式设置 missing 标记。
      *

@@ -9,7 +9,7 @@ import java.io.File
  *
  * | 来源 | work 标识 | 目录 | 分流 |
  * |---|---|---|---|
- * | nhentai | `gallery_id` | `nhentai/{gallery_id}/` | 全部多文件，一律建目录 |
+ * | e-hentai / nhentai | 内部 Work UUID | `gallery/{workId}/` | 一律建目录（ADR-AND-038） |
  * | danbooru pool | `pool_id` | `danbooru/pools/{pool_id}/` | 一律建目录 |
  * | danbooru artist | `post_id` / `work_id` | `danbooru/artists/{artist_id}/` | 多文件建目录，单文件平铺 |
  * | pixiv | `illust_id` | `pixiv/{user_id}/` | 多文件建目录，单文件平铺 |
@@ -28,7 +28,7 @@ sealed interface LibraryPath {
      * 这个 work 的**父目录** —— 上级固定词目录，不含 work 本身。
      *
      * 例：
-     * - nhentai → `{root}/nhentai/`
+ * - e-hentai / nhentai → `{root}/gallery/`
      * - danbooru pool → `{root}/danbooru/pools/`
      * - danbooru artist → `{root}/danbooru/artists/{artist_id}/`
      */
@@ -57,7 +57,23 @@ sealed interface LibraryPath {
         }
 
     /**
-     * nhentai：`{root}/nhentai/{bucket}/{gallery_id}/` —— 一本漫画一个目录。
+     * e-hentai / nhentai 共用的来源中立画廊目录：`{root}/gallery/{workId}/`。
+     *
+     * 目录名用内部 Work UUID，而不是任一来源的 gallery id：同一 Work 以后可能同时
+     * 拥有 e-hentai 和 nhentai 两条来源元数据，目录不能跟着来源变。
+     */
+    data class Gallery(
+        val root: File,
+        override val workId: String,
+    ) : LibraryPath {
+        override val parentDir: File get() = File(root, DIR_GALLERY)
+        override val isFolder: Boolean get() = true
+    }
+
+    /**
+     * **旧版** nhentai 目录：`{root}/nhentai/{bucket}/{gallery_id}/`。
+     *
+     * 仅用于读取/迁移历史目录与旧测试；新导入不再使用，改用 [Gallery]。
      *
      * ## 为什么要分桶
      *
@@ -149,6 +165,7 @@ sealed interface LibraryPath {
 
         const val DIR_POOLS = "pools"
         const val DIR_ARTISTS = "artists"
+        const val DIR_GALLERY = "gallery"
 
         /** 没有作者信息时的目录名（见 [SiteFolder]）。 */
         const val DIR_UNKNOWN = "unknown"

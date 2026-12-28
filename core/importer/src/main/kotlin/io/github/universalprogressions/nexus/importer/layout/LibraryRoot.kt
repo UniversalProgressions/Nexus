@@ -168,12 +168,17 @@ object LibraryRoot {
     }
 
     /**
-     * 找出根下所有 work 容器目录（`nhentai/`、`danbooru/`、`pixiv/`）。
+     * 找出根下所有 work 容器目录（`gallery/`、旧 `nhentai/`、`danbooru/`、`pixiv/`）。
      *
      * 恢复流程用来决定从哪里开始遍历；不存在就返回空列表，不报错。
      */
     fun siteDirs(root: File): List<File> =
-        listOf(LibraryPath.SITE_NHENTAI, LibraryPath.SITE_DANBOORU, LibraryPath.SITE_PIXIV)
+        listOf(
+            LibraryPath.DIR_GALLERY,
+            LibraryPath.SITE_NHENTAI,
+            LibraryPath.SITE_DANBOORU,
+            LibraryPath.SITE_PIXIV,
+        )
             .map { File(root, it) }
             .filter { it.isDirectory }
 }

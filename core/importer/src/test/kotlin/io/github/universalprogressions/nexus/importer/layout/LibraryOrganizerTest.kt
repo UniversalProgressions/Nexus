@@ -80,12 +80,13 @@ class LibraryOrganizerTest {
         assertTrue(result.toString(), result is LibraryOrganizer.Result.Success)
         result as LibraryOrganizer.Result.Success
 
-        // 文件在 nhentai/691/691431/ 下
-        assertEquals("aaa", File(root, "nhentai/691/691431/1.jpg").readText())
-        assertEquals("bbb", File(root, "nhentai/691/691431/2.jpg").readText())
+        // e-hentai/nhentai 共用来源中立的 gallery/<内部 workId>/（不再用 gallery_id）
+        val workDir = File(root, "gallery/${workId.asUuidString()}")
+        assertEquals("aaa", File(workDir, "1.jpg").readText())
+        assertEquals("bbb", File(workDir, "2.jpg").readText())
 
         // sidecar 在，且记录了成员
-        val sidecarFile = File(root, "nhentai/691/691431/.nexus.json")
+        val sidecarFile = File(workDir, ".nexus.json")
         assertTrue(sidecarFile.isFile)
         val sidecar = LibrarySidecar.decodeOrNull(sidecarFile.readText())!!
         assertEquals("nhentai", sidecar.site)
@@ -122,7 +123,7 @@ class LibraryOrganizerTest {
         )
         assertEquals(WorkLayout.Folder, work.layout)
         assertEquals(
-            File(root, "nhentai/000/1").absolutePath,
+            File(root, "gallery/${workId.asUuidString()}").absolutePath,
             work.folderPath,
         )
         assertTrue(work.sidecarPath!!.endsWith(".nexus.json"))
@@ -157,7 +158,7 @@ class LibraryOrganizerTest {
         assertTrue(
             "路径应指向 Nexus 布局：${locations.map { it.path }}",
             locations.any {
-                it.path.contains("${File.separator}nhentai${File.separator}000${File.separator}1")
+                it.path.contains("${File.separator}gallery${File.separator}${workId.asUuidString()}")
             },
         )
     }
@@ -183,7 +184,7 @@ class LibraryOrganizerTest {
 
         assertTrue(result is LibraryOrganizer.Result.AlreadyManaged)
         // 什么都没写
-        assertFalse(File(root, "nhentai/000/1").exists())
+        assertFalse(File(root, "gallery/${workId.asUuidString()}").exists())
     }
 
     @Test
@@ -198,7 +199,7 @@ class LibraryOrganizerTest {
 
         val root = tmp.newFolder("Nexus")
         // 目标目录已经存在（比如之前整理过、或用户自己建的）
-        File(root, "nhentai/000/1").mkdirs()
+        File(root, "gallery/${workId.asUuidString()}").mkdirs()
 
         val result = organizer.organize(
             workId = workId,

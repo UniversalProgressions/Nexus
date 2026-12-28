@@ -8,6 +8,7 @@ import io.github.universalprogressions.nexus.gallerydl.DanbooruClient
 import io.github.universalprogressions.nexus.importer.StaleRecordCleaner
 import io.github.universalprogressions.nexus.importflow.DanbooruPostDownloader
 import io.github.universalprogressions.nexus.importer.DanbooruMetadataBackfill
+import io.github.universalprogressions.nexus.importer.layout.GalleryDirectoryMigration
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryPath
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
@@ -218,6 +219,14 @@ class StorageViewModel(
             // 不能拿它当权限判断；这里必须问 Android 的 All Files Access 状态。
             val hasAllFilesAccess = StoragePermission.isGranted()
             val rootResult = if (hasAllFilesAccess) LibraryRoot.ensure(root) else null
+            if (hasAllFilesAccess && rootResult?.ok == true) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        GalleryDirectoryMigration(database)
+                            .migrateLegacyNhentaiDirectories(root)
+                    }
+                }
+            }
 
             val (summaries, locationKinds) = withContext(Dispatchers.IO) {
                 database.works.summaries() to database.works.locationKindsByWork()

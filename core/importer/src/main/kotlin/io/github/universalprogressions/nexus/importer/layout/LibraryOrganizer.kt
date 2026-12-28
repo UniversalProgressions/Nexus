@@ -95,7 +95,11 @@ class LibraryOrganizer(
         }
 
         // 多文件才建目录（§3.3）
-        val target = style.toPath(root, multiFile = files.size > 1)
+        val target = style.toPath(
+            root = root,
+            multiFile = files.size > 1,
+            galleryWorkId = workId.asUuidString(),
+        )
 
         // 目标已存在 → 报冲突，不动任何东西（§6「目标冲突：报错并中止」）
         if (target.workDir != files.first().parentFile && target.workDir.exists()) {
@@ -306,10 +310,10 @@ class LibraryOrganizer(
         fun renamedFor(source: File, index: Int): String =
             renaming?.invoke(source, index) ?: source.name
 
-        fun toPath(root: File, multiFile: Boolean): LibraryPath {
-            // nhentai 永远是目录（§3.2）
+        fun toPath(root: File, multiFile: Boolean, galleryWorkId: String): LibraryPath {
+            // e-hentai / nhentai（旧数据源 id 仍为 nhentai）共用来源中立的 gallery 目录。
             if (site == LibraryPath.SITE_NHENTAI) {
-                return LibraryPath.Nhentai(root, workId)
+                return LibraryPath.Gallery(root, galleryWorkId)
             }
 
             // danbooru 的 pool 与 artist 是两种容器

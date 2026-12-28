@@ -28,6 +28,24 @@ class LibraryPathTest {
     }
 
     @Test
+    fun `nhentai organizer uses the shared gallery directory keyed by work uuid`() {
+        val style = LibraryOrganizer.Style(
+            site = LibraryPath.SITE_NHENTAI,
+            workId = "691431",
+            kind = "gallery",
+        )
+        val path = style.toPath(
+            root = root,
+            multiFile = true,
+            galleryWorkId = "internal-work-uuid",
+        )
+
+        assertTrue(path is LibraryPath.Gallery)
+        assertEquals(File(root, "gallery/internal-work-uuid"), path.workDir)
+        assertEquals(File(root, "gallery/internal-work-uuid/.nexus.json"), path.sidecarFile)
+    }
+
+    @Test
     fun `nhentai id is bucketed by thousands`() {
         // 三位数以内落进 000 桶，不需要特例；边界 999/1000 必须分开
         assertEquals(File(root, "nhentai/000/1"), LibraryPath.Nhentai(root, "1").workDir)
@@ -50,7 +68,7 @@ class LibraryPathTest {
             kind = "artist_post",
             artist = null,
         )
-        val path = style.toPath(root, multiFile = false)
+        val path = style.toPath(root, multiFile = false, galleryWorkId = "work")
 
         assertFalse(
             "danbooru 的作品不能出现在 pixiv 目录下：${path.workDir}",
@@ -67,7 +85,7 @@ class LibraryPathTest {
             kind = "artist_post",
             artist = null,
         )
-        val path = style.toPath(root, multiFile = false)
+        val path = style.toPath(root, multiFile = false, galleryWorkId = "work")
 
         assertEquals(File(root, "twitter/unknown"), path.parentDir)
     }
