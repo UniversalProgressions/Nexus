@@ -7,12 +7,13 @@
 
 ## 当前待做
 
-- [ ] **Danbooru 作者中心与 Pixiv 补充采集（Phase 0–3 完成，Phase 4 待开始）**
+- [ ] **Danbooru 作者中心与 Pixiv 补充采集（Phase 0–3 完成，Phase 4 进行中）**
   设计基线见 [spec/artist-supplement.md](spec/artist-supplement.md) 与
   ADR-AND-039（2026-12-29）。覆盖单帖 Pixiv 下载、作者实体/匹配、Pixiv→Danbooru
   标签映射、gallery 两层分桶、sidecar v3、破坏性数据库重建、统一下载队列和训练
   数据方向。Phase 1–3 已完成干净 schema、sidecar v3、统一队列、标签映射/alias/
-  合并和作者资料/匹配服务；Pixiv 客户端和作者中心 UI 尚未写。
+  合并和作者资料/匹配服务；Phase 4 已实现 `core:pixiv` Ajax 客户端、URL/模型解析
+  和页级下载器，入库/更新/队列/UI 尚未完成；作者中心 UI 尚未写。
   - [x] **Phase 0 — 冻结 schema 级决定**：关闭主来源/标签 provenance/手工标签
     持久化/队列状态/作者名单等未定项，冻结 DB、sidecar v3、source payload 和
     一次性迁移设计（2026-12-29 完成，决策见规格 §10）。
@@ -33,6 +34,8 @@
     `TagMaintenanceService`、`ArtistSyncService`、收藏 alias 解析与全部服务测试完成。
   - [ ] **Phase 4 — Pixiv 单帖下载/更新**：`core:pixiv`、WebView Cookie、Ajax、
     original 下载、统一队列接入、唯一内容集合、更新锚点、失败/重复/ugoira 门槛。
+    **进行中**：`core:pixiv` URL、Ajax、规范化 payload、original 校验、页面顺序、
+    ugoira/小说拒绝和页级重试/staging 下载器已完成；入库、更新、队列和 UI 未接。
   - [ ] **Phase 5 — 作者中心**：本地关注名单、作者页/筛选、已有 Danbooru 回填、
     作者重新匹配 UI、组合/多 artist 边界。
   - [ ] **Phase 6 — 训练数据导出（以后）**：格式、caption、AI 生成判定、哈希去重、

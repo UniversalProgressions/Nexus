@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**Phase 3 已完成，Phase 4 待开始**（2026-12-29）。
+> 状态：**Phase 3 已完成，Phase 4 进行中**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -523,6 +523,20 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 
 ### Phase 4 — Pixiv 单帖下载、入库与更新
 
+实施进展（2026-12-29）：
+
+- 新增 `core:pixiv`：URL 解析（`/artworks`、语言前缀路径、`/i/`、旧式
+  `member_illust.php`，拒绝小说/用户页）、网页 Ajax 客户端
+  `/ajax/illust/{id}` 与 `/ajax/illust/{id}/pages`；
+- 规范化 payload（`pixiv.illust.v1`，不含 tags），保留描述 HTML 和派生纯文本、
+  作者 userId/userName/userAccount、create/upload/reupload 日期、pageCount、
+xRestrict、aiType 和统计；
+- `/pages` 数组保持页序，只接受每页 `urls.original`；缺失 original、ugoira、
+  R18 页列表 404 都返回明确失败；
+- 页级下载器：串行、每页最多自动重试 3 次、先 `.part` 后落盘、无 byte-range、
+  复用 staging 已完成页，失败删除失败的 `.part` 并保留已完成页；
+- 尚未实现入库器/更新锚点、统一队列接入、WebView Cookie 采集和 UI。
+
 - 新增 `core:pixiv`：URL 解析、网页 Ajax 客户端、`/pages` 页序、original URL、
   Referer、WebView Cookie、规范化 payload 和原始标签；
 - 接入统一队列：all-or-nothing 下载、staging 续用、重试 3 次、失败不建 Work、
@@ -594,3 +608,6 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - 2026-12-29：Phase 3 实现在线 tag/alias/artist 服务，schema 升至 v9 并加入
   `source_tag_mapping`；真实 Danbooru API 核对 Wiki `other_names`、tag alias 状态
   和 artist_urls URL 反查响应；元数据服务与合并/改名测试通过。
+- 2026-12-29：Phase 4 开始：真实 Pixiv 网页 Ajax 核对 detail/pages 字段，
+  `core:pixiv` 完成 URL 解析、Cookie/Referer 请求、规范化 payload、original 校验、
+  页序、ugoira/小说拒绝与每页重试 3 次/staging 复用的下载器测试。
