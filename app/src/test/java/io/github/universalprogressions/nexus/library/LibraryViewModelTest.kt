@@ -84,6 +84,30 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun `prepareRoute shows preparing immediately then exposes filtered cards`() = runBlocking {
+        val env = env()
+        val alpha = env.insertWork(postId = 1, title = "alpha book")
+        env.insertWork(postId = 2, title = "beta book")
+        val tag = env.tag("t")
+        env.tagWork(alpha, tag)
+        val vm = env.vm()
+        vm.awaitLoaded()
+
+        vm.prepareRoute(listOf("t"), setOf("danbooru"))
+
+        assertTrue("进入过滤库路由后应立即进入 preparing", vm.state.value.preparing)
+        val state = withTimeout(5_000) { vm.state.first { !it.preparing } }
+        assertEquals(listOf("t"), state.tagFilters)
+        assertEquals(setOf("danbooru"), state.sourceFilters)
+        assertEquals(listOf("alpha book"), state.cards.map { it.root.title })
+
+        // 已准备好的同一过滤页再次进入（例如从查看器返回）不重播加载动画。
+        vm.prepareRoute(listOf("t"), setOf("danbooru"))
+        assertTrue("same route filters must not re-enter preparing", !vm.state.value.preparing)
+        assertEquals(listOf("alpha book"), vm.state.value.cards.map { it.root.title })
+    }
+
+    @Test
     fun `source filters are OR within sources and AND with tags and title`() = runBlocking {
         val env = env()
         val danbooru = env.insertWork(

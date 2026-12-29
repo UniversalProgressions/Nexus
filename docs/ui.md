@@ -197,6 +197,16 @@ applicationId / namespace: io.github.universalprogressions.nexus
 - 适用于收藏、库、详情、系列、导入、直下载、采集、存储等所有页面；
   以后新增可滚动页面也必须接入这一规则。
 
+### 库页面加载过渡（2026-12-29）
+
+- 以任何方式**进入一个新的筛选库路由**（收藏缩略图、查看器点标签、库内筛选 chip 等）时，
+  先立即进入 `LibraryUiState.preparing`，显示 `LibraryLoadingPane`
+  （6 个圆角小格的波浪脉冲 +「正在整理画廊…」），筛选查询在 IO 线程完成后才用列表替换动画；
+- 首次进入空库加载同样使用这个加载动画（「正在载入画廊…」）；
+- 从查看器/详情**返回**已有过滤库页面时，筛选和 ViewModel 状态已经匹配，
+  不重新进入 preparing、不重播动画，并保留滚动位置；
+- 点击收藏卡片后不要先在主线程同步过滤再跳转：调用 `LibraryViewModel.prepareRoute` 后立即 push 路由。
+
 ### work 之间翻页（非关系树按库卡片顺序）
 
 页内翻到头后，再翻会跳到**上一个 / 下一个 work**。

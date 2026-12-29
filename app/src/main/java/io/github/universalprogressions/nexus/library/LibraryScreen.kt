@@ -205,12 +205,13 @@ fun LibraryScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
             when {
-                // 已经有数据时**不**切到转圈：
-                // 每次回到库都会触发一次 reload（loading = true），如果这时把网格拆掉，
-                // `LazyGridState` 的恢复值会被消费掉又重建 → 列表跳回顶部。
-                // 首次加载（allWorks 为空）才显示转圈。
-                state.loading && state.allWorks.isEmpty() -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                // 新进入带筛选的库路由时先播放加载动画；准备完再显示列表。
+                // 从作品返回时 filters 已匹配，preparing=false，不会把已恢复的网格拆掉。
+                state.preparing || (state.loading && state.allWorks.isEmpty()) -> {
+                    LibraryLoadingPane(
+                        modifier = Modifier.align(Alignment.Center),
+                        label = if (state.preparing) "正在整理画廊…" else "正在载入画廊…",
+                    )
                 }
 
                 state.error != null -> {

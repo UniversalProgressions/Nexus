@@ -20,6 +20,11 @@ import kotlinx.coroutines.withContext
 /** 库列表的状态。 */
 data class LibraryUiState(
     val loading: Boolean = true,
+    /**
+     * 正在为新进入的筛选路由准备卡片（筛选/标签查询在 IO 线程进行）。
+     * 此时库页面显示加载动画；返回同一路由且状态已匹配则不会置位。
+     */
+    val preparing: Boolean = false,
     /** 全部 works（未筛选）。 */
     val allWorks: List<WorkSummary> = emptyList(),
     /** 当前筛选关键词；空串表示不筛。 */
@@ -75,6 +80,15 @@ data class LibraryUiState(
     val pendingFileDelete: List<PreviewItem>? = null,
     /** 批量删除结果；非 null 时界面弹汇总。 */
     val deleteReport: BatchDeleteReport? = null,
+)
+
+private data class ReloadOutcome(
+    val works: List<WorkSummary>,
+    val allCards: List<LibraryCard>,
+    val sourceOptions: List<LibrarySourceOption>,
+    val tagCount: Long,
+    val cards: List<LibraryCard>,
+    val snapshot: LibraryUiState,
 )
 
 /**
@@ -192,32 +206,56 @@ class LibraryViewModel(
     fun reload() {
         viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
+            val snapshot = _state.value
 
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     // 一次读齐：作品列表 + 全部父子边 + 标签种类数（顶栏要显示）。
                     // 卡片分组（虚拟系列）完全从 work + work_edge 推导，不落库。
                     val works = database.works.summaries()
-                    Triple(
-                        works,
-                        LibraryCards.build(works, database.works.allEdges()),
-                        database.db.searchQueries.countUsedTags().executeAsOne(),
+                    val allCards = LibraryCards.build(works, database.works.allEdges())
+                    val tagCount = database.db.searchQueries.countUsedTags().executeAsOne()
+                    val options = librarySourceOptions(works)
+                    val updated = snapshot.copy(
+                        allWorks = works,
+                        allCards = allCards,
+                        sourceOptions = options,
+                        tagCount = tagCount,
+                    )
+                    // 筛选查询也放到 IO；否则进入过滤库时首帧之后会在主线程重新算一遍。
+                    val cards = viewCards(updated)
+                    ReloadOutcome(
+                        works = works,
+                        allCards = allCards,
+                        sourceOptions = options,
+                        tagCount = tagCount,
+                        cards = cards,
+                        snapshot = snapshot,
                     )
                 }
             }
 
             outcome.fold(
-                onSuccess = { (works, allCards, tagCount) ->
+                onSuccess = { result ->
                     _state.update { current ->
+                        val sameView = current.query == result.snapshot.query &&
+                            current.tagFilters == result.snapshot.tagFilters &&
+                            current.sourceFilters == result.snapshot.sourceFilters &&
+                            current.sort == result.snapshot.sort
                         val updated = current.copy(
                             loading = false,
-                            allWorks = works,
-                            allCards = allCards,
-                            sourceOptions = librarySourceOptions(works),
-                            tagCount = tagCount,
+                            allWorks = result.works,
+                            allCards = result.allCards,
+                            sourceOptions = result.sourceOptions,
+                            tagCount = result.tagCount,
                             error = null,
                         )
-                        updated.copy(cards = viewCards(updated))
+                        if (sameView) {
+                            updated.copy(cards = result.cards, preparing = false)
+                        } else {
+                            // 筛选已改变：旧快照的 cards 不能覆盖新的准备结果。
+                            updated
+                        }
                     }
                 },
                 onFailure = { e ->
@@ -231,6 +269,69 @@ class LibraryViewModel(
                             loading = false,
                             error = "读取库失败：${e.javaClass.simpleName}\n$detail",
                         )
+                    }
+                },
+            )
+        }
+    }
+
+    /**
+     * 进入一个库路由时调用：筛选变化时立刻进入 preparing（UI 播放加载动画），
+     * 在 IO 线程算出卡片后再展示。筛选已匹配则直接返回（从作品返回不重播动画）。
+     */
+    fun prepareRoute(
+        tagFilters: List<String>,
+        sourceFilters: Set<String>,
+        query: String = "",
+    ) {
+        val nextTags = tagFilters.distinct()
+        val nextQuery = query.trim()
+        val current = _state.value
+        if (
+            current.query == nextQuery &&
+            current.tagFilters == nextTags &&
+            current.sourceFilters == sourceFilters
+        ) {
+            return
+        }
+        val snapshot = current.copy(
+            query = nextQuery,
+            tagFilters = nextTags,
+            sourceFilters = sourceFilters,
+            preparing = true,
+            error = null,
+        )
+        _state.update { snapshot }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { viewCards(snapshot) }
+            }
+            outcome.fold(
+                onSuccess = { cards ->
+                    _state.update { now ->
+                        val stillSame = now.query == snapshot.query &&
+                            now.tagFilters == snapshot.tagFilters &&
+                            now.sourceFilters == snapshot.sourceFilters
+                        if (stillSame) {
+                            now.copy(cards = cards, preparing = false, error = null)
+                        } else {
+                            now
+                        }
+                    }
+                },
+                onFailure = { e ->
+                    _state.update { now ->
+                        val stillSame = now.query == snapshot.query &&
+                            now.tagFilters == snapshot.tagFilters &&
+                            now.sourceFilters == snapshot.sourceFilters
+                        if (stillSame) {
+                            now.copy(
+                                preparing = false,
+                                error = "筛选失败：${e.javaClass.simpleName}: ${e.message ?: ""}",
+                            )
+                        } else {
+                            now
+                        }
                     }
                 },
             )

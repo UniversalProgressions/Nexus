@@ -287,11 +287,13 @@ fun NexusAppRoot(
                     } else {
                         current.tagFilters + tag
                     }
+                    libraryVm.prepareRoute(next, current.sourceFilters.toSet())
                     stack = stack.replaceTop(current.copy(tagFilters = next))
                 },
         onOpenSource = { key ->
                     val selected = current.sourceFilters.toSet()
                     val next = if (key in selected) selected - key else selected + key
+                    libraryVm.prepareRoute(current.tagFilters, next)
                     stack = stack.replaceTop(current.copy(sourceFilters = next.sorted()))
         },
         gridState = gridState,
@@ -305,11 +307,8 @@ fun NexusAppRoot(
             onOpenLibrary = { query ->
                 val filter = favoriteLibraryFilter(query)
                 if (filter != null) {
-                    libraryVm.applySearch(
-                        query = "",
-                        tagNames = filter.tagFilters,
-                        sourceFilters = filter.sourceFilters.toSet(),
-                    )
+                    // 立即进入带加载动画的过滤库路由；筛选计算在 IO 线程完成。
+                    libraryVm.prepareRoute(filter.tagFilters, filter.sourceFilters.toSet())
                     stack = stack.push(
                         Route.Library(
                             tagFilters = filter.tagFilters,
@@ -616,7 +615,7 @@ fun NexusAppRoot(
                 // 点标签 → 入栈一个按该标签筛选的库列表；返回时回到这个查看器。
                 // 先清掉标题搜索，否则会变成「标题 ∩ 标签」，看起来像只搜到当前这张。
                 onOpenTag = { tag ->
-                    libraryVm.onQueryChange("")
+                    libraryVm.prepareRoute(listOf(tag), emptySet())
                     stack = stack.push(Route.Library(tagFilters = listOf(tag)))
                 },
                 onDeletePage = { assetId ->
@@ -661,15 +660,11 @@ private fun LibraryRoute(
     LaunchedEffect(Unit) { libraryVm.reload() }
 
     // 路由带了筛选条件就同步给 ViewModel
-    LaunchedEffect(route.tagFilters) {
-        if (libraryVm.state.value.tagFilters != route.tagFilters) {
-            libraryVm.setTagFilters(route.tagFilters)
-        }
-    }
-    LaunchedEffect(route.sourceFilters) {
-        val wanted = route.sourceFilters.toSet()
-        if (libraryVm.state.value.sourceFilters != wanted) {
-            libraryVm.setSourceFilters(wanted)
+    LaunchedEffect(route.tagFilters, route.sourceFilters) {
+        val wantedSources = route.sourceFilters.toSet()
+        val current = libraryVm.state.value
+        if (current.tagFilters != route.tagFilters || current.sourceFilters != wantedSources) {
+            libraryVm.prepareRoute(route.tagFilters, wantedSources)
         }
     }
 
