@@ -20,6 +20,8 @@ import io.github.universalprogressions.nexus.R
 import io.github.universalprogressions.nexus.account.DanbooruAccountStore
 import io.github.universalprogressions.nexus.account.EhentaiAccountStore
 import io.github.universalprogressions.nexus.favorites.FavoriteSyncQueueStore
+import io.github.universalprogressions.nexus.importflow.ImportQueueStore as LegacyImportQueueStore
+import io.github.universalprogressions.nexus.importflow.TaskStatus as LegacyTaskStatus
 import io.github.universalprogressions.nexus.queue.DownloadQueue
 import io.github.universalprogressions.nexus.queue.DownloadQueueStore
 import io.github.universalprogressions.nexus.queue.DownloadTask
@@ -54,6 +56,7 @@ class DownloadQueueService : Service() {
     private lateinit var favoriteExecutor: FavoriteSyncTaskExecutor
     private lateinit var nhentaiExecutor: NhentaiDirectTaskExecutor
     private lateinit var ehentaiExecutor: EhentaiDirectTaskExecutor
+    private lateinit var danbooruImportExecutor: DanbooruImportTaskExecutor
     private var queue = DownloadQueue()
     private var worker: Job? = null
     private var destroyed = false
@@ -69,9 +72,11 @@ class DownloadQueueService : Service() {
         store = DownloadQueueStore(storeFile)
         queue = loadInitialQueue()
         migrateLegacyFavoriteQueue()
+        migrateLegacyImportQueue()
         favoriteExecutor = FavoriteSyncTaskExecutor(applicationContext)
         nhentaiExecutor = NhentaiDirectTaskExecutor(applicationContext)
         ehentaiExecutor = EhentaiDirectTaskExecutor(applicationContext)
+        danbooruImportExecutor = DanbooruImportTaskExecutor(applicationContext)
         DownloadQueueBus.publish(queue)
         ensureChannel()
     }
@@ -135,6 +140,58 @@ class DownloadQueueService : Service() {
         runCatching { legacy.delete() }
     }
 
+    private fun migrateLegacyImportQueue() {
+        val legacy = File(filesDir, LEGACY_IMPORT_QUEUE)
+        if (!legacy.isFile) return
+        val oldTasks = runCatching { LegacyImportQueueStore(legacy).load() }.getOrElse {
+            Log.w(TAG, "旧 Danbooru 导入队列无法读取", it)
+            emptyList()
+        }
+        if (oldTasks.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            var next = queue
+            for (old in oldTasks) {
+                var task = TaskPayloads.danbooruImportTask(old.url, old.scope, now)
+                val failed = old.failed
+                if (old.status == LegacyTaskStatus.Failed ||
+                    (old.status == LegacyTaskStatus.Done && failed.isNotEmpty())
+                ) {
+                    task = task.copy(
+                        status = TaskStatus.Failed,
+                        progress = TaskProgress(
+                            total = old.total,
+                            done = old.done,
+                            succeeded = old.succeeded,
+                            failed = failed.size,
+                            skipped = old.skipped,
+                            details = failed,
+                            message = "从旧导入队列迁移",
+                        ),
+                        error = TaskError(
+                            old.error ?: "有 ${failed.size} 个作品下载失败",
+                        ),
+                    )
+                } else if (old.status == LegacyTaskStatus.Done) {
+                    task = task.copy(
+                        status = TaskStatus.Completed,
+                        progress = TaskProgress(
+                            total = old.total,
+                            done = old.done,
+                            succeeded = old.succeeded,
+                            skipped = old.skipped,
+                        ),
+                    )
+                }
+                next = next.enqueue(task)
+            }
+            if (next != queue) {
+                queue = next
+                persist()
+            }
+        }
+        runCatching { legacy.delete() }
+    }
+
     private fun handleAction(intent: Intent?): Boolean {
         when (intent?.action) {
             ACTION_ENQUEUE -> {
@@ -183,9 +240,14 @@ class DownloadQueueService : Service() {
 
             ACTION_REMOVE_TASK -> {
                 val id = intent.getStringExtra(EXTRA_TASK_ID) ?: return false
+                val target = queue.tasks.firstOrNull { it.id == id }
                 val next = queue.remove(id)
                 val changed = next != queue
                 queue = next
+                val stagingKey = target?.stagingKey
+                if (changed && stagingKey != null) {
+                    cleanupStagingKey(stagingKey)
+                }
                 return changed
             }
 
@@ -248,6 +310,10 @@ class DownloadQueueService : Service() {
                     handler.post { applyProgress(task.id, progress) }
                 }
 
+                TaskKind.DanbooruImport -> danbooruImportExecutor.execute(task) { progress ->
+                    handler.post { applyProgress(task.id, progress) }
+                }
+
                 else -> TaskExecutionOutcome.Failed(
                     "这个任务类型还没有接入统一队列（${task.kind.name}）",
                 )
@@ -292,15 +358,17 @@ class DownloadQueueService : Service() {
 
     /** 只有用户明确取消的任务才清理 staging；失败/暂停保留现场。 */
     private fun cleanupCancelledStaging() {
-        val stagingRoot = File(AppGraph.libraryRoot(this), ".nexus-staging").canonicalFile
         queue.tasks
             .filter { it.status == TaskStatus.Cancelled && !it.stagingKey.isNullOrBlank() }
-            .forEach { task ->
-                val dir = File(stagingRoot, task.stagingKey!!).canonicalFile
-                if (dir.parentFile == stagingRoot) {
-                    runCatching { dir.deleteRecursively() }
-                }
-            }
+            .forEach { task -> cleanupStagingKey(task.stagingKey!!) }
+    }
+
+    private fun cleanupStagingKey(key: String) {
+        val stagingRoot = File(AppGraph.libraryRoot(this), ".nexus-staging").canonicalFile
+        val dir = File(stagingRoot, key).canonicalFile
+        if (dir.parentFile == stagingRoot) {
+            runCatching { dir.deleteRecursively() }
+        }
     }
 
     private fun stopIfIdle() {
@@ -421,9 +489,11 @@ class DownloadQueueService : Service() {
         private const val TAG = "DownloadQueue"
         private const val QUEUE_FILE = "download-queue.json"
         private const val LEGACY_FAVORITE_QUEUE = "favorite-sync-queue.json"
+        private const val LEGACY_IMPORT_QUEUE = "import-queue.json"
         private const val EXTRA_TASK = "io.github.universalprogressions.nexus.extra.TASK"
         private const val EXTRA_TASK_ID = "io.github.universalprogressions.nexus.extra.TASK_ID"
         private const val ACTION_ENQUEUE = "io.github.universalprogressions.nexus.action.QUEUE_ENQUEUE"
+        private const val ACTION_START = "io.github.universalprogressions.nexus.action.QUEUE_START"
         private const val ACTION_PAUSE_TASK = "io.github.universalprogressions.nexus.action.QUEUE_PAUSE_TASK"
         private const val ACTION_RESUME_TASK = "io.github.universalprogressions.nexus.action.QUEUE_RESUME_TASK"
         private const val ACTION_CANCEL_TASK = "io.github.universalprogressions.nexus.action.QUEUE_CANCEL_TASK"
@@ -444,6 +514,19 @@ class DownloadQueueService : Service() {
                 .setAction(ACTION_ENQUEUE)
                 .putExtra(EXTRA_TASK, json.encodeToString(DownloadTask.serializer(), task))
             start(context, intent)
+        }
+
+        /**
+         * Activity 冷启动时调用：有持久化任务或旧队列文件才启动服务，
+         * 用来迁移旧队列、恢复被杀进程中断的 Running→Queued 任务。
+         */
+        fun resumePending(context: Context) {
+            val files = context.filesDir
+            val hasQueue = File(files, QUEUE_FILE).isFile ||
+                File(files, LEGACY_FAVORITE_QUEUE).isFile ||
+                File(files, LEGACY_IMPORT_QUEUE).isFile
+            if (!hasQueue) return
+            start(context, Intent(context, DownloadQueueService::class.java).setAction(ACTION_START))
         }
 
         fun enqueueFavorite(

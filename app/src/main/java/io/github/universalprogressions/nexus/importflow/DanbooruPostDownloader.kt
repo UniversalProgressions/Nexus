@@ -5,6 +5,7 @@ import io.github.universalprogressions.nexus.gallerydl.DanbooruPostDto
 import io.github.universalprogressions.nexus.importer.DanbooruPostImporter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -33,6 +34,7 @@ class DanbooruPostDownloader(
                     response.body?.bytes()
                 }
             }.getOrElse { e ->
+                if (e is CancellationException) throw e
                 return@withContext "下载失败：${e.message}"
             } ?: return@withContext "响应为空"
 

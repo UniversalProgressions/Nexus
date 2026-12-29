@@ -187,17 +187,8 @@ fun NexusAppRoot(
     // 采集页就无法「发起但不跳转」。
     val danbooruVm: DanbooruImportViewModel = viewModel {
         DanbooruImportViewModel(
-            client = AppGraph.danbooruClient(),
+            context = context,
             fetcher = AppGraph.danbooruTreeFetcher(),
-            treeImporter = DanbooruTreeImporter(AppGraph.database(context)),
-            writer = DanbooruLibraryWriter(Sha256Hasher()),
-            postImporter = DanbooruPostImporter(
-                database = AppGraph.database(context),
-                deviceId = AppGraph.DEVICE_ID,
-                rootId = AppGraph.ROOT_ID,
-            ),
-            root = AppGraph.libraryRoot(context),
-            queueStore = ImportQueueStore(File(context.filesDir, "import-queue.json")),
         )
     }
     val importQueue by danbooruVm.queue.collectAsStateWithLifecycle()

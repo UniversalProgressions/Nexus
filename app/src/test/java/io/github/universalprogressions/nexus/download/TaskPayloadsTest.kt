@@ -1,5 +1,6 @@
 package io.github.universalprogressions.nexus.download
 
+import io.github.universalprogressions.nexus.gallerydl.TreeScope
 import io.github.universalprogressions.nexus.queue.DownloadTask
 import io.github.universalprogressions.nexus.queue.TaskKind
 import org.junit.Assert.assertEquals
@@ -39,5 +40,19 @@ class TaskPayloadsTest {
         assertEquals(TaskKind.EhentaiDirect, ehentai.kind)
         assertEquals("e-hentai:https://e-hentai.org/g/2/token/", ehentai.dedupeKey)
         assertEquals(ehentai.id, ehentai.stagingKey)
+    }
+
+    @Test
+    fun `danbooru import tasks preserve scope and url`() {
+        val task = TaskPayloads.danbooruImportTask(
+            " https://danbooru.donmai.us/posts/1 ",
+            TreeScope.WholeTree,
+            now = 4L,
+        )
+        assertEquals(TaskKind.DanbooruImport, task.kind)
+        assertEquals("danbooru:WholeTree:https://danbooru.donmai.us/posts/1", task.dedupeKey)
+        assertEquals("https://danbooru.donmai.us/posts/1", TaskPayloads.url(task))
+        assertEquals(TreeScope.WholeTree, TaskPayloads.danbooruScope(task))
+        assertNull(task.stagingKey)
     }
 }

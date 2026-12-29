@@ -48,6 +48,8 @@ data class TaskProgress(
     val failed: Int = 0,
     val skipped: Int = 0,
     val message: String = "",
+    /** 给界面显示的逐项失败/说明；来源执行器解释内容，队列只负责持久化。 */
+    val details: List<String> = emptyList(),
 )
 
 @Serializable
@@ -145,9 +147,9 @@ data class DownloadQueue(
         else it.copy(status = TaskStatus.Queued, error = null, updatedAt = now)
     }
 
-    /** 失败任务重新排队；进度清零，stagingKey 保留。 */
+    /** 失败或已取消的任务重新排队；进度清零，stagingKey 保留。 */
     fun retry(id: String, now: Long): DownloadQueue = update(id) {
-        if (it.status != TaskStatus.Failed) it
+        if (it.status != TaskStatus.Failed && it.status != TaskStatus.Cancelled) it
         else it.copy(
             status = TaskStatus.Queued,
             progress = TaskProgress(),
@@ -177,11 +179,9 @@ data class DownloadQueue(
 
     fun setPaused(value: Boolean): DownloadQueue = copy(paused = value)
 
-    /** 只允许从队列移除终态任务；活跃任务必须先取消或完成。 */
+    /** 运行中的任务不能直接移除；先取消再移除。其他状态可以显式丢弃。 */
     fun remove(id: String): DownloadQueue = copy(
-        tasks = tasks.filterNot {
-            it.id == id && (it.status == TaskStatus.Completed || it.status == TaskStatus.Cancelled)
-        },
+        tasks = tasks.filterNot { it.id == id && it.status != TaskStatus.Running },
     )
 
     /**

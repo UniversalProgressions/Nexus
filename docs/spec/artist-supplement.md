@@ -465,7 +465,13 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - nhentai/e-hentai 直下载也已改走统一队列：确认按钮提交 URL 任务，服务重新拉
   元数据后调用既有下载器；任务使用固定 staging key，下载页先写 `.part` 再改名，
   失败/暂停保留 staging 与已完成页，明确取消时由服务清理；
-- Danbooru 导入尚未接入统一队列，仍使用原 ViewModel 队列。
+- Danbooru 导入也已接入：`DanbooruImportViewModel` 改为队列状态适配器，服务
+  执行器负责拉树/下载/写库，旧 `import-queue.json` 启动时迁移；UI 仍保留预览、
+  失败项、重试和清除已完成；
+- Activity 启动时会唤醒有持久化任务的队列服务，即使系统杀进程后也能恢复
+  Running→Queued 并复用 staging；
+- 所有现有来源（收藏、Danbooru、nhentai、e-hentai）均已接入同一个前台服务；
+  尚待在真机验证服务交互、通知与杀进程恢复。
 
 - 定义统一任务类型、状态、持久化结构和单个前台服务；复用现有通知；
 - 收藏同步、Danbooru 导入、nhentai/e-hentai 直下载全部改走同一队列，各来源保留

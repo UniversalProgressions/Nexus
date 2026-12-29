@@ -26,8 +26,9 @@
   - [ ] **Phase 2 — 统一下载队列**：统一任务/前台服务，迁移收藏同步、Danbooru
     导入、nhentai/e-hentai 直下载；暂停/继续/取消、杀进程恢复、staging 语义、
     通知；不做多作品并发。**进行中**：`core:queue` 任务模型、状态机与私有 JSON
-    持久化已完成；统一前台服务、收藏同步执行器/旧收藏队列迁移、nhentai/e-hentai
-    直下载执行器和 staging 续用/失败保留/取消清理已完成；Danbooru 导入尚未接入。
+    持久化已完成；统一前台服务以及收藏、Danbooru、nhentai/e-hentai 四类执行器
+    和旧队列迁移已完成；staging 续用/失败保留/取消清理已实现。待做真机验证和
+    旧队列/服务交互验收。
   - [ ] **Phase 3 — 标签/作者服务**：Wiki `other_names` 映射、tag 外部 id 与 alias
     状态、改名/合并、映射缓存、Danbooru artist/urls 拉取和按 Pixiv userId 匹配。
     可与 Phase 2 并行。

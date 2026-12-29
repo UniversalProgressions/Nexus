@@ -1,5 +1,6 @@
 package io.github.universalprogressions.nexus.download
 
+import io.github.universalprogressions.nexus.gallerydl.TreeScope
 import io.github.universalprogressions.nexus.queue.DownloadTask
 import io.github.universalprogressions.nexus.queue.TaskKind
 import kotlinx.serialization.json.buildJsonObject
@@ -12,6 +13,7 @@ object TaskPayloads {
 
     private const val FAVORITE_ID = "favorite_id"
     private const val URL = "url"
+    private const val SCOPE = "scope"
 
     fun favoriteTask(
         favoriteId: String,
@@ -36,8 +38,32 @@ object TaskPayloads {
         now: Long = System.currentTimeMillis(),
     ): DownloadTask = directTask(TaskKind.EhentaiDirect, "e-hentai", url, now)
 
+    fun danbooruImportTask(
+        url: String,
+        scope: TreeScope,
+        now: Long = System.currentTimeMillis(),
+    ): DownloadTask {
+        val clean = url.trim()
+        val id = UUID.randomUUID().toString()
+        return DownloadTask.create(
+            kind = TaskKind.DanbooruImport,
+            dedupeKey = "danbooru:${scope.name}:$clean",
+            payload = buildJsonObject {
+                put(URL, clean)
+                put(SCOPE, scope.name)
+            },
+            now = now,
+            id = id,
+        )
+    }
+
     fun url(task: DownloadTask): String? =
         task.payload[URL]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+
+    fun danbooruScope(task: DownloadTask): TreeScope =
+        task.payload[SCOPE]?.jsonPrimitive?.content
+            ?.let { runCatching { TreeScope.valueOf(it) }.getOrNull() }
+            ?: TreeScope.Single
 
     fun stagingKeyFor(task: DownloadTask): String = task.stagingKey ?: task.id
 

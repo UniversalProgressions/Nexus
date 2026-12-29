@@ -11,6 +11,7 @@ import io.github.universalprogressions.nexus.collect.CollectUrl
 import io.github.universalprogressions.nexus.ui.theme.NexusTheme
 import io.github.universalprogressions.nexus.account.DanbooruAccountStore
 import io.github.universalprogressions.nexus.account.EhentaiAccountStore
+import io.github.universalprogressions.nexus.download.DownloadQueueService
 
 /**
  * 唯一的 Activity。
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
         // builds its HTTP client. Nothing is sent to the network here.
   DanbooruAccountStore.initialize(applicationContext)
   EhentaiAccountStore.initialize(applicationContext)
+        DownloadQueueService.resumePending(applicationContext)
 
         // 冷启动时读一次
         pendingLaunch = readLaunchIntent(intent)

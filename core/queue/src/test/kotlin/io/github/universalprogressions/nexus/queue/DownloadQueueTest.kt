@@ -60,12 +60,15 @@ class DownloadQueueTest {
     }
 
     @Test
-    fun `completed and cancelled tasks can be removed while active tasks cannot`() {
+    fun `completed and cancelled tasks can be removed while running tasks cannot`() {
         val t = task()
         val queued = DownloadQueue().enqueue(t)
-        assertEquals(1, queued.remove(t.id).tasks.size)
+        assertEquals(0, queued.remove(t.id).tasks.size)
 
-        val completed = queued.markRunning(t.id, 2L).complete(t.id, 3L)
+        val againQueued = DownloadQueue().enqueue(t)
+        val running = againQueued.markRunning(t.id, 2L)
+        assertEquals(1, running.remove(t.id).tasks.size)
+        val completed = running.complete(t.id, 3L)
         assertTrue(completed.remove(t.id).tasks.isEmpty())
         // 完成后同一来源对象可以再次入队（例如用户删除 Work 后重新下载）。
         val again = task(dedupeKey = "fav:1", now = 4L)
@@ -80,6 +83,16 @@ class DownloadQueueTest {
         var queue = DownloadQueue().enqueue(t).setPaused(true)
         assertNull(queue.nextRunnable())
         queue = queue.setPaused(false)
+        assertEquals(t.id, queue.nextRunnable()?.id)
+    }
+
+    @Test
+    fun `cancelled tasks can be retried`() {
+        val t = task()
+        var queue = DownloadQueue().enqueue(t).cancel(t.id, 2L)
+        assertEquals(TaskStatus.Cancelled, queue.tasks.single().status)
+        queue = queue.retry(t.id, 3L)
+        assertEquals(TaskStatus.Queued, queue.tasks.single().status)
         assertEquals(t.id, queue.nextRunnable()?.id)
     }
 
