@@ -142,3 +142,37 @@ class GalleryWorkCommitter(
         const val ROOT_ID = "shared"
     }
 }
+
+/**
+ * 已有 gallery Work 是否处于完整可用的托管状态。
+ *
+ * 只看数据库 flag 不够：整理失败可能留下“sidecar 存在但成员 location 仍指向
+ * 已删除 staging”的中间状态。这里要求 sidecar 可读、work id 匹配、成员数与
+ * files[] 一致，并且每个成员都有指向 gallery 内现存文件的 Managed location。
+ * 检查失败时，Pixiv 更新必须走完整下载/整理恢复，不能做 metadata-only。
+ */
+fun isGalleryWorkComplete(
+    database: NexusDatabase,
+    workId: Id,
+    root: File,
+): Boolean {
+    val target = LibraryPath.Gallery(root, workId.asUuidString())
+    if (!target.workDir.isDirectory || !target.sidecarFile.isFile) return false
+    val sidecar = runCatching { target.sidecarFile.readText() }.getOrNull()
+        ?.let(GallerySidecarV3::decodeOrNull) ?: return false
+    if (sidecar.work.id != workId.asUuidString()) return false
+    val members = database.works.members(workId)
+    if (members.isEmpty() || sidecar.files.size != members.size) return false
+    val workDir = runCatching { target.workDir.canonicalFile }.getOrNull() ?: return false
+    return members.all { member ->
+        val path = member.path?.let(::File) ?: return@all false
+        val canonical = runCatching { path.canonicalFile }.getOrNull() ?: return@all false
+        if (!canonical.isFile || canonical.path.startsWith(workDir.path).not()) return@all false
+        database.assets.locationsOf(member.assetId).any { location ->
+            if (location.kind != LocationKind.Managed) return@any false
+            val located = File(location.path)
+            val locatedCanonical = runCatching { located.canonicalFile }.getOrNull() ?: return@any false
+            locatedCanonical.isFile && locatedCanonical.path.startsWith(workDir.path)
+        }
+    }
+}

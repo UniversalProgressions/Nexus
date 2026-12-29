@@ -11,6 +11,7 @@ import io.github.universalprogressions.nexus.importer.PixivGalleryResult
 import io.github.universalprogressions.nexus.importer.PixivWorkUpdater
 import io.github.universalprogressions.nexus.importer.layout.GalleryWorkCommitter
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.isGalleryWorkComplete
 import io.github.universalprogressions.nexus.metadata.TagSyncService
 import io.github.universalprogressions.nexus.model.Tag
 import io.github.universalprogressions.nexus.pixiv.PixivClientImageFetcher
@@ -48,7 +49,7 @@ class PixivIllustTaskExecutor(private val context: Context) : DownloadTaskExecut
 
         val root = AppGraph.libraryRoot(context)
         val stagingRoot = File(root, ".nexus-staging")
-        val stage = File(stagingRoot, TaskPayloads.stagingKeyFor(task))
+        var stage = File(stagingRoot, TaskPayloads.stagingKeyFor(task))
         var progress = TaskProgress(message = "正在获取 Pixiv 元数据…")
         onProgress(progress)
 
@@ -97,7 +98,17 @@ class PixivIllustTaskExecutor(private val context: Context) : DownloadTaskExecut
         }
 
         val existing = database.works.findSource("pixiv", "illust", illust.id.toString())
-        val result = if (existing == null) {
+        // 已有 Work 可能是上次整理失败留下的不完整状态（sidecar 在、location 还
+        // 指向已删除的 staging）。这种状态不能走 metadata-only 更新，必须重新
+        // 下载当前页面并走 organizer 的续写恢复路径。
+        val needsRepair = existing != null &&
+            !isGalleryWorkComplete(database, existing.workId, root)
+        if (needsRepair && existing != null) {
+            // 旧 Work 的成员 location 仍指向旧 staging 目录；恢复时必须把页面
+            // 放回那个目录，否则 organizer 按 DB 成员路径找不到文件（NoMembers）。
+            stage = existingStagingDir(database, existing.workId, stagingRoot) ?: stage
+        }
+        val result = if (existing == null || needsRepair) {
             PixivGalleryDownloader(
                 importer = importer,
                 organizer = AppGraph.libraryOrganizer(context),
@@ -178,6 +189,27 @@ class PixivIllustTaskExecutor(private val context: Context) : DownloadTaskExecut
     private fun describe(e: Throwable): String = when (e) {
         is PixivException -> e.message ?: "Pixiv 请求失败"
         else -> "Pixiv 请求失败：${e.message ?: e.javaClass.simpleName}"
+    }
+
+    /**
+     * 已入库 Work 的成员仍在 staging 时，返回它们共同的 staging 目录；只有该
+     * 目录确实是库的 .nexus-staging 直接子目录才采用，避免误把别的路径当现场。
+     */
+    private fun existingStagingDir(
+        database: NexusDatabase,
+        workId: io.github.universalprogressions.nexus.model.Id,
+        stagingRoot: File,
+    ): File? {
+        val rootCanonical = runCatching { stagingRoot.canonicalFile }.getOrNull() ?: return null
+        val dirs = database.works.members(workId)
+            .mapNotNull { member ->
+                member.path?.let(::File)?.parentFile?.let { parent ->
+                    runCatching { parent.canonicalFile }.getOrNull()
+                }
+            }
+            .distinct()
+        val candidate = dirs.singleOrNull() ?: return null
+        return candidate.takeIf { it.parentFile == rootCanonical }
     }
 
     private companion object {

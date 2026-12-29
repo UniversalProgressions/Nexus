@@ -668,3 +668,10 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   重排与目标续写回归测试。`PixivDirectViewModel` 改为按路由 key 隔离，URL 变化时
   立即从队列重算当前任务，页面区分“当前作品排队/运行”和“后台正在运行的其他任务”，
   通知栏并显示等待排队数。
+- 2026-12-29：真机恢复进一步发现：失败的旧 Work 锚点已是最新时，更新路径会误走
+  metadata-only；且恢复任务若下载到新 stagingKey 目录，DB 成员仍指向旧 staging，
+  organizer 会报 NoMembers。补上 `isGalleryWorkComplete`：只有 sidecar、成员数
+  与每个 Managed location 都指向 gallery 内现存文件时才允许 metadata-only；
+  否则强制走完整下载/整理恢复，并复用旧 Work 成员 location 指向的 staging 目录。
+  真机把已有下载页放回旧 staging 后重试成功：DB 107 个成员全部 Managed、位置 0..106，
+  sidecar files 顺序 p0→p106，staging 清理，库缩略图与查看器恢复正常。

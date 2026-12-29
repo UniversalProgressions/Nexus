@@ -7,6 +7,9 @@ import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3
 import io.github.universalprogressions.nexus.importer.layout.GalleryWorkCommitter
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.isGalleryWorkComplete
+import io.github.universalprogressions.nexus.model.AssetLocation
+import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.pixiv.PixivIllust
 import io.github.universalprogressions.nexus.pixiv.PixivIllustPage
@@ -435,5 +438,79 @@ class PixivGalleryPipelineTest {
         assertEquals(1, sidecar.sources.single().tags.size)
         assertEquals("狐耳", sidecar.sources.single().tags.single().rawName)
         assertEquals(2, sidecar.files.size)
+    }
+
+    @Test
+    fun `download path repairs a failed organizer whose staging was deleted`() = runTest {
+        val many = pages(12)
+        val fetcher = FakeFetcher(
+            many.associate { page -> page.originalUrl to "bytes-${page.pageIndex}".toByteArray() }
+                .toMutableMap(),
+        )
+        val initial = downloader(fetcher).download(
+            illust(pageCount = 12),
+            many,
+            stagingDir = stage("initial"),
+        ) as PixivGalleryResult.Downloaded
+        val workDir = galleryDir(initial.workId)
+        assertTrue(isGalleryWorkComplete(db, initial.workId, root))
+
+        // 模拟旧版本失败后的中间状态：文件在 gallery 且 sidecar 存在，但数据库
+        // location 仍指向已删除的 staging，sidecar files 也是旧的字典序。
+        val brokenStage = stage("broken")
+        val members = db.works.members(initial.workId)
+        members.forEach { member ->
+            val asset = db.assets.findById(member.assetId)!!
+            db.assets.locationsOf(asset.id).forEach { db.assets.deleteLocation(it.id) }
+            val locationId = IdFactory.random()
+            db.assets.insertLocation(
+                AssetLocation(
+                    id = locationId,
+                    assetId = asset.id,
+                    deviceId = "test-device",
+                    path = File(brokenStage, File(member.path!!).name).absolutePath,
+                    rootId = "test-root",
+                    size = asset.byteSize,
+                    mtimeSeconds = 0L,
+                    kind = LocationKind.Original,
+                    isPrimary = true,
+                    isMissing = false,
+                ),
+            )
+            db.assets.promoteToPrimary(asset.id, locationId)
+        }
+        val work = db.works.findById(initial.workId)!!
+        db.works.updatePlacement(
+            id = initial.workId,
+            layout = work.layout,
+            folderPath = brokenStage.absolutePath,
+            sidecarPath = null,
+        )
+        val sidecarFile = File(workDir, ".nexus.json")
+        val sidecar = GallerySidecarV3.decodeOrNull(sidecarFile.readText())!!
+        sidecarFile.writeText(
+            GallerySidecarV3.encode(sidecar.copy(files = sidecar.files.sortedBy { it.name })),
+        )
+        assertFalse(isGalleryWorkComplete(db, initial.workId, root))
+
+        val repaired = downloader(fetcher).download(
+            illust(pageCount = 12),
+            many,
+            stagingDir = brokenStage,
+        )
+
+        assertTrue(repaired.toString(), repaired is PixivGalleryResult.Downloaded)
+        repaired as PixivGalleryResult.Downloaded
+        assertEquals(0, repaired.newFiles)
+        assertTrue(isGalleryWorkComplete(db, initial.workId, root))
+        val fixedSidecar = GallerySidecarV3.decodeOrNull(sidecarFile.readText())!!
+        assertEquals(many.map { "115093123_p${it.pageIndex}.jpg" }, fixedSidecar.files.map { it.name })
+        assertEquals((0 until 12).toList(), db.works.members(initial.workId).map { it.position })
+        db.works.members(initial.workId).forEach { member ->
+            val location = db.assets.locationsOf(member.assetId).single()
+            assertEquals(LocationKind.Managed, location.kind)
+            assertTrue(File(location.path).canonicalPath.startsWith(workDir.canonicalPath))
+        }
+        assertEquals(12, workDir.listFiles()!!.count { it.name.endsWith(".jpg") })
     }
 }
