@@ -6,7 +6,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
@@ -113,9 +117,171 @@ class DanbooruClient(
             val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: continue
             if (!name.equals(tagName, ignoreCase = true)) continue
             val category = obj["category"]?.jsonPrimitive?.intOrNull ?: continue
-            return DanbooruTag(name = name, category = category)
+            return DanbooruTag(
+                name = name,
+                category = category,
+                id = obj["id"]?.jsonPrimitive?.longOrNull,
+                postCount = obj["post_count"]?.jsonPrimitive?.longOrNull ?: 0L,
+                isDeprecated = obj["is_deprecated"]?.jsonPrimitive?.booleanOrNull ?: false,
+            )
         }
         return null
+    }
+
+    /** Wiki 页面的 `other_names` 能反查 Pixiv 等来源原始标签的 Danbooru canonical 候选。 */
+    suspend fun fetchWikiPagesByOtherName(
+        rawTag: String,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+    ): List<DanbooruWikiPageMatch> {
+        if (rawTag.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(rawTag, "UTF-8")
+        val raw = get(
+            "${siteRoot.trimEnd('/')}/wiki_pages.json" +
+                "?search[other_names_match]=$encoded&only=title,other_names,tag&limit=20",
+        )
+        val array = try {
+            json.parseToJsonElement(raw).jsonArray
+        } catch (e: Exception) {
+            throw GalleryDlException.BadResponse("failed to parse wiki pages JSON", e)
+        }
+        return array.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val tag = (obj["tag"] as? JsonObject)?.let(::parseTagObject)
+            DanbooruWikiPageMatch(
+                title = title,
+                otherNames = stringList(obj["other_names"]),
+                tag = tag,
+            )
+        }
+    }
+
+    /** Danbooru tag alias；`status` 保留 active/retired/deleted 等原始值。 */
+    suspend fun fetchTagAliasesForAntecedent(
+        antecedent: String,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+    ): List<DanbooruTagAlias> = fetchTagAliases("antecedent_name", antecedent, siteRoot)
+
+    suspend fun fetchTagAliasesForConsequent(
+        consequent: String,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+    ): List<DanbooruTagAlias> = fetchTagAliases("consequent_name", consequent, siteRoot)
+
+    private suspend fun fetchTagAliases(
+        field: String,
+        name: String,
+        siteRoot: String,
+    ): List<DanbooruTagAlias> {
+        if (name.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(name, "UTF-8")
+        val raw = get(
+            "${siteRoot.trimEnd('/')}/tag_aliases.json?search[$field]=$encoded&limit=200",
+        )
+        val array = try {
+            json.parseToJsonElement(raw).jsonArray
+        } catch (e: Exception) {
+            throw GalleryDlException.BadResponse("failed to parse tag aliases JSON", e)
+        }
+        return array.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val antecedent = obj["antecedent_name"]?.jsonPrimitive?.contentOrNull
+                ?: return@mapNotNull null
+            val consequent = obj["consequent_name"]?.jsonPrimitive?.contentOrNull
+                ?: return@mapNotNull null
+            DanbooruTagAlias(
+                antecedentName = antecedent,
+                consequentName = consequent,
+                status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "active",
+            )
+        }
+    }
+
+    /** 作者资料；只取 profile，不扫描作品。 */
+    suspend fun fetchArtist(
+        artistId: Long,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+    ): DanbooruArtistProfile {
+        val raw = get("${siteRoot.trimEnd('/')}/artists/$artistId.json")
+        val obj = try {
+            json.parseToJsonElement(raw) as? JsonObject
+                ?: throw IllegalArgumentException("artist response is not a JSON object")
+        } catch (e: Exception) {
+            throw GalleryDlException.BadResponse("failed to parse artist JSON", e)
+        }
+        return DanbooruArtistProfile(
+            id = obj["id"]?.jsonPrimitive?.longOrNull ?: artistId,
+            name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            otherNames = stringList(obj["other_names"]),
+            groupName = obj["group_name"]?.jsonPrimitive?.contentOrNull,
+            isDeleted = jsonBoolean(obj["is_deleted"]),
+            isBanned = jsonBoolean(obj["is_banned"]),
+        )
+    }
+
+    /** 某个作者的全部平台 URL（包括 inactive；由服务决定如何保存）。 */
+    suspend fun fetchArtistUrlsForArtist(
+        artistId: Long,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+    ): List<DanbooruArtistUrlRecord> =
+        fetchArtistUrls("artist_id", artistId.toString(), siteRoot)
+
+    /** 按平台 URL 反查 artist_urls；Pixiv userId 匹配走这里。 */
+    suspend fun fetchArtistUrlsByUrl(
+        url: String,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+    ): List<DanbooruArtistUrlRecord> = fetchArtistUrls("url", url, siteRoot)
+
+    private suspend fun fetchArtistUrls(
+        field: String,
+        value: String,
+        siteRoot: String,
+    ): List<DanbooruArtistUrlRecord> {
+        val encoded = URLEncoder.encode(value, "UTF-8")
+        val raw = get(
+            "${siteRoot.trimEnd('/')}/artist_urls.json?search[$field]=$encoded&limit=200",
+        )
+        val array = try {
+            json.parseToJsonElement(raw).jsonArray
+        } catch (e: Exception) {
+            throw GalleryDlException.BadResponse("failed to parse artist URLs JSON", e)
+        }
+        return array.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val artistId = obj["artist_id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            DanbooruArtistUrlRecord(
+                id = obj["id"]?.jsonPrimitive?.longOrNull ?: 0L,
+                artistId = artistId,
+                url = url,
+                isActive = jsonBoolean(obj["is_active"], default = true),
+            )
+        }
+    }
+
+    private fun parseTagObject(obj: JsonObject): DanbooruTag? {
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return null
+        val category = obj["category"]?.jsonPrimitive?.intOrNull ?: return null
+        return DanbooruTag(
+            name = name,
+            category = category,
+            id = obj["id"]?.jsonPrimitive?.longOrNull,
+            postCount = obj["post_count"]?.jsonPrimitive?.longOrNull ?: 0L,
+            isDeprecated = obj["is_deprecated"]?.jsonPrimitive?.booleanOrNull ?: false,
+        )
+    }
+
+    private fun stringList(element: JsonElement?): List<String> = when (element) {
+        is JsonArray -> element.mapNotNull { it.jsonPrimitive.contentOrNull }
+        is JsonPrimitive -> element.contentOrNull
+            ?.split(',', '\n')
+            ?.map { it.trim() }
+            ?: emptyList()
+        else -> emptyList()
+    }.filter { it.isNotEmpty() }
+
+    private fun jsonBoolean(element: JsonElement?, default: Boolean = false): Boolean {
+        val primitive = element as? JsonPrimitive ?: return default
+        return primitive.booleanOrNull ?: (primitive.intOrNull == 1)
     }
 
     /**
@@ -481,6 +647,38 @@ data class DanbooruProfile(
 data class DanbooruTag(
     val name: String,
     val category: Int,
+    val id: Long? = null,
+    val postCount: Long = 0L,
+    val isDeprecated: Boolean = false,
+)
+
+/** Wiki 页面里与来源 tag 匹配的候选；`tag` 为空表示没有 canonical 目标。 */
+data class DanbooruWikiPageMatch(
+    val title: String,
+    val otherNames: List<String>,
+    val tag: DanbooruTag?,
+)
+
+data class DanbooruTagAlias(
+    val antecedentName: String,
+    val consequentName: String,
+    val status: String,
+)
+
+data class DanbooruArtistProfile(
+    val id: Long,
+    val name: String,
+    val otherNames: List<String> = emptyList(),
+    val groupName: String? = null,
+    val isDeleted: Boolean = false,
+    val isBanned: Boolean = false,
+)
+
+data class DanbooruArtistUrlRecord(
+    val id: Long,
+    val artistId: Long,
+    val url: String,
+    val isActive: Boolean = true,
 )
 
 /** 全量核对用的轻量远端条目。 */

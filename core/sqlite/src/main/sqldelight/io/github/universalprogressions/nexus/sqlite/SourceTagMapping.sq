@@ -1,0 +1,19 @@
+-- 来源原始标签的 canonical 映射缓存。表结构在 8.sqm。
+
+selectSourceTagMapping:
+SELECT * FROM source_tag_mapping
+WHERE site = ? AND raw_name = ?
+LIMIT 1;
+
+selectAllSourceTagMappings:
+SELECT * FROM source_tag_mapping
+ORDER BY site, raw_name;
+
+insertOrReplaceSourceTagMapping:
+INSERT OR REPLACE INTO source_tag_mapping(
+    id, site, raw_name, status, mapped_tag_id, candidate_tag_ids, fetched_at
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+updateSourceTagMappingTarget:
+UPDATE source_tag_mapping SET mapped_tag_id = ?
+WHERE mapped_tag_id = ?;

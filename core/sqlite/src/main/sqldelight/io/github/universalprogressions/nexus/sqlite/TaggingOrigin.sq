@@ -13,3 +13,9 @@ ORDER BY tag_id, source, work_source_id;
 
 deleteTaggingOriginsForWorkSource:
 DELETE FROM tagging_origin WHERE work_source_id = ?;
+
+selectTaggingOriginsForTag:
+SELECT * FROM tagging_origin WHERE tag_id = ?;
+
+deleteTaggingOriginsForTag:
+DELETE FROM tagging_origin WHERE tag_id = ?;

@@ -137,6 +137,86 @@ class TagRepository(private val db: NexusDb) {
         queries.updateTagDanbooruId(danbooruTagId, tagId.toBytes())
     }
 
+    /**
+     * 用 Danbooru 的当前标签资料更新本地词表。
+     *
+     * 本地 `tag.id` 永不换：改名时只改 name、旧名写 active alias，tagging 引用不动。
+     * 如果目标名已经被另一个本地标签占用，暂不静默合并（留给显式 merge 流程）。
+     */
+    fun upsertRemoteTag(
+        name: String,
+        category: String,
+        postCount: Long,
+        isDeprecated: Boolean,
+        danbooruTagId: Long?,
+        now: Long = System.currentTimeMillis(),
+    ): Tag {
+        val normalized = IdFactory.normalizeTagName(name)
+        val byId = danbooruTagId?.let(::findByDanbooruId)
+        val byName = findByName(normalized)
+        val existing = byId ?: byName ?: resolve(normalized)
+
+        if (existing == null) {
+            val tag = Tag(
+                id = IdFactory.forTagName(normalized),
+                name = normalized,
+                category = TagCategory.fromWireName(category)
+                    .takeIf { it != TagCategory.Unknown }
+                    ?: TagCategory.General,
+                postCount = postCount,
+                isDeprecated = isDeprecated,
+                danbooruTagId = danbooruTagId,
+            )
+            insertIfAbsent(tag)
+            val stored = findByName(normalized) ?: tag
+            if (danbooruTagId != null) setDanbooruTagId(stored.id, danbooruTagId)
+            return findById(stored.id) ?: stored
+        }
+
+        // 只有目标名空闲时才重命名；名字冲突保留到显式合并。
+        val finalName = if (existing.name == normalized || byName == null) normalized else existing.name
+        val cat = TagCategory.fromWireName(category)
+            .takeIf { it != TagCategory.Unknown }
+            ?: existing.category
+        queries.updateTagFromRemote(
+            finalName,
+            cat.wireName,
+            postCount,
+            if (isDeprecated) 1L else 0L,
+            danbooruTagId ?: existing.danbooruTagId,
+            existing.id.toBytes(),
+        )
+        if (finalName != existing.name) {
+            putAlias(existing.name, existing.id, status = "active", updatedAt = now)
+        }
+        return findById(existing.id) ?: existing.copy(
+            name = finalName,
+            category = cat,
+            postCount = postCount,
+            isDeprecated = isDeprecated,
+            danbooruTagId = danbooruTagId ?: existing.danbooruTagId,
+        )
+    }
+
+    /** 改名等维护操作直接回写本地字段；不负责 alias/tagging 的配套迁移。 */
+    fun updateFromRemote(
+        tagId: Id,
+        name: String,
+        category: String,
+        postCount: Long,
+        isDeprecated: Boolean,
+        danbooruTagId: Long?,
+    ) {
+        queries.updateTagFromRemote(
+            name,
+            category,
+            postCount,
+            if (isDeprecated) 1L else 0L,
+            danbooruTagId,
+            tagId.toBytes(),
+        )
+    }
+
     /** 更新 alias 状态；retired/deleted 仍保留，只是不再参与自动解析。 */
     fun setAliasStatus(alias: String, status: String, updatedAt: Long = System.currentTimeMillis()) {
         queries.updateAliasStatus(status, updatedAt, alias)

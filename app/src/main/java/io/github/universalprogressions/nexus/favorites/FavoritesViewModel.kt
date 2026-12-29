@@ -11,6 +11,7 @@ import io.github.universalprogressions.nexus.importer.favorites.FavoriteBackup
 import io.github.universalprogressions.nexus.importer.favorites.FavoriteProblem
 import io.github.universalprogressions.nexus.importer.favorites.FavoriteRecord
 import io.github.universalprogressions.nexus.importer.favorites.FavoriteStore
+import io.github.universalprogressions.nexus.metadata.TagSyncService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +68,7 @@ class FavoritesViewModel(
     /** 本地词表优先；快照里没有的新标签再走 [client] 的 `/tags.json`。 */
     private val tagRepository: TagRepository? = null,
     private val client: DanbooruClient? = null,
+    private val tagSync: TagSyncService? = null,
     private val auditEngine: FavoriteAuditEngine? = null,
     private val workRepository: WorkRepository? = null,
 ) : ViewModel() {
@@ -234,6 +236,14 @@ class FavoritesViewModel(
                 runCatching { repository.resolve(tag)?.category }.getOrNull()
             }
             if (local != null && local != TagCategory.Unknown) return local
+        }
+        tagSync?.let { sync ->
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching { sync.resolveSavedQuery(tag) }.getOrNull()
+            }
+            if (resolved != null && resolved.category != TagCategory.Unknown) {
+                return resolved.category
+            }
         }
         val remote = runCatching { client?.fetchTag(tag) }.getOrNull() ?: return null
         return TagCategory.fromCode(remote.category).takeIf { it != TagCategory.Unknown }

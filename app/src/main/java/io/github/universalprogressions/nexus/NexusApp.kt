@@ -52,6 +52,7 @@ import io.github.universalprogressions.nexus.library.SeriesDetailScreen
 import io.github.universalprogressions.nexus.library.ViewerNavigation
 import io.github.universalprogressions.nexus.library.WorkDetailScreen
 import io.github.universalprogressions.nexus.library.toMetadataUi
+import io.github.universalprogressions.nexus.metadata.TagSyncService
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.selfcheck.AndroidSelfCheckDriver
 import io.github.universalprogressions.nexus.selfcheck.FirstLaunchStore
@@ -163,6 +164,7 @@ fun NexusAppRoot(
             store = favoriteStore,
             tagRepository = AppGraph.database(context).tags,
             client = favoritesClient,
+            tagSync = TagSyncService(AppGraph.database(context), favoritesClient),
             auditEngine = FavoriteAuditEngine(
                 store = favoriteStore,
                 client = favoritesClient,

@@ -73,6 +73,12 @@ SELECT * FROM tag WHERE danbooru_tag_id = ? LIMIT 1;
 updateTagDanbooruId:
 UPDATE tag SET danbooru_tag_id = ? WHERE id = ?;
 
+/** 在线同步回写 canonical 名称/分类/统计与外部 id；本地 id 不变。 */
+updateTagFromRemote:
+UPDATE tag
+SET name = ?, category = ?, post_count = ?, is_deprecated = ?, danbooru_tag_id = ?
+WHERE id = ?;
+
 /**
  * 写入/替换一条别名及其状态。
  *
@@ -91,6 +97,14 @@ SELECT status FROM tag_alias WHERE alias = ?;
 
 selectAliasesForTag:
 SELECT alias FROM tag_alias WHERE tag_id = ? ORDER BY alias;
+
+/** 合并标签时迁移指向源 tag 的 alias。 */
+updateTagAliasesTarget:
+UPDATE tag_alias SET tag_id = ? WHERE tag_id = ?;
+
+/** 合并完成后删除源 tag（调用方已迁移所有引用）。 */
+deleteTagById:
+DELETE FROM tag WHERE id = ?;
 
 -- ------------------------------------------------------------------ 断言
 
@@ -116,3 +130,19 @@ SELECT * FROM tagging WHERE target_kind = ? AND target_id = ? ORDER BY created_a
 selectAcceptedTagIdsForTarget:
 SELECT tag_id FROM tagging
 WHERE target_kind = ? AND target_id = ? AND review = 'accepted';
+
+selectTaggingByKey:
+SELECT * FROM tagging
+WHERE target_kind = ? AND target_id = ? AND tag_id = ? AND source = ?
+LIMIT 1;
+
+selectTaggingsForTag:
+SELECT * FROM tagging WHERE tag_id = ?;
+
+updateTaggingTagId:
+UPDATE tagging SET tag_id = ?
+WHERE target_kind = ? AND target_id = ? AND tag_id = ? AND source = ?;
+
+deleteTaggingRow:
+DELETE FROM tagging
+WHERE target_kind = ? AND target_id = ? AND tag_id = ? AND source = ?;

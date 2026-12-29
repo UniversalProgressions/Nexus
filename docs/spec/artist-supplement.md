@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**Phase 2 已完成，Phase 3 待开始**（2026-12-29）。
+> 状态：**Phase 3 已完成，Phase 4 待开始**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -498,6 +498,21 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 
 ### Phase 3 — Danbooru 标签、alias 与作者资料服务（可与 Phase 2 并行）
 
+2026-12-29 实施结果：
+
+- schema v9 增加 `source_tag_mapping`：按 `(site, raw_name)` 保存 unique / ambiguous /
+  unmapped 三种结果、mapped canonical tag、候选本地 tag ids、抓取时间；
+- `TagSyncService`：标签资料刷新、正常/多候选/无匹配 Wiki `other_names` 映射与缓存、
+  active/inactive alias 同步、已保存查询的 alias 解析；
+- `TagMaintenanceService`：改名保留本地 id/tagging，合并显式迁移 tagging、alias、
+  work_source_tag、source_tag_mapping 与 tagging_origin；active alias 让旧名继续解析；
+- `ArtistSyncService`：拉取 artist/artist_urls 资料，按平台账号规范化 URL，
+  按 Pixiv userId 反查并区分 unique / multiple / none，显式确认后绑定并保留手工关联；
+- 收藏页的标签分类补全已接入 `TagSyncService`，可解析远端 alias 并把标签/分类缓存写回；
+- 真实 Danbooru API 核对：Wiki `other_names` 为数组，`tag_aliases` 保留 deleted 等状态，
+  `artist_urls.json?search[url]=...` 可按 Pixiv 用户 URL 反查；
+- 新增 metadata 模块与服务测试，覆盖映射缓存、alias、改名、合并、作者资料/匹配。
+
 - 在 Phase 1 的表上实现 Wiki `other_names` 解析、标签外部 id、alias 状态、
   标签改名/合并、映射缓存和按需刷新；
 - 支持已保存收藏查询的 alias 解析和标签分类缓存刷新；
@@ -574,3 +589,8 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - 2026-12-29：Danbooru post sidecar 增加 `payload_schema=danbooru.post.v1`，
   导入时把来源 payload 写入 `work_source.metadata_json`；`WorkTagBackfill` 改为
   优先使用 `work_source_tag`，仅在无来源标签时读取磁盘 sidecar。
+- 2026-12-29：Phase 2 统一队列在真机通过覆盖安装验收：库 v4→v8、gallery sidecar
+  v3、两级目录、旧队列迁移、四类执行器冒烟与 Running 任务重启恢复均通过。
+- 2026-12-29：Phase 3 实现在线 tag/alias/artist 服务，schema 升至 v9 并加入
+  `source_tag_mapping`；真实 Danbooru API 核对 Wiki `other_names`、tag alias 状态
+  和 artist_urls URL 反查响应；元数据服务与合并/改名测试通过。

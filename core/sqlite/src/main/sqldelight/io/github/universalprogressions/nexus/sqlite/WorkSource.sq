@@ -41,3 +41,11 @@ selectWorkSourceTags:
 SELECT * FROM work_source_tag
 WHERE work_source_id = ?
 ORDER BY raw_name;
+
+/** 合并标签时把来源标签的 canonical 映射迁到目标标签。 */
+updateWorkSourceTagMapped:
+UPDATE work_source_tag SET mapped_tag_id = ?
+WHERE mapped_tag_id = ?;
+
+selectWorkSourceTagsForMappedTag:
+SELECT * FROM work_source_tag WHERE mapped_tag_id = ?;

@@ -1,0 +1,17 @@
+-- v8 → v9：来源原始标签 → canonical 标签的映射缓存。
+--
+-- 不是用户数据：可以按原始标签重新联网获取。缓存记录三种结果，避免把
+-- “没有匹配”和“映射服务失败”混在一起，也保留多候选供用户以后选择。
+
+CREATE TABLE source_tag_mapping (
+    id                 BLOB NOT NULL PRIMARY KEY,
+    site               TEXT NOT NULL,
+    raw_name           TEXT NOT NULL,
+    status             TEXT NOT NULL,
+    mapped_tag_id      BLOB REFERENCES tag(id) ON DELETE SET NULL,
+    candidate_tag_ids  TEXT NOT NULL DEFAULT '[]',
+    fetched_at         INTEGER NOT NULL,
+    UNIQUE (site, raw_name)
+) WITHOUT ROWID;
+
+CREATE INDEX source_tag_mapping_mapped ON source_tag_mapping(mapped_tag_id);
