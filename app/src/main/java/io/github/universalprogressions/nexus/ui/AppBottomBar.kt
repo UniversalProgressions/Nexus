@@ -91,9 +91,10 @@ fun tabOf(route: Route): AppTab? = when (route) {
     Route.ImportHome, Route.Import, is Route.NhentaiDirect, Route.EhentaiDirect,
     is Route.PixivDirect,
     is Route.DanbooruImport -> AppTab.Import
+    Route.Authors, is Route.Author -> AppTab.Library
     Route.Storage -> AppTab.Storage
     is Route.Detail, is Route.Series, is Route.Viewer,
-    Route.Favorites, is Route.FavoriteEdit -> null
+    Route.Favorites, is Route.FavoriteEdit, is Route.AuthorMatch -> null
 }
 
 /**

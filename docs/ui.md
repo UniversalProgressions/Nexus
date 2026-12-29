@@ -60,6 +60,18 @@ applicationId / namespace: io.github.universalprogressions.nexus
 - 删除复用批量删除预演/二次确认；删后重新从 work_edge 推导，树可能拆分或合并，
   根与封面随之更新（ADR-AND-034 / 035）。
 
+## 作者中心（已实现）
+
+- 库顶栏「作者」入口进入作者中心：合并本地关注名单（`artists/followed.json`）与已有
+  `work_artist` 关联的 artist id；支持输入 Danbooru artist id 关注/取消关注，以及
+  「回填 Danbooru 作品作者」（artist 标签精确匹配，多候选/未匹配不猜测）。
+- 作者页显示资料、别名、组合名、平台账号（inactive 标记）和关注状态；作品分
+  「Danbooru 作品」「Pixiv 本地补充」「其他关联作品」三个分区并标来源。
+- Pixiv 作品详情显示当前作者关联和「重新匹配作者」入口：按 Pixiv userId 直查
+  Danbooru artist_urls，唯一候选需确认、多候选由用户选择；绑定保留 manual 关联并
+  重写 sidecar artists[]，不重新下载图片。
+- 没有作者关联的作品仍正常出现在库列表；关注/回填不会自动变成作品标签或训练 caption。
+
 ## 缩略图
 
 **自己解码，不走系统 API**（ADR-AND-018）：

@@ -65,6 +65,15 @@ sealed interface Route {
     /** Pixiv 单作品：下载或检查更新（presetUrl 来自采集页当前作品地址）。 */
     data class PixivDirect(val presetUrl: String = "") : Route
 
+    /** 作者中心：关注名单与作者入口。 */
+    data object Authors : Route
+
+    /** 单个 Danbooru 作者页：资料、账号和作品列表。 */
+    data class Author(val artistId: Long) : Route
+
+    /** 选中 Pixiv 作品重新匹配作者。 */
+    data class AuthorMatch(val workId: String) : Route
+
     /**
      * 导入首页：先选「本地文件夹登记」还是「Danbooru 链接导入」。
      *
@@ -140,6 +149,9 @@ sealed interface Route {
         EhentaiDirect -> "ehentai-download"
         is PixivDirect ->
             if (presetUrl.isBlank()) "pixiv-download" else "pixiv-download:$presetUrl"
+        Authors -> "authors"
+        is Author -> "author:$artistId"
+        is AuthorMatch -> "author-match:$workId"
         ImportHome -> "import-home"
         Favorites -> "favorites"
         is FavoriteEdit -> when {
@@ -185,6 +197,11 @@ sealed interface Route {
             text == "pixiv-download" -> PixivDirect()
             text.startsWith("pixiv-download:") ->
                 PixivDirect(text.removePrefix("pixiv-download:"))
+            text == "authors" -> Authors
+            text.startsWith("author:") ->
+                text.removePrefix("author:").toLongOrNull()?.let(::Author)
+            text.startsWith("author-match:") ->
+                AuthorMatch(text.removePrefix("author-match:"))
             text == "import-home" -> ImportHome
             text == "favorites" -> Favorites
             text == "favorite-edit" -> FavoriteEdit(null)

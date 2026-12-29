@@ -42,6 +42,9 @@ SELECT * FROM work_artist WHERE work_id = ? ORDER BY artist_id;
 selectWorksForArtist:
 SELECT work_id FROM work_artist WHERE artist_id = ? ORDER BY created_at DESC, work_id;
 
+selectDistinctWorkArtistIds:
+SELECT DISTINCT artist_id FROM work_artist ORDER BY artist_id;
+
 insertWorkArtist:
 INSERT INTO work_artist(work_id, artist_id, origin, confirmed, created_at)
 VALUES (?, ?, ?, ?, ?);

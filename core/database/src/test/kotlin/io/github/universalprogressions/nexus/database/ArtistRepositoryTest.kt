@@ -85,4 +85,19 @@ class ArtistRepositoryTest {
         assertNull(db.artists.find(148975))
         assertEquals(listOf(148975L), db.artists.workArtists(workId).map { it.artistId })
     }
+
+    @Test
+    fun `authorsWithWorks lists distinct linked artist ids without profile rows`() {
+        val db = newTestDatabase()
+        val first = IdFactory.random()
+        val second = IdFactory.random()
+        db.works.insert(Work(id = first, title = "one", createdAt = 1L))
+        db.works.insert(Work(id = second, title = "two", createdAt = 1L))
+        db.artists.bindWorkArtist(first, 10, origin = "danbooru_tag")
+        db.artists.bindWorkArtist(first, 20, origin = "manual")
+        db.artists.bindWorkArtist(second, 10, origin = "pixiv_user_id")
+
+        assertEquals(listOf(10L, 20L), db.artists.artistsWithWorks())
+        assertNull(db.artists.find(10))
+    }
 }

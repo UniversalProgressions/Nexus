@@ -4,9 +4,11 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3
+import io.github.universalprogressions.nexus.importer.layout.GalleryWorkCommitter
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
 import io.github.universalprogressions.nexus.model.LocationKind
+import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
@@ -262,5 +264,43 @@ class PixivGalleryImporterTest {
             assertEquals(LocationKind.Managed, location.kind)
             assertEquals(workDir.absolutePath, File(location.path).parentFile.absolutePath)
         }
+    }
+
+    @Test
+    fun `gallery commit writes confirmed work artist relations to sidecar without re-downloading`() = runTest {
+        val p0 = page("115093123_p0.jpg", "one")
+        val outcome = importer.import(illust(pageCount = 1), listOf(p0))!!
+        val root = tmp.newFolder("Nexus")
+        val organizer = LibraryOrganizer(db, LibraryWriter(Sha256Hasher()))
+        organizer.organize(
+            workId = outcome.workId,
+            root = root,
+            style = LibraryOrganizer.Style(
+                site = "pixiv",
+                workId = "115093123",
+                kind = "illust",
+                preserveMemberOrder = true,
+            ),
+        ) as LibraryOrganizer.Result.Success
+        db.artists.bindWorkArtist(outcome.workId, 148975, origin = "pixiv_user_id", createdAt = 5L)
+        db.artists.bindWorkArtist(outcome.workId, 555, origin = "manual", createdAt = 6L)
+
+        val commit = GalleryWorkCommitter(db, LibraryWriter(Sha256Hasher()), root)
+            .commit(outcome.workId)
+
+        assertTrue(commit.toString(), commit is GalleryWorkCommitter.Result.Success)
+        val workDir = galleryDir(root, outcome.workId)
+        val sidecar = GallerySidecarV3.decodeOrNull(File(workDir, ".nexus.json").readText())!!
+        assertEquals(
+            setOf(148975L to "pixiv_user_id", 555L to "manual"),
+            sidecar.artists.map { it.artistId to it.origin }.toSet(),
+        )
+        assertEquals(listOf("115093123_p0.jpg"), sidecar.files.map { it.name })
+        assertEquals("one", File(workDir, "115093123_p0.jpg").readText())
+    }
+
+    private fun galleryDir(root: File, workId: Id): File {
+        val uuid = workId.asUuidString()
+        return File(root, "gallery/${uuid.take(2)}/${uuid.drop(2).take(2)}/$uuid")
     }
 }

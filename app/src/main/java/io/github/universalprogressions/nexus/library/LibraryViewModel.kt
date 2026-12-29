@@ -137,6 +137,8 @@ data class WorkDetailUiState(
     val members: List<WorkMember> = emptyList(),
     /** 标签名 → 分类名，已按分类排序。 */
     val tags: List<Pair<String, String>> = emptyList(),
+    /** 作者关联：Danbooru artist id → 当前可用的显示名（缓存缺失时 #id）。 */
+    val authors: List<Pair<Long, String>> = emptyList(),
     val error: String? = null,
 
     // ── 刷新 ───────────────────────────────────────────────
@@ -851,10 +853,17 @@ class LibraryViewModel(
                     val members = database.works.members(id)
                     val tags = database.works.tags(id)
                         .map { (name, category) -> name to category.wireName }
+                    val authors = database.artists.workArtists(id).map { relation ->
+                        relation.artistId to (
+                            database.artists.find(relation.artistId)?.name
+                                ?: "#${relation.artistId}"
+                            )
+                    }
                     OpenWorkData(
                         summary = summary,
                         members = members,
                         tags = tags,
+                        authors = authors,
                         sequence = DanbooruTreeOrder.sequence(
                             current = id,
                             works = summaries,
@@ -874,6 +883,7 @@ class LibraryViewModel(
                         summary = data.summary,
                         members = data.members,
                         tags = data.tags,
+                        authors = data.authors,
                         error = if (data.summary == null) "这个作品已不存在" else null,
                         // 重读数据不应冲掉刷新提示
                         refreshMessage = previousMessage,
@@ -898,6 +908,7 @@ class LibraryViewModel(
         val summary: WorkSummary?,
         val members: List<WorkMember>,
         val tags: List<Pair<String, String>>,
+        val authors: List<Pair<Long, String>>,
         val sequence: List<Id>?,
     )
 

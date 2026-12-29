@@ -59,6 +59,8 @@ fun WorkDetailScreen(
     onOpenPage: (Int) -> Unit = {},
     /** 按选中的标签筛选：回到库列表并按这些标签（AND）筛选。 */
     onFilterByTags: (List<String>) -> Unit = {},
+    /** Pixiv 作品：打开“重新匹配作者”界面。 */
+    onOpenAuthorMatch: () -> Unit = {},
 ) {
     val state by vm.detail.collectAsStateWithLifecycle()
 
@@ -153,6 +155,29 @@ fun WorkDetailScreen(
                         // 标签占满整行，排在图片前面。
                         // 一本漫画的标签描述整本（见 docs/spec/importer.md §2.1），
                         // 所以放在顶部而不是逐页显示。
+                        val hasPixivSource = state.summary?.sources?.any { it.site == "pixiv" } == true ||
+                            state.summary?.source?.site == "pixiv"
+                        if (state.authors.isNotEmpty() || hasPixivSource) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = if (state.authors.isEmpty()) {
+                                            "作者：未关联"
+                                        } else {
+                                            "作者：" + state.authors.joinToString("、") {
+                                                "${it.second} (#${it.first})"
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    if (hasPixivSource) {
+                                        TextButton(onClick = onOpenAuthorMatch) {
+                                            Text("重新匹配作者")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if (state.tags.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 TagSection(state.tags, onFilter = onFilterByTags)

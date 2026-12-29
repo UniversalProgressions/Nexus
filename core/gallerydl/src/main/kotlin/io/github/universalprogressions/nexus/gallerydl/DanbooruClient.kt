@@ -208,15 +208,44 @@ class DanbooruClient(
         } catch (e: Exception) {
             throw GalleryDlException.BadResponse("failed to parse artist JSON", e)
         }
-        return DanbooruArtistProfile(
-            id = obj["id"]?.jsonPrimitive?.longOrNull ?: artistId,
-            name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            otherNames = stringList(obj["other_names"]),
-            groupName = obj["group_name"]?.jsonPrimitive?.contentOrNull,
-            isDeleted = jsonBoolean(obj["is_deleted"]),
-            isBanned = jsonBoolean(obj["is_banned"]),
-        )
+        return parseArtistProfile(obj).let { profile ->
+            if (profile.id == 0L) profile.copy(id = artistId) else profile
+        }
     }
+
+    /**
+     * 按名称搜索 Danbooru 作者（`GET /artists.json?search[name]=...`）。
+     * 用 artist 标签回填 `work_artist` 时把 tag 名解析成稳定的 artist id；
+     * 调用方仍须做精确名称核对，不能只凭模糊搜索自动绑定。
+     */
+    suspend fun searchArtistsByName(
+        name: String,
+        siteRoot: String = DEFAULT_SITE_ROOT,
+    ): List<DanbooruArtistProfile> {
+        if (name.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(name, "UTF-8")
+        val raw = get(
+            "${siteRoot.trimEnd('/')}/artists.json?search[name]=$encoded" +
+                "&only=id,name,other_names,group_name,is_deleted,is_banned&limit=20",
+        )
+        val array = try {
+            json.parseToJsonElement(raw).jsonArray
+        } catch (e: Exception) {
+            throw GalleryDlException.BadResponse("failed to parse artist search JSON", e)
+        }
+        return array.mapNotNull { element ->
+            (element as? JsonObject)?.let(::parseArtistProfile)
+        }
+    }
+
+    private fun parseArtistProfile(obj: JsonObject): DanbooruArtistProfile = DanbooruArtistProfile(
+        id = obj["id"]?.jsonPrimitive?.longOrNull ?: 0L,
+        name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        otherNames = stringList(obj["other_names"]),
+        groupName = obj["group_name"]?.jsonPrimitive?.contentOrNull,
+        isDeleted = jsonBoolean(obj["is_deleted"]),
+        isBanned = jsonBoolean(obj["is_banned"]),
+    )
 
     /** 某个作者的全部平台 URL（包括 inactive；由服务决定如何保存）。 */
     suspend fun fetchArtistUrlsForArtist(

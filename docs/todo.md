@@ -7,13 +7,15 @@
 
 ## 当前待做
 
-- [ ] **Danbooru 作者中心与 Pixiv 补充采集（Phase 0–4 完成，Phase 5 待开始）**
+- [ ] **Danbooru 作者中心与 Pixiv 补充采集（Phase 0–5 完成，Phase 6 暂缓）**
   设计基线见 [spec/artist-supplement.md](spec/artist-supplement.md) 与
   ADR-AND-039（2026-12-29）。覆盖单帖 Pixiv 下载、作者实体/匹配、Pixiv→Danbooru
   标签映射、gallery 两层分桶、sidecar v3、破坏性数据库重建、统一下载队列和训练
   数据方向。Phase 1–3 已完成干净 schema、sidecar v3、统一队列、标签映射/alias/
-  合并和作者资料/匹配服务；Phase 4 已完成 Pixiv 入库/更新/统一队列/采集 UI，
-  作者中心 UI 尚未写；Phase 4 的真机 Pixiv 下载 UI 烟测受设备锁屏 PIN 限制待复验。
+  合并和作者资料/匹配服务；Phase 4 已完成 Pixiv 入库/更新/统一队列/采集 UI；
+  Phase 5 已完成关注名单、作者页/来源分区、Danbooru artist 标签回填、作品重新匹配
+  作者与 sidecar artists[]；Phase 6 训练导出暂缓。Phase 4 的真机 Pixiv 下载 UI
+  烟测受设备锁屏 PIN 限制待复验。
   - [x] **Phase 0 — 冻结 schema 级决定**：关闭主来源/标签 provenance/手工标签
     持久化/队列状态/作者名单等未定项，冻结 DB、sidecar v3、source payload 和
     一次性迁移设计（2026-12-29 完成，决策见规格 §10）。
@@ -42,8 +44,13 @@
     `LinkAnalyzer`/`CollectSites`/`PixivDirectScreen` 与导入首页入口；自动化测试
     覆盖 107 页、失败无 Work、重试不重复、替换补新图、重复折叠和 ugoira/小说拒绝。
     设备 DB 已迁移到 v9；真机 Pixiv 下载 UI 烟测待解锁复验。
-  - [ ] **Phase 5 — 作者中心**：本地关注名单、作者页/筛选、已有 Danbooru 回填、
-    作者重新匹配 UI、组合/多 artist 边界。
+  - [x] **Phase 5 — 作者中心**：本地关注名单、作者页/筛选、已有 Danbooru 回填、
+    作者重新匹配 UI、组合/多 artist 边界。**2026-12-29 完成**：
+    `FollowedArtistStore`（`artists/followed.json`）、`AuthorsScreen`/`AuthorDetailScreen`
+    （Danbooru 作品与 Pixiv 本地补充分源）、`ArtistBackfillService`
+    （artist 标签→精确唯一 artist id，多 artist 全绑定，manual 保留）、Work 详情
+    `AuthorMatchScreen`（按 Pixiv userId 直查 artist_urls、确认后写 work_artist 与
+    sidecar artists[]，不重新下载）；相关后端/UI 测试与 APK 构建通过。
   - [ ] **Phase 6 — 训练数据导出（以后）**：格式、caption、AI 生成判定、哈希去重、
     作者切分和训练前视觉近似重复检查。
 

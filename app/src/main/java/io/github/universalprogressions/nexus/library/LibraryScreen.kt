@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AssistChip
@@ -93,6 +94,8 @@ fun LibraryScreen(
     onOpenSource: (String) -> Unit = {},
     /** 打开收藏查询列表。 */
     onOpenFavorites: () -> Unit = {},
+    /** 打开作者中心。 */
+    onOpenAuthors: () -> Unit = {},
     /** 把当前标签筛选作为一个新收藏的 Danbooru 查询预填到编辑页。 */
     onSaveFavoriteQuery: (String) -> Unit = {},
 ) {
@@ -153,6 +156,9 @@ fun LibraryScreen(
                 TopAppBar(
                     title = { Text(libraryTitle(state.allWorks.size, state.tagCount)) },
                     actions = {
+                        IconButton(onClick = onOpenAuthors) {
+                            Icon(Icons.Default.Person, contentDescription = "作者")
+                        }
                         IconButton(onClick = onOpenFavorites) {
                             Icon(Icons.Default.Star, contentDescription = "收藏")
                         }

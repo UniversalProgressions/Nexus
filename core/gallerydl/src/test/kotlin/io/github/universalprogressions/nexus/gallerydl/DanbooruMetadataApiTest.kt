@@ -110,4 +110,24 @@ class DanbooruMetadataApiTest {
         assertEquals("group", artist.groupName)
         assertTrue(artist.isBanned)
     }
+
+    @Test
+    fun `artist search by name parses matching profiles`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"id":148975,"name":"kanachirou","other_names":["kana"],"group_name":"hirumeshi_senshi","is_deleted":false,"is_banned":false}]""",
+            ),
+        )
+
+        val artists = client.searchArtistsByName("kanachirou", root())
+
+        assertEquals(1, artists.size)
+        assertEquals(148975L, artists.single().id)
+        assertEquals("kanachirou", artists.single().name)
+        assertEquals(listOf("kana"), artists.single().otherNames)
+        assertEquals("hirumeshi_senshi", artists.single().groupName)
+        val request = server.takeRequest()
+        assertEquals("/artists.json", request.requestUrl?.encodedPath)
+        assertEquals("kanachirou", request.requestUrl?.queryParameter("search[name]"))
+    }
 }

@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**Phase 4 已完成，Phase 5 待开始**（2026-12-29）。
+> 状态：**Phase 5 已完成，Phase 6 暂缓**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -562,14 +562,38 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 
 ### Phase 5 — 作者中心
 
-- 本地关注作者名单、作者页/作者筛选、Danbooru 作品与 Pixiv 补充分开标记来源；
-- 用 artist 标签回填已有 Danbooru 作品的 `work_artist`；处理多 artist/组合账号；
-- 提供选中 Pixiv 作品“重新匹配作者”的 UI；保留手工确认的关联；
+2026-12-29 实施结果：
+
+- `FollowedArtistStore`：关注名单只保存稳定 Danbooru artist id，持久化在受管库文件
+  `artists/followed.json`（schema 1，原子写入），不新增数据库字段；数据库重建后仍在；
+- 作者中心（库顶栏「作者」入口）：`AuthorsViewModel` / `AuthorsScreen` 合并关注名单
+  与已有 `work_artist` 的 artist id，显示资料缓存名（缺资料时仍按 #id 显示），支持
+  输入 artist id 关注（先联网刷新资料确认）、取消关注、以及
+  「回填 Danbooru 作品作者」；`ArtistDetailViewModel` / `AuthorDetailScreen` 展示资料、
+  别名、group_name、平台账号（inactive 标记）和作品，并把 **Danbooru 作品**、
+  **Pixiv 本地补充**、其他关联分区分源标记；
+- `ArtistBackfillService`：扫描 Danbooru 来源 Work 的已审核 artist 标签，按规范名精确
+  匹配本地 artist 缓存，缺失时用 `/artists.json?search[name]=...` 解析唯一精确名称；
+  一个作品多个 artist 标签全部绑定，`origin=danbooru_tag`，不覆盖已有 manual 等关系；
+  未匹配/多候选只报告、不猜测；
+- 重新匹配作者：Work 详情页显示作者关联，Pixiv 来源作品有「重新匹配作者」入口 →
+  `AuthorMatchScreen` 从该作品 Pixiv metadata 的 `user_id` 直接查询
+  `artist_urls.json?search[url]`（不依赖旧缓存）；唯一候选需确认、多候选由用户选择，
+  确认后更新 `work_artist`（只替换 `pixiv_user_id` origin，保留 manual），并用
+  `GalleryWorkCommitter` 重写 gallery sidecar 的 `artists[]`，不重新下载图片；
+  `GallerySidecarV3Builder` 从 `work_artist` 生成 artists[] 的行为有测试覆盖；
+- 没有作者关联的作品仍按原逻辑出现在库列表，不因作者页/回填失败而被隐藏；
+- 自动化测试：关注文件持久化/损坏保护、Danbooru artist 名称检索、tag 回填多 artist/
+  手工关系保留/未匹配与多候选、artistsWithWorks、作者页 Danbooru/Pixiv 分区、
+  rematch 候选查询与手动关系保留、sidecar artists[] 写入；`test` 与 APK 构建通过。
+
 - **完成门槛**：作者页能同时列出 Danbooru 作品和本地 Pixiv 补充；Danbooru 网站补
   作者 URL 后可重新匹配；没有作者关联的作品仍可正常显示和导出。
 
 ### Phase 6 — 训练数据导出（以后）
 
+- 暂缓实现；Phase 1–5 的采集、作者和标签工作不依赖它。
+- 原始计划：
 - 确定导出格式、caption 组织、AI 生成判定来源、哈希去重、按作者切分和训练前视觉
   近似重复检查；
 - 不阻塞 Phase 1–5 的采集、作者和标签工作。
@@ -628,3 +652,9 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   导入首页入口全部接入；107 页顺序测试发现并修复共享 illustId 前缀被通用自然排序
   重排的问题（Pixiv 整理改为保留 DB position/sidecar 顺序）。全量测试与 APK 构建
   通过；设备 v8→v9 迁移 integrity ok，真机 Pixiv 下载 UI 烟测因设备锁屏 PIN 未执行。
+- 2026-12-29：Phase 5 完成：`FollowedArtistStore` 把关注名单保存在库内
+  `artists/followed.json`；作者中心列表/作者页接入库顶栏入口并分区显示 Danbooru
+  作品与 Pixiv 本地补充；`ArtistBackfillService` 用 artist 标签精确回填
+  `work_artist`（多 artist 绑定、manual 保留、未匹配/多候选只报告）；
+  Work 详情提供「重新匹配作者」→ 按 Pixiv userId 直查 `artist_urls`、确认后绑定并
+  重写 sidecar `artists[]`；相关后端/UI 测试与全量测试、APK 构建通过。

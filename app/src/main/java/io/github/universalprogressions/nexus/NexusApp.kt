@@ -21,6 +21,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.universalprogressions.nexus.collect.CollectScreen
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.authors.AuthorDetailScreen
+import io.github.universalprogressions.nexus.authors.AuthorDetailViewModel
+import io.github.universalprogressions.nexus.authors.AuthorMatchScreen
+import io.github.universalprogressions.nexus.authors.AuthorMatchViewModel
+import io.github.universalprogressions.nexus.authors.AuthorsScreen
+import io.github.universalprogressions.nexus.authors.AuthorsViewModel
 import io.github.universalprogressions.nexus.favorites.FavoriteEditScreen
 import io.github.universalprogressions.nexus.favorites.FavoriteAuditEngine
 import io.github.universalprogressions.nexus.favorites.FavoritesScreen
@@ -264,6 +270,7 @@ fun NexusAppRoot(
                 },
                 onImport = { stack = stack.push(Route.Import) },
                 onOpenFavorites = { stack = stack.push(Route.Favorites) },
+                onOpenAuthors = { stack = stack.push(Route.Authors) },
                 onSaveFavoriteQuery = { query ->
                     stack = stack.push(Route.FavoriteEdit(id = null, presetQuery = query))
                 },
@@ -315,6 +322,54 @@ fun NexusAppRoot(
             },
             onCreate = { stack = stack.push(Route.FavoriteEdit(null)) },
         ) }
+
+        Route.Authors -> screenState.SaveableStateProvider(current.encode()) {
+            val authorsVm: AuthorsViewModel = viewModel { AuthorsViewModel(context) }
+            LaunchedEffect(Unit) { authorsVm.reload() }
+            AuthorsScreen(
+                vm = authorsVm,
+                onBack = { stack.pop()?.let { stack = it } },
+                onOpenAuthor = { artistId -> stack = stack.push(Route.Author(artistId)) },
+                bottomBar = bottomBar,
+            )
+        }
+
+        is Route.Author -> screenState.SaveableStateProvider(current.encode()) {
+            val authorVm: AuthorDetailViewModel = viewModel(key = "author-${current.artistId}") {
+                AuthorDetailViewModel(context, current.artistId)
+            }
+            LaunchedEffect(current.artistId) { authorVm.reload() }
+            AuthorDetailScreen(
+                vm = authorVm,
+                artistId = current.artistId,
+                onBack = { stack.pop()?.let { stack = it } },
+                onOpenWork = { workId ->
+                    libraryVm.openWork(workId)
+                    stack = stack.push(Route.Detail(workId.asUuidString()))
+                },
+                bottomBar = bottomBar,
+            )
+        }
+
+        is Route.AuthorMatch -> screenState.SaveableStateProvider(current.encode()) {
+            val workId = Id.fromUuidString(current.workId)
+            if (workId == null) {
+                LaunchedEffect(current.workId) { stack = stack.pop() ?: stack }
+            } else {
+                val matchVm: AuthorMatchViewModel = viewModel(key = "author-match-${current.workId}") {
+                    AuthorMatchViewModel(context, workId)
+                }
+                val close = {
+                    libraryVm.openWork(workId)
+                    stack.pop()?.let { stack = it } ?: Unit
+                }
+                AuthorMatchScreen(
+                    vm = matchVm,
+                    onBack = close,
+                    onBound = close,
+                )
+            }
+        }
 
         is Route.FavoriteEdit -> screenState.SaveableStateProvider(current.encode()) {
             FavoriteEditScreen(
@@ -509,6 +564,9 @@ fun NexusAppRoot(
                     // 入栈：返回时回到这个作品，而不是退出
                     stack = stack.push(Route.Library(tagFilters = tags))
                 },
+                onOpenAuthorMatch = {
+                    stack = stack.push(Route.AuthorMatch(current.workId))
+                },
                 // 删除不在详情页做了 —— 改到库列表多选（见 LibraryScreen）
             )
         }
@@ -660,6 +718,7 @@ private fun LibraryRoute(
     onOpenSeries: (Id) -> Unit,
     onImport: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenAuthors: () -> Unit,
     onSaveFavoriteQuery: (String) -> Unit,
     bottomBar: @Composable () -> Unit,
     onFiltersChanged: (List<String>, Set<String>) -> Unit,
@@ -685,6 +744,7 @@ private fun LibraryRoute(
         onOpenSeries = onOpenSeries,
     onImport = onImport,
     onOpenFavorites = onOpenFavorites,
+    onOpenAuthors = onOpenAuthors,
     onSaveFavoriteQuery = onSaveFavoriteQuery,
         bottomBar = bottomBar,
         onFiltersChanged = onFiltersChanged,

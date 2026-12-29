@@ -94,6 +94,10 @@ class ArtistRepository(private val db: NexusDb) {
     fun worksForArtist(artistId: Long): List<Id> =
         queries.selectWorksForArtist(artistId).executeAsList().map { it.toId() }
 
+    /** 已有作品关联的全部 artist id（不依赖可丢弃的 profile 缓存）。 */
+    fun artistsWithWorks(): List<Long> =
+        queries.selectDistinctWorkArtistIds().executeAsList()
+
     /** 建立或更新一条用户/自动作者关联。 */
     fun bindWorkArtist(
         workId: Id,
