@@ -44,6 +44,19 @@ data class Tagging(
     val isSearchable: Boolean get() = review == TagReview.Accepted
 }
 
+/**
+ * 一条 canonical 标签断言来自哪条来源元数据。
+ *
+ * `manual` / `ai` 断言不需要 origin；它们没有对应的 `work_source`。
+ */
+data class TaggingOrigin(
+    val targetKind: TagTargetKind,
+    val targetId: Id,
+    val tagId: Id,
+    val source: TagSource,
+    val workSourceId: Id,
+)
+
 /** 断言挂在什么上。 */
 enum class TagTargetKind(val wireName: String) {
     Asset("asset"),

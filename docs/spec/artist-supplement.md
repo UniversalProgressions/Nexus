@@ -503,5 +503,8 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - 2026-12-29：Phase 0 决策冻结；Phase 1A 新增 schema v5 基础结构（danbooru artist、
   artist URL、work-artist、tagging provenance、tag 外部 id、alias 状态）和
   `GallerySidecarV3` 编解码器；JVM 全量测试与 `:app:assembleDebug` 通过。
+- 2026-12-29：Phase 1A 追加作者资料/URL/Work-artist 数据层和
+  `TaggingRepository` origin 读写；作者资料刷新不会级联删除 work_artist，active
+  alias 的解析行为已有测试。
 - 2026-12-29：随机词表库已重新生成到 schema v5；Phase 1B 的旧数据迁移、运行时切换
   和破坏性 DB 重设尚未开始。Pixiv 客户端尚未开始。

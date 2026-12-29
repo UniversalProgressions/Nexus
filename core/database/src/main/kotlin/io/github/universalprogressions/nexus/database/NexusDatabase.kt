@@ -31,6 +31,7 @@ class NexusDatabase(driver: SqlDriver) {
     val taggings = TaggingRepository(db)
     val works = WorkRepository(db)
     val externalRefs = ExternalRefRepository(db)
+    val artists = ArtistRepository(db)
 
     /** 扫描 runId 的单调递增序列。见 [ScanRunSequence]。 */
     val scanRuns = ScanRunSequence(this)

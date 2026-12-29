@@ -5,6 +5,7 @@ import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.Tagging
+import io.github.universalprogressions.nexus.model.TaggingOrigin
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 
 /**
@@ -17,6 +18,7 @@ import io.github.universalprogressions.nexus.sqlite.NexusDb
 class TaggingRepository(private val db: NexusDb) {
 
     private val queries get() = db.tagQueries
+    private val originQueries get() = db.taggingOriginQueries
 
     /**
      * 写一条断言。
@@ -75,4 +77,39 @@ class TaggingRepository(private val db: NexusDb) {
         queries.selectAcceptedTagIdsForTarget(kind.wireName, targetId.toBytes())
             .executeAsList()
             .map { it.toId() }
+
+    // ------------------------------------------------------------ provenance
+
+    /**
+     * 记录一条来源标签对 canonical 标签断言的贡献。
+     *
+     * 断言本身的搜索语义仍在 [tagging] 表中；origin 只用于展示来源、移除某条
+     * 来源时回滚，以及训练/训练前审核。
+     */
+    fun addOrigin(origin: TaggingOrigin) {
+        originQueries.insertTaggingOrigin(
+            origin.targetKind.wireName,
+            origin.targetId.toBytes(),
+            origin.tagId.toBytes(),
+            origin.source.wireName,
+            origin.workSourceId.toBytes(),
+        )
+    }
+
+    fun originsFor(kind: TagTargetKind, targetId: Id): List<TaggingOrigin> =
+        originQueries.selectTaggingOriginsForTarget(kind.wireName, targetId.toBytes())
+            .executeAsList()
+            .map { row ->
+                TaggingOrigin(
+                    targetKind = TagTargetKind.fromWireName(row.target_kind),
+                    targetId = row.target_id.toId(),
+                    tagId = row.tag_id.toId(),
+                    source = TagSource.fromWireName(row.source),
+                    workSourceId = row.work_source_id.toId(),
+                )
+            }
+
+    fun clearOriginsForWorkSource(workSourceId: Id) {
+        originQueries.deleteTaggingOriginsForWorkSource(workSourceId.toBytes())
+    }
 }

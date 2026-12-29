@@ -1,0 +1,53 @@
+-- 作者资料、平台 URL、Work–artist 关联。
+-- 表结构在 migrations/4.sqm。
+
+selectAllArtists:
+SELECT * FROM danbooru_artist ORDER BY name, id;
+
+selectArtistById:
+SELECT * FROM danbooru_artist WHERE id = ?;
+
+insertArtist:
+INSERT INTO danbooru_artist(
+    id, name, other_names, group_name, is_deleted, is_banned, fetched_at
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+updateArtist:
+UPDATE danbooru_artist
+SET name = ?, other_names = ?, group_name = ?, is_deleted = ?, is_banned = ?, fetched_at = ?
+WHERE id = ?;
+
+selectArtistUrlsForArtist:
+SELECT * FROM danbooru_artist_url WHERE artist_id = ? ORDER BY id;
+
+selectActiveArtistUrlsByAccount:
+SELECT * FROM danbooru_artist_url
+WHERE platform = ? AND account_key = ? AND is_active = 1
+ORDER BY artist_id, id;
+
+upsertArtistUrl:
+INSERT OR REPLACE INTO danbooru_artist_url(
+    id, artist_id, url, platform, account_key, is_active
+) VALUES (?, ?, ?, ?, ?, ?);
+
+deleteArtistUrlsForArtist:
+DELETE FROM danbooru_artist_url WHERE artist_id = ?;
+
+selectWorkArtist:
+SELECT * FROM work_artist WHERE work_id = ? AND artist_id = ?;
+
+selectWorkArtists:
+SELECT * FROM work_artist WHERE work_id = ? ORDER BY artist_id;
+
+selectWorksForArtist:
+SELECT work_id FROM work_artist WHERE artist_id = ? ORDER BY created_at DESC, work_id;
+
+insertWorkArtist:
+INSERT INTO work_artist(work_id, artist_id, origin, confirmed, created_at)
+VALUES (?, ?, ?, ?, ?);
+
+updateWorkArtist:
+UPDATE work_artist SET origin = ?, confirmed = ? WHERE work_id = ? AND artist_id = ?;
+
+deleteWorkArtist:
+DELETE FROM work_artist WHERE work_id = ? AND artist_id = ?;

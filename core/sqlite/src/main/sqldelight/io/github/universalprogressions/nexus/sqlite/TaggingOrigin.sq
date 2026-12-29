@@ -1,0 +1,15 @@
+-- Canonical 标签断言的来源 provenance。
+-- 表结构在 migrations/4.sqm。
+
+insertTaggingOrigin:
+INSERT OR IGNORE INTO tagging_origin(
+    target_kind, target_id, tag_id, source, work_source_id
+) VALUES (?, ?, ?, ?, ?);
+
+selectTaggingOriginsForTarget:
+SELECT * FROM tagging_origin
+WHERE target_kind = ? AND target_id = ?
+ORDER BY tag_id, source, work_source_id;
+
+deleteTaggingOriginsForWorkSource:
+DELETE FROM tagging_origin WHERE work_source_id = ?;
