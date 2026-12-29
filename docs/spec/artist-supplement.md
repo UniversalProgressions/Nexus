@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**Phase 1 已完成，Phase 2 进行中**（2026-12-29）。
+> 状态：**Phase 2 已完成，Phase 3 待开始**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -471,7 +471,7 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - Activity 启动时会唤醒有持久化任务的队列服务，即使系统杀进程后也能恢复
   Running→Queued 并复用 staging；
 - 所有现有来源（收藏、Danbooru、nhentai、e-hentai）均已接入同一个前台服务；
-  尚待在真机验证服务交互、通知与杀进程恢复。
+  真机验证完成（见下）。
 
 - 定义统一任务类型、状态、持久化结构和单个前台服务；复用现有通知；
 - 收藏同步、Danbooru 导入、nhentai/e-hentai 直下载全部改走同一队列，各来源保留
@@ -480,7 +480,21 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   清理；
 - 第一版不做多作品并发，批量并发入口不做；
 - **完成门槛**：同一个服务能执行所有现有来源；App 被杀/重启后可恢复；取消与失败
-  的 staging 行为分开；不出现重复 Work；通知进度正常。
+ 的 staging 行为分开；不出现重复 Work；通知进度正常。
+
+2026-12-29 验证结果：
+
+- 真机（保留应用数据覆盖安装）从数据库 schema v4 成功迁到 v8：4795 work、
+  5099 asset/location、5099 work_asset、1241 work_edge、4795 work_source、
+  139 source tags、224208 tagging 全部保留，`integrity_check=ok`、外键检查为空；
+- 6 个 nhentai gallery 目录从一层迁到两级 UUID 桶，6 份 sidecar 均已转为 v3；
+- 旧收藏/导入队列文件启动后迁移并删除；
+- 真机通过安全冒烟任务验证统一服务实际依次执行收藏、nhentai、e-hentai、Danbooru
+  四个执行器分支，失败状态与错误消息写入队列；通知渠道、前台服务和 WakeLock
+  正常启停；
+- 模拟系统杀进程留下 `Running` 任务，重启后归一为 Queued、进度清零并重新执行
+  （attempts 增加），验证了持久化队列恢复路径；
+- `./gradlew test`、`:app:assembleDebug` 通过；staging 续用/失败保留有自动测试覆盖。
 
 ### Phase 3 — Danbooru 标签、alias 与作者资料服务（可与 Phase 2 并行）
 

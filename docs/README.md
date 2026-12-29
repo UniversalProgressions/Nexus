@@ -28,7 +28,7 @@
 | URL 入口 | Share sheet / `ACTION_VIEW`；剪贴板兜底；**不做应用内 WebView** |
 | Danbooru 关系树 | 查看器左右按 **DFS 先序**切换；库页面**一棵树一张虚拟系列卡**；搜索用草稿+应用；支持添加时间/根 Post ID 排序（ADR-AND-031 / 034 / 035） |
 | 收藏 | 保存的是 Danbooru 查询；首次全量、之后 `updated_at` 增量、失败重试、只读全量核对；`favorites/<uuid>/{meta.json,note.md}`，详见 [spec/favorites.md](spec/favorites.md) |
-| 作者补充 / Pixiv | 以 Danbooru artist 为中心，Pixiv 作品作为独立 Work 补充；首期单帖、WebView 登录、网页 Ajax；作者实体、标签映射、数据库重设和统一下载队列一并改造。**Phase 0–1 完成，Phase 2 进行中**（ADR-AND-039，详见 [spec/artist-supplement.md](spec/artist-supplement.md)） |
+| 作者补充 / Pixiv | 以 Danbooru artist 为中心，Pixiv 作品作为独立 Work 补充；首期单帖、WebView 登录、网页 Ajax；作者实体、标签映射、数据库重设和统一下载队列一并改造。**Phase 0–2 完成，Phase 3 待开始**（ADR-AND-039，详见 [spec/artist-supplement.md](spec/artist-supplement.md)） |
 | PC 查询/导出 | 手机只读 HTTP API（Ktor 3.3.x CIO + OpenAPI，仅 `127.0.0.1:8720`）；PC 经 `adb forward` 访问，不复制 catalog/SQLite；「存储」页实验开关；已实现 tags/suggest、library/query、asset content、thumbnail 等，详见 [phone-api.md](../../nexus-companion/docs/phone-api.md) |
 
 ## 文档

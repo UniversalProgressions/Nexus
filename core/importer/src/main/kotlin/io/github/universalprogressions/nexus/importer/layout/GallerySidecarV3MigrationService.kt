@@ -42,6 +42,8 @@ class GallerySidecarV3MigrationService(
         val problems = mutableListOf<String>()
         for (summary in database.works.summaries()) {
             if (summary.sidecarPath.isNullOrBlank() && summary.folderPath.isNullOrBlank()) continue
+            // Danbooru 的 post sidecar 是另一种磁盘结构，不能按 gallery v2 解析。
+            if (summary.sources.any { it.site == "danbooru" }) continue
             when (val outcome = migrateWork(summary.id)) {
                 is Outcome.Migrated -> migrated++
                 Outcome.AlreadyCurrent -> current++
@@ -55,6 +57,9 @@ class GallerySidecarV3MigrationService(
     fun migrateWork(workId: Id): Outcome {
         val work = database.works.findById(workId)
             ?: return Outcome.Problem("work not found")
+        if (database.works.sources(workId).any { it.site == "danbooru" }) {
+            return Outcome.NoSidecar
+        }
         val sidecarFile = work.sidecarPath
             ?.takeIf { it.isNotBlank() }
             ?.let(::File)

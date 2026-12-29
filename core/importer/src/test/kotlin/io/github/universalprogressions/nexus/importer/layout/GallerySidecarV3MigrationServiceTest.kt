@@ -203,4 +203,28 @@ class GallerySidecarV3MigrationServiceTest {
         assertEquals(artistTag.id, raw.mappedTagId)
         assertEquals(listOf(148975L), newDb.artists.workArtists(workId).map { it.artistId })
     }
+
+    @Test
+    fun `danbooru post sidecars are left to their special format`() {
+        val db = newDb()
+        val root = tmp.newFolder("Nexus")
+        val dir = File(root, "danbooru/aa/bb").apply { mkdirs() }
+        val sidecar = File(dir, "abc.json").apply { writeText("not a gallery sidecar") }
+        val workId = io.github.universalprogressions.nexus.model.IdFactory.random()
+        db.works.insert(
+            Work(
+                id = workId,
+                title = "post",
+                createdAt = 1L,
+                source = WorkSource("danbooru", "1"),
+                layout = WorkLayout.Flat,
+                sidecarPath = sidecar.absolutePath,
+            ),
+        )
+
+        val outcome = GallerySidecarV3MigrationService(db).migrateWork(workId)
+
+        assertEquals(GallerySidecarV3MigrationService.Outcome.NoSidecar, outcome)
+        assertEquals("not a gallery sidecar", sidecar.readText())
+    }
 }
