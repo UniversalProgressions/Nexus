@@ -513,3 +513,7 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - 2026-12-29：`work_source_tag` 迁到 schema v6：独立 BLOB id、同一来源 raw_name
   唯一、canonical 映射可空（删除 canonical tag 时只置空）、保留来源翻译和来源
   tag id；旧数据映射不丢。导入和服务路径同时写入 `tagging_origin`。
+- 2026-12-29：实现纯函数 v2→v3 sidecar 转换器与基于旧 DB 的一次性导出服务；
+  导出内部 Work UUID、来源标签、手工标签和 artist 关联，补算缺失 sha256，
+  并把旧来源 payload 的 `tags` 移出来源级、补 `payload_schema`。服务尚未接入启动流程，
+  运行时也尚未切换到 v3。

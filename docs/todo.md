@@ -21,8 +21,8 @@
     payload 统一、旧数据导出、两层 gallery 迁移、破坏性重建、适配扫描/恢复/导入/
     删除/搜索/Phone API；在库副本上 dry-run 并通过重建验证。**1A 已完成，1B 进行中**：
     schema v5 基础结构、`GallerySidecarV3` 编解码器、作者/标签来源数据层、tag 外部
-    id 与 alias 状态接口、`work_source_tag` 目标结构已完成；运行时仍为旧 v2/旧表，
-    1B 的迁移和切换未完成。
+    id 与 alias 状态接口、`work_source_tag` 目标结构、v2→v3 转换器及基于旧 DB 的
+    sidecar 导出服务已完成；运行时仍为旧 v2/旧表，1B 的迁移和切换未完成。
   - [ ] **Phase 2 — 统一下载队列**：统一任务/前台服务，迁移收藏同步、Danbooru
     导入、nhentai/e-hentai 直下载；暂停/继续/取消、杀进程恢复、staging 语义、
     通知；不做多作品并发。
