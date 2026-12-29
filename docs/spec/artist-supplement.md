@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**Phase 0 决策已冻结，Phase 1 实施中**（2026-12-29）。
+> 状态：**Phase 1 已完成，Phase 2 待开始**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -427,9 +427,9 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 实施分两段，先做增量基础、再做破坏性切换：
 
 - **1A（2026-12-29 已完成）**：追加新表/列、sidecar v3 的独立读写类与测试；
-  当前运行时仍使用旧的 `work`/`tagging` 和 v2 sidecar，不能把新表当作运行状态；
-- **1B（进行中，2026-12-29 已开始）**：运行时已切到 sidecar v3 和两级 gallery 路径，
-  恢复仍可读 v2；剩余工作是一次性导出接入、旧 schema 清理和破坏性 DB 重建。
+  完成时运行时仍使用旧的 `work`/`tagging` 和 v2 sidecar，由后续 1B 切换。
+- **1B（2026-12-29 完成）**：运行时切到 sidecar v3 和两级 gallery 路径，恢复仍可读 v2；
+  旧 DB 导出已接入启动流程；schema v8 已删除旧表/列；真实库副本完成 v4→v8 dry-run。
 
 - 实现新的 SQLDelight schema：删冗余表/列，保留 MD5，加入 artist、tag 外部 id、
   alias 状态、来源标签映射等新表；整改 `work_source_tag`；
@@ -441,6 +441,15 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   Phone API；
 - **完成门槛**：在库副本上 dry-run；手工标签和 Work UUID 不丢；现有 nhentai/
   e-hentai/Danbooru 数据能迁移并重建；目录路径正确；DB 丢失后能从 sidecar 重建。
+
+2026-12-29 验证结果：
+
+- 真实库副本（schema v4）迁移到 v8：4795 work、5099 asset/location、5099 work_asset、
+  1241 work_edge、4795 work_source、224208 tagging 保持不变；`integrity_check=ok`、
+  `foreign_key_check` 为空；139 条来源标签映射全部保留；
+- 空库仅凭 v3 sidecar 重建的测试通过，Work UUID、文件顺序、来源标签、手工标签和
+  author 关系均保留；
+- v7→v8 迁移测试在 `foreign_keys=ON` 下验证不会因重建父表级联删除成员/来源数据。
 
 ### Phase 2 — 统一下载任务队列
 
@@ -508,8 +517,7 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   alias 的解析行为已有测试。
 - 2026-12-29：Tag 模型/仓库支持 Danbooru tag id 查询与回写、alias 状态写入/更新；
   inactive alias 被保留但不参与自动解析。
-- 2026-12-29：随机词表库已随 schema 重新生成（当前 v6）；Phase 1B 的旧数据迁移、
-  运行时切换和破坏性 DB 重设尚未完成。Pixiv 客户端尚未开始。
+- 2026-12-29：随机词表库已随 schema 重新生成（当时 v6）；Pixiv 客户端尚未开始。
 - 2026-12-29：`work_source_tag` 迁到 schema v6：独立 BLOB id、同一来源 raw_name
   唯一、canonical 映射可空（删除 canonical tag 时只置空）、保留来源翻译和来源
   tag id；旧数据映射不丢。导入和服务路径同时写入 `tagging_origin`。
@@ -525,3 +533,10 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - 2026-12-29：导出服务接入启动流程（目录迁移与来源标签回填之后、可重复执行）；
   新增“旧 DB 导出 v3 → 空库仅凭 sidecar 恢复”的 dry-run 测试，验证 Work UUID、
   文件顺序、来源标签、手工标签和作者关系不丢。
+- 2026-12-29：schema v8 完成 Phase 1 清理：删除 `external_ref`、collection、
+  `work.ownership/source_*`、`asset.forgotten_at`、位置表的 device/root/size；
+  保留 MD5、来源内内容身份、显式页序和 artist/tag 新结构。7.sqm 用无外键临时表
+  按依赖顺序重建，避免级联删除；真实库副本 dry-run 与空库恢复测试均通过。
+- 2026-12-29：Danbooru post sidecar 增加 `payload_schema=danbooru.post.v1`，
+  导入时把来源 payload 写入 `work_source.metadata_json`；`WorkTagBackfill` 改为
+  优先使用 `work_source_tag`，仅在无来源标签时读取磁盘 sidecar。

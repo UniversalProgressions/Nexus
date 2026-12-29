@@ -62,7 +62,6 @@ internal fun io.github.universalprogressions.nexus.sqlite.Asset.toModel(): Asset
     indexedAt = indexed_at,
     byteSize = byte_size,
     mediaKind = MediaKind.fromWireName(media_kind),
-    forgottenAt = forgotten_at,
     md5 = md5,
     fileSourceSite = file_source_site,
 )
@@ -70,10 +69,12 @@ internal fun io.github.universalprogressions.nexus.sqlite.Asset.toModel(): Asset
 internal fun AssetLocationRow.toModel(): AssetLocation = AssetLocation(
     id = id.toId(),
     assetId = asset_id.toId(),
-    deviceId = device_id,
+    // device/root/size 已从 schema 删除（当前单设备单库根）；这三个字段只保留
+    // 在内存模型中供旧调用方构造，数据库不再持久化。
+    deviceId = "local",
     path = path,
-    rootId = root_id,
-    size = size,
+    rootId = "shared",
+    size = 0,
     mtimeSeconds = mtime_sec,
     kind = LocationKind.fromWireName(kind),
     isPrimary = is_primary != 0L,

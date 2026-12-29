@@ -1,20 +1,13 @@
--- 作品、成员、DAG 边、集合的查询。
+-- 作品、成员与 DAG 边的查询。
 --
 -- 表结构在 migrations/1.sqm —— 本文件只放查询。
 --
 -- 能不能删文件由 asset_location.kind 决定（见 core:model 的 LocationKind）。
 -- layout = flat | folder 决定文件怎么摆。
--- 历史兼容：work.ownership 列仍在 SQLite 表里（不重建表/不丢数据），
--- 但应用代码不再读取它，新插入使用列默认值。
 
 insertWork:
-INSERT INTO work(id, title, work_kind, created_at, source_site, source_post,
-                 layout, folder_path, sidecar_path)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
-
-/** 按来源查 work。用于「同一 gallery 已导入过」的去重判断。 */
-selectWorkBySource:
-SELECT * FROM work WHERE source_site = ? AND source_post = ?;
+INSERT INTO work(id, title, work_kind, created_at, layout, folder_path, sidecar_path)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 
 /**
  * 删除 work 时要知道它拥有哪些目录。
@@ -142,8 +135,6 @@ SELECT
     w.title         AS title,
     w.work_kind     AS work_kind,
     w.created_at    AS created_at,
-    w.source_site   AS source_site,
-    w.source_post   AS source_post,
     w.layout        AS layout,
     w.folder_path   AS folder_path,
     w.sidecar_path  AS sidecar_path,
@@ -151,16 +142,10 @@ SELECT
     -- 封面：第一个成员的 primary 路径。
     -- 用 LEFT JOIN 而不是标量子查询 —— SQLDelight 对子查询列的可空性推断
     -- 不准（会标成非空 String，运行时读到 NULL 直接 NPE）。
-    MIN(CASE WHEN l.is_primary = 1 THEN l.path END) AS cover_path,
-    -- 来源 gallery。external_ref 挂在第一张图上（page = 0）。
-    -- 用于「同一 gallery 被导入多次」的提示 —— 不做自动去重，
-    -- 但要让用户看得出这是同一本。
-    MIN(er.post) AS source_post_,
-    MIN(er.site) AS source_site_
+    MIN(CASE WHEN l.is_primary = 1 THEN l.path END) AS cover_path
 FROM work AS w
 LEFT JOIN work_asset AS wa ON wa.work_id = w.id
 LEFT JOIN asset_location AS l ON l.asset_id = wa.asset_id AND l.is_primary = 1
-LEFT JOIN external_ref AS er ON er.asset_id = wa.asset_id AND er.page = 0
 GROUP BY w.id
 ORDER BY w.created_at DESC, w.id DESC;
 

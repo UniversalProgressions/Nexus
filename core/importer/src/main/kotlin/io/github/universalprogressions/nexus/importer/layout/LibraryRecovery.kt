@@ -1,6 +1,5 @@
 package io.github.universalprogressions.nexus.importer.layout
 
-import io.github.universalprogressions.nexus.database.ExternalRef
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.hashing.Hasher
 import io.github.universalprogressions.nexus.model.Asset
@@ -303,17 +302,16 @@ class LibraryRecovery(
                 workIdByPost[post.postId] = workId
                 database.works.addAsset(workId, assetId, WorkAssetRole.Page)
 
-                database.externalRefs.upsert(
-                    ExternalRef(
-                        site = SITE_DANBOORU,
-                        post = post.postId.toString(),
-                        page = 0,
-                        assetId = assetId,
-                        url = post.url,
-                        payload = DanbooruPostSidecar.encode(post),
-                        createdAt = now,
-                    ),
-                )
+                val workSource = database.works.sources(workId)
+                    .firstOrNull { it.site == SITE_DANBOORU && it.sourceId == post.postId.toString() }
+                workSource?.let { source ->
+                    database.works.updateSourceMetadata(
+                        source.id,
+                        post.url.ifBlank { null } ?: source.url,
+                        DanbooruPostSidecar.encode(post),
+                        post.fetchedAt.takeIf { it > 0 } ?: source.fetchedAt,
+                    )
+                }
 
                 // 标签：词表里没有的也会新建为来源标签（importer.md §2.2）
                 post.tags.forEach { tag ->
@@ -328,6 +326,23 @@ class LibraryRecovery(
                             createdAt = now,
                         ),
                     )
+                    workSource?.let { source ->
+                        database.works.addSourceTag(
+                            workSourceId = source.id,
+                            tagId = entity.id,
+                            rawName = tag.name,
+                            rawCategory = tag.category,
+                        )
+                        database.taggings.addOrigin(
+                            TaggingOrigin(
+                                targetKind = TagTargetKind.Work,
+                                targetId = workId,
+                                tagId = entity.id,
+                                source = TagSource.Import,
+                                workSourceId = source.id,
+                            ),
+                        )
+                    }
                 }
             }
 

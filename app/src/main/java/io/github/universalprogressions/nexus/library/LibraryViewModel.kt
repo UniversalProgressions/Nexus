@@ -193,7 +193,7 @@ class LibraryViewModel(
     /**
      * 打开作品时补全词表缺失的标签（来源标签）。
      *
-     * 早期导入会把词表里没有的标签丢掉；external_ref 里还留着原始 sidecar，
+     * 早期导入会把词表里没有的标签丢掉；磁盘上仍保留原始 sidecar，
      * 所以能在打开时离线补——见 [WorkTagBackfill]。
      */
     private val tagBackfill by lazy { WorkTagBackfill(database) }

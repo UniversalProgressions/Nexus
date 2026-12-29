@@ -10,6 +10,7 @@ import io.github.universalprogressions.nexus.nhentai.NhentaiSidecar
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -254,16 +255,18 @@ class GalleryImporterTest {
     // ---------------------------------------------------------------- 溯源
 
     @Test
-    fun `writes an external ref pointing at the gallery`() = runTest {
+    fun `writes versioned gallery source metadata`() = runTest {
         val dir = gallery("1.jpg" to "x")
         val s = sidecar(galleryId = 691431)
 
         importer.import(dir, s, sidecarFile(dir, s))
 
-        val ref = db.externalRefs.find("nhentai", "691431", 0)
-        assertNotNull(ref)
-        assertEquals("https://nhentai.net/g/691431", ref!!.url)
-        assertNotNull("payload should keep the original json", ref.payload)
+        val source = db.works.findSource("nhentai", "gallery", "691431")
+        assertNotNull(source)
+        assertEquals("https://nhentai.net/g/691431", source!!.url)
+        assertNotNull(source.metadataJson)
+        assertTrue(source.metadataJson!!.contains("\"payload_schema\""))
+        assertFalse(source.metadataJson!!.contains("\"tags\""))
     }
 
     // ---------------------------------------------------------------- location

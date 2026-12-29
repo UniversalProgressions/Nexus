@@ -1,8 +1,8 @@
 package io.github.universalprogressions.nexus.importer
 
-import io.github.universalprogressions.nexus.database.ExternalRef
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.hashing.Hasher
+import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3Migration
 import io.github.universalprogressions.nexus.model.Asset
 import io.github.universalprogressions.nexus.model.AssetLocation
 import io.github.universalprogressions.nexus.model.Id
@@ -35,8 +35,8 @@ import java.io.File
  * ```
  * 目录里的每个图片文件 → 算 hash → 一个 Asset + 一条 AssetLocation
  * 整个目录          → 一个 Work（kind = Sequence）
- * 旁车里的每个 tag   → 一条 Tagging，打在 **Work** 上
- * 旁车本身          → 一条 ExternalRef，记「这个 work 来自 nhentai 的哪个 gallery」
+ * 旁车里的每个 tag   → 一条来源标签 + 一条 Tagging，打在 **Work** 上
+ * 来源信息          → work_source，以及来源标签的原始值
  * ```
  *
  * ## 为什么标签打在 Work 上而不是每个 Asset
@@ -48,7 +48,7 @@ import java.io.File
  * ## 幂等
  *
  * - 内容相同的文件：hash 命中就复用已有 asset，只加 location；
- * - 同一 `(site, post, page)` 的 external_ref：更新而不是新增；
+ * - 同一来源身份 `(site, source_kind, source_id)`：由 work_source 唯一约束保护；
  * - 同一 work 重复导入：会新建一个 work（work 没有天然唯一键）。
  *   重导前应该先删旧的 —— 这个策略留给调用方，导入器不擅自删除。
  */
@@ -65,7 +65,7 @@ class GalleryImporter(
      *
      * @param folder 含图片文件的目录。
      * @param sidecar 已经解析好的旁车。
-     * @param sidecarFile 旁车文件本身，用于写 external_ref 的 payload。
+     * @param sidecarFile 旁车文件本身，记为 Work 的来源文件路径。
      * @param runId 本次扫描的 run id，写入 location 的 `last_seen_run`。
      */
     suspend fun import(
@@ -135,6 +135,17 @@ class GalleryImporter(
                 "gallery",
                 sidecar.galleryId.toString(),
             )
+            workSource?.let { source ->
+                database.works.updateSourceMetadata(
+                    source.id,
+                    sidecar.url.ifBlank { null } ?: source.url,
+                    GallerySidecarV3Migration.normalizeMetadata(
+                        NhentaiSidecar.SITE,
+                        NhentaiSidecar.encode(sidecar),
+                    )?.toString(),
+                    now,
+                )
+            }
 
             // ── 3. asset / location ────────────────────────────────────
             batch.hashes.forEach { (file, hash) ->
@@ -228,25 +239,6 @@ class GalleryImporter(
                         ),
                     )
                 }
-            }
-
-            // ── 5. ExternalRef：这个 work 来自哪个 gallery ─────────────
-            //
-            // 注意 external_ref 挂在 **asset** 上（schema 如此）。
-            // gallery 级溯源挂在 work 上更自然，但当前 schema 只支持 asset。
-            // 折中：挂在第一张图上，page=0 表示「gallery 级」。
-            imported.firstOrNull()?.let { first ->
-                database.externalRefs.upsert(
-                    ExternalRef(
-                        site = NhentaiSidecar.SITE,
-                        post = sidecar.galleryId.toString(),
-                        page = 0,
-                        assetId = first.assetId,
-                        url = sidecar.url,
-                        payload = runCatching { sidecarFile.readText() }.getOrNull(),
-                        createdAt = now,
-                    ),
-                )
             }
 
             applied

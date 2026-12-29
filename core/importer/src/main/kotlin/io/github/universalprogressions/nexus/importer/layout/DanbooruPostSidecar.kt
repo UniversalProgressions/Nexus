@@ -31,6 +31,9 @@ import kotlinx.serialization.json.JsonObject
 data class DanbooruPostSidecar(
     @SerialName("schema") val schema: Int = CURRENT_SCHEMA,
 
+    /** 来源 payload 自己的版本；共享 source 外层只当它是不透明 JSON。 */
+    @SerialName("payload_schema") val payloadSchema: String = PAYLOAD_SCHEMA,
+
     /** 固定 `"danbooru"`。用于和 nhentai 的 sidecar 区分。 */
     @SerialName("site") val site: String = SITE,
 
@@ -93,9 +96,10 @@ data class DanbooruPostSidecar(
     )
 
     companion object {
-        /** v2：新增 `md5` 与 `raw`（原始 post JSON）。v1 文件仍可读。 */
-        const val CURRENT_SCHEMA = 2
+        /** v3：显式记录来源 payload 版本。v1/v2 文件仍可读。 */
+        const val CURRENT_SCHEMA = 3
         const val SITE = "danbooru"
+        const val PAYLOAD_SCHEMA = "danbooru.post.v1"
 
         val json: Json = Json {
             prettyPrint = true

@@ -292,7 +292,7 @@ fun Application.phoneApiModule(database: NexusDatabase) {
             if (!call.ensureLocalHost()) return@get
             val assetId = call.parameters["assetId"]?.let { Id.fromUuidString(it) }
             val asset = assetId?.let { database.assets.findById(it) }
-            if (asset == null || asset.forgottenAt != null) {
+            if (asset == null) {
                 call.respond(HttpStatusCode.NotFound, PhoneApiErrorResponse("asset not found"))
                 return@get
             }
@@ -338,7 +338,7 @@ fun Application.phoneApiModule(database: NexusDatabase) {
             if (!call.ensureLocalHost()) return@get
             val assetId = call.parameters["assetId"]?.let { Id.fromUuidString(it) }
             val asset = assetId?.let { database.assets.findById(it) }
-            if (asset == null || asset.forgottenAt != null) {
+            if (asset == null) {
                 call.respond(HttpStatusCode.NotFound, PhoneApiErrorResponse("asset not found"))
                 return@get
             }

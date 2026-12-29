@@ -44,7 +44,7 @@ class SchemaMigrationTest {
             "PRAGMA user_version",
             { cursor ->
                 cursor.next()
-                QueryResult.Value(cursor.getLong(0))
+                QueryResult.Value(cursor.getLong(0) ?: 0L)
             },
             0,
         ).value
@@ -77,10 +77,10 @@ class SchemaMigrationTest {
     }
 
     @Test
-    fun `work table defaults to original plus flat`() {
+    fun `work table defaults to flat layout`() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
 
-        // 只插必需列，让 ownership / layout 走默认值
+        // 只插必需列，让 layout 走默认值
         driver.execute(
             null,
             """
@@ -92,12 +92,10 @@ class SchemaMigrationTest {
 
         driver.executeQuery(
             null,
-            "SELECT ownership, layout FROM work",
+            "SELECT layout FROM work",
             { cursor ->
                 cursor.next()
-                // 默认「就地的平铺」＝最保守：即使判断错了也不会删用户文件
-                assertEquals("original", cursor.getString(0))
-                assertEquals("flat", cursor.getString(1))
+                assertEquals("flat", cursor.getString(0))
                 QueryResult.Unit
             },
             0,
@@ -116,8 +114,6 @@ class SchemaMigrationTest {
             title = "T",
             work_kind = "sequence",
             created_at = 1L,
-            source_site = null,
-            source_post = null,
             layout = "folder",
             folder_path = "/a/b",
             sidecar_path = "/a/b/.nexus.json",
@@ -294,6 +290,305 @@ class SchemaMigrationTest {
                 QueryResult.Unit
             },
             0,
+        )
+    }
+
+    @Test
+    fun `v7 data migrates to the clean schema without cascading deletes`() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties())
+        driver.execute(null, "PRAGMA foreign_keys = ON", 0)
+        createV7LegacySchema(driver)
+
+        val workId = "00000000000000000000000000000101"
+        val childWorkId = "00000000000000000000000000000102"
+        val assetId = "00000000000000000000000000000201"
+        val locationId = "00000000000000000000000000000301"
+        val sourceId = "00000000000000000000000000000401"
+        val sourceTagId = "00000000000000000000000000000501"
+        val tagId = "00000000000000000000000000000601"
+        val collectionId = "00000000000000000000000000000701"
+
+        fun exec(sql: String) = driver.execute(null, sql.trimIndent(), 0)
+        exec("INSERT INTO tag(id, name, category, post_count, is_deprecated, danbooru_tag_id) VALUES (X'$tagId', 'fox_ears', 'general', 0, 0, 42)")
+        exec("INSERT INTO work VALUES (X'$workId', 'parent', 'sequence', 1, 'danbooru', '101', 'managed', 'folder', '/a', '/a/.nexus.json')")
+        exec("INSERT INTO work VALUES (X'$childWorkId', 'child', 'standalone', 2, NULL, NULL, 'original', 'flat', NULL, NULL)")
+        exec("INSERT INTO asset VALUES (X'$assetId', X'${"11".repeat(32)}', 3, 99, 123, 'image', 'abc123', 'danbooru')")
+        exec("INSERT INTO asset_location VALUES (X'$locationId', X'$assetId', 'dev', '/a/1.jpg', 'root', 'managed', 1, 0, 123, 5, 7)")
+        exec("INSERT INTO work_asset VALUES (X'$workId', X'$assetId', 'page', 0)")
+        exec("INSERT INTO work_edge VALUES (X'$workId', X'$childWorkId', 0)")
+        exec("INSERT INTO work_source VALUES (X'$sourceId', X'$workId', 'danbooru', 'post', '101', 'https://danbooru/posts/101', '{\"payload_schema\":\"danbooru.post.v1\"}', 4, 1)")
+        exec("INSERT INTO work_source_tag VALUES (X'$sourceTagId', X'$sourceId', 'fox_ears', 'general', NULL, NULL, X'$tagId')")
+        exec("INSERT INTO work_artist VALUES (X'$workId', 148975, 'danbooru_tag', 1, 1)")
+        exec("INSERT INTO tagging_origin VALUES ('work', X'$workId', X'$tagId', 'import', X'$sourceId')")
+        exec("INSERT INTO external_ref VALUES ('danbooru', '101', 0, X'$assetId', 'https://danbooru/posts/101', NULL, 1)")
+        exec("INSERT INTO collection VALUES (X'$collectionId', 'test', X'$assetId', 1)")
+        exec("INSERT INTO collection_member VALUES (X'$collectionId', 'work', X'$workId', 1)")
+
+        NexusDb.Schema.migrate(driver, 7, 8).value
+
+        fun tableNames(): List<String> = driver.executeQuery(
+            null,
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+            { cursor ->
+                val names = mutableListOf<String>()
+                while (cursor.next().value) names += cursor.getString(0).orEmpty()
+                QueryResult.Value(names)
+            },
+            0,
+        ).value
+        val tables = tableNames()
+        for (legacy in listOf("external_ref", "collection", "collection_member")) {
+            assertTrue("$legacy should be removed", legacy !in tables)
+        }
+
+        fun columns(table: String): List<String> = driver.executeQuery(
+            null,
+            "PRAGMA table_info($table)",
+            { cursor ->
+                val names = mutableListOf<String>()
+                while (cursor.next().value) names += cursor.getString(1).orEmpty()
+                QueryResult.Value(names)
+            },
+            0,
+        ).value
+        assertTrue("source_site" !in columns("work"))
+        assertTrue("source_post" !in columns("work"))
+        assertTrue("ownership" !in columns("work"))
+        assertTrue("forgotten_at" !in columns("asset"))
+        assertTrue("device_id" !in columns("asset_location"))
+        assertTrue("root_id" !in columns("asset_location"))
+        assertTrue("size" !in columns("asset_location"))
+
+        fun count(table: String): Long = driver.executeQuery(
+            null,
+            "SELECT COUNT(*) FROM $table",
+            { cursor ->
+                cursor.next()
+                QueryResult.Value(cursor.getLong(0) ?: 0L)
+            },
+            0,
+        ).value
+        assertEquals(2L, count("work"))
+        assertEquals(1L, count("asset"))
+        assertEquals(1L, count("asset_location"))
+        assertEquals(1L, count("work_asset"))
+        assertEquals(1L, count("work_edge"))
+        assertEquals(1L, count("work_source"))
+        assertEquals(1L, count("work_source_tag"))
+        assertEquals(1L, count("work_artist"))
+        assertEquals(1L, count("tagging_origin"))
+
+        driver.executeQuery(
+            null,
+            "SELECT title, layout, folder_path FROM work WHERE id = X'$workId'",
+            { cursor ->
+                assertTrue(cursor.next().value)
+                assertEquals("parent", cursor.getString(0))
+                assertEquals("folder", cursor.getString(1))
+                assertEquals("/a", cursor.getString(2))
+                QueryResult.Unit
+            },
+            0,
+        )
+        driver.executeQuery(
+            null,
+            "SELECT md5, file_source_site FROM asset WHERE id = X'$assetId'",
+            { cursor ->
+                assertTrue(cursor.next().value)
+                assertEquals("abc123", cursor.getString(0))
+                assertEquals("danbooru", cursor.getString(1))
+                QueryResult.Unit
+            },
+            0,
+        )
+        driver.executeQuery(
+            null,
+            "SELECT path, mtime_sec, last_seen_run, is_primary FROM asset_location WHERE id = X'$locationId'",
+            { cursor ->
+                assertTrue(cursor.next().value)
+                assertEquals("/a/1.jpg", cursor.getString(0))
+                assertEquals(5L, cursor.getLong(1))
+                assertEquals(7L, cursor.getLong(2))
+                assertEquals(1L, cursor.getLong(3))
+                QueryResult.Unit
+            },
+            0,
+        )
+    }
+
+    /**
+     * 7.sqm 之前的表结构最小子集。测试只关心 7.sqm 会读取/删除的表；
+     * 不参与重建的 tag_alias/tagging 等不在这里补，迁移本身不会访问它们。
+     */
+    private fun createV7LegacySchema(driver: JdbcSqliteDriver) {
+        fun exec(sql: String) = driver.execute(null, sql.trimIndent(), 0)
+        exec(
+            """
+            CREATE TABLE tag (
+                id BLOB NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'general',
+                post_count INTEGER NOT NULL DEFAULT 0,
+                is_deprecated INTEGER NOT NULL DEFAULT 0,
+                danbooru_tag_id INTEGER
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE work (
+                id BLOB NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                work_kind TEXT NOT NULL DEFAULT 'standalone',
+                created_at INTEGER NOT NULL,
+                source_site TEXT,
+                source_post TEXT,
+                ownership TEXT NOT NULL DEFAULT 'original',
+                layout TEXT NOT NULL DEFAULT 'flat',
+                folder_path TEXT,
+                sidecar_path TEXT
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE asset (
+                id BLOB NOT NULL PRIMARY KEY,
+                content_hash BLOB NOT NULL,
+                indexed_at INTEGER NOT NULL,
+                forgotten_at INTEGER,
+                byte_size INTEGER NOT NULL DEFAULT 0,
+                media_kind TEXT NOT NULL DEFAULT 'image',
+                md5 TEXT,
+                file_source_site TEXT NOT NULL DEFAULT 'unknown'
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE asset_location (
+                id BLOB NOT NULL PRIMARY KEY,
+                asset_id BLOB NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+                device_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                root_id TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'original',
+                is_primary INTEGER NOT NULL DEFAULT 0,
+                is_missing INTEGER NOT NULL DEFAULT 0,
+                size INTEGER NOT NULL,
+                mtime_sec INTEGER NOT NULL,
+                last_seen_run INTEGER NOT NULL DEFAULT 0
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE work_asset (
+                work_id BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+                asset_id BLOB NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+                role TEXT NOT NULL DEFAULT 'page',
+                position INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (work_id, asset_id, role)
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE work_edge (
+                parent_id BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+                child_id BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+                position_hint INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (parent_id, child_id)
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE work_source (
+                id BLOB NOT NULL PRIMARY KEY,
+                work_id BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+                site TEXT NOT NULL,
+                source_kind TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                url TEXT,
+                metadata_json TEXT,
+                fetched_at INTEGER,
+                created_at INTEGER NOT NULL
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE work_source_tag (
+                id BLOB NOT NULL PRIMARY KEY,
+                work_source_id BLOB NOT NULL REFERENCES work_source(id) ON DELETE CASCADE,
+                raw_name TEXT NOT NULL,
+                raw_category TEXT,
+                translated_name TEXT,
+                source_tag_id TEXT,
+                mapped_tag_id BLOB REFERENCES tag(id) ON DELETE SET NULL,
+                UNIQUE (work_source_id, raw_name)
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE work_artist (
+                work_id BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+                artist_id INTEGER NOT NULL,
+                origin TEXT NOT NULL,
+                confirmed INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (work_id, artist_id)
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE tagging_origin (
+                target_kind TEXT NOT NULL,
+                target_id BLOB NOT NULL,
+                tag_id BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+                source TEXT NOT NULL,
+                work_source_id BLOB NOT NULL REFERENCES work_source(id) ON DELETE CASCADE,
+                PRIMARY KEY (target_kind, target_id, tag_id, source, work_source_id)
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE external_ref (
+                site TEXT NOT NULL,
+                post TEXT NOT NULL,
+                page INTEGER NOT NULL DEFAULT 0,
+                asset_id BLOB NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+                url TEXT NOT NULL,
+                payload TEXT,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (site, post, page)
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE collection (
+                id BLOB NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL,
+                cover_asset_id BLOB REFERENCES asset(id) ON DELETE SET NULL,
+                created_at INTEGER NOT NULL
+            ) WITHOUT ROWID
+            """,
+        )
+        exec(
+            """
+            CREATE TABLE collection_member (
+                collection_id BLOB NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+                member_kind TEXT NOT NULL,
+                member_id BLOB NOT NULL,
+                added_at INTEGER NOT NULL,
+                PRIMARY KEY (collection_id, member_kind, member_id)
+            ) WITHOUT ROWID
+            """,
         )
     }
 }

@@ -1,6 +1,11 @@
 # 数据库框架
 
 > 状态：v1 · 2026-10-31
+>
+> **2026-12-29 更新：** schema v8 已采用作者补充采集的干净模型；集合、
+> `external_ref`、work 旧 source/ownership 列、asset 墓碑和位置表旧字段已删除。
+> 迁移方式与当前表结构以 [spec/artist-supplement.md](spec/artist-supplement.md) 为准；
+> 本文保留 SQLDelight 选型与框架约定的历史说明。
 
 ## 结论：SQLDelight
 

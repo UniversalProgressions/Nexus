@@ -1,0 +1,352 @@
+-- v7 → v8：Phase 1 的干净 schema。
+--
+-- 为什么要整体重建而不是直接改列：
+-- - 旧 work / asset / asset_location 都要删列，SQLite 3.32（Android 12）没有
+--   DROP COLUMN；
+-- - 不能假定迁移时 foreign_keys=OFF：直接 DROP 被引用的表可能级联删掉
+--   work_asset / work_source / work_edge。
+--
+-- 因此先把受影响表的数据拷到无外键的临时表，按“子表先删”的顺序删旧表，再建
+-- 最终 schema 并回填。删除的是旧表，数据由临时表完整迁回；`tag`、`meta` 等不在
+-- 重建范围内的表原样保留。
+
+CREATE TABLE __v8_asset (
+    id              BLOB    NOT NULL PRIMARY KEY,
+    content_hash    BLOB    NOT NULL,
+    indexed_at      INTEGER NOT NULL,
+    byte_size       INTEGER NOT NULL DEFAULT 0,
+    media_kind      TEXT    NOT NULL DEFAULT 'image',
+    md5             TEXT,
+    file_source_site TEXT   NOT NULL DEFAULT 'unknown'
+) WITHOUT ROWID;
+
+CREATE TABLE __v8_asset_location (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    asset_id      BLOB    NOT NULL,
+    path          TEXT    NOT NULL,
+    kind          TEXT    NOT NULL DEFAULT 'original',
+    is_primary    INTEGER NOT NULL DEFAULT 0,
+    is_missing    INTEGER NOT NULL DEFAULT 0,
+    mtime_sec     INTEGER NOT NULL,
+    last_seen_run INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE TABLE __v8_work (
+    id           BLOB    NOT NULL PRIMARY KEY,
+    title        TEXT    NOT NULL,
+    work_kind    TEXT    NOT NULL DEFAULT 'standalone',
+    created_at   INTEGER NOT NULL,
+    layout       TEXT    NOT NULL DEFAULT 'flat',
+    folder_path  TEXT,
+    sidecar_path TEXT
+) WITHOUT ROWID;
+
+CREATE TABLE __v8_work_asset (
+    work_id  BLOB    NOT NULL,
+    asset_id BLOB    NOT NULL,
+    role     TEXT    NOT NULL DEFAULT 'page',
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (work_id, asset_id, role)
+) WITHOUT ROWID;
+
+CREATE TABLE __v8_work_edge (
+    parent_id     BLOB    NOT NULL,
+    child_id      BLOB    NOT NULL,
+    position_hint INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (parent_id, child_id)
+) WITHOUT ROWID;
+
+CREATE TABLE __v8_work_source (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    work_id       BLOB    NOT NULL,
+    site          TEXT    NOT NULL,
+    source_kind   TEXT    NOT NULL,
+    source_id     TEXT    NOT NULL,
+    url           TEXT,
+    metadata_json TEXT,
+    fetched_at    INTEGER,
+    created_at    INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE __v8_work_source_tag (
+    id              BLOB    NOT NULL PRIMARY KEY,
+    work_source_id  BLOB    NOT NULL,
+    raw_name        TEXT    NOT NULL,
+    raw_category    TEXT,
+    translated_name TEXT,
+    source_tag_id   TEXT,
+    mapped_tag_id   BLOB
+) WITHOUT ROWID;
+
+CREATE TABLE __v8_work_artist (
+    work_id    BLOB    NOT NULL,
+    artist_id  INTEGER NOT NULL,
+    origin     TEXT    NOT NULL,
+    confirmed  INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (work_id, artist_id)
+) WITHOUT ROWID;
+
+CREATE TABLE __v8_tagging_origin (
+    target_kind    TEXT NOT NULL,
+    target_id      BLOB NOT NULL,
+    tag_id         BLOB NOT NULL,
+    source         TEXT NOT NULL,
+    work_source_id BLOB NOT NULL,
+    PRIMARY KEY (target_kind, target_id, tag_id, source, work_source_id)
+) WITHOUT ROWID;
+
+INSERT INTO __v8_asset(id, content_hash, indexed_at, byte_size, media_kind, md5, file_source_site)
+SELECT id, content_hash, indexed_at, byte_size, media_kind, md5, file_source_site
+FROM asset;
+
+INSERT INTO __v8_asset_location(
+    id, asset_id, path, kind, is_primary, is_missing, mtime_sec, last_seen_run
+)
+SELECT id, asset_id, path, kind, is_primary, is_missing, mtime_sec, last_seen_run
+FROM asset_location;
+
+INSERT INTO __v8_work(
+    id, title, work_kind, created_at, layout, folder_path, sidecar_path
+)
+SELECT id, title, work_kind, created_at, layout, folder_path, sidecar_path
+FROM work;
+
+INSERT INTO __v8_work_asset(work_id, asset_id, role, position)
+SELECT work_id, asset_id, role, position
+FROM work_asset;
+
+INSERT INTO __v8_work_edge(parent_id, child_id, position_hint)
+SELECT parent_id, child_id, position_hint
+FROM work_edge;
+
+INSERT INTO __v8_work_source(
+    id, work_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
+)
+SELECT id, work_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
+FROM work_source;
+
+INSERT INTO __v8_work_source_tag(
+    id, work_source_id, raw_name, raw_category, translated_name, source_tag_id, mapped_tag_id
+)
+SELECT id, work_source_id, raw_name, raw_category, translated_name, source_tag_id, mapped_tag_id
+FROM work_source_tag;
+
+INSERT INTO __v8_work_artist(work_id, artist_id, origin, confirmed, created_at)
+SELECT work_id, artist_id, origin, confirmed, created_at
+FROM work_artist;
+
+INSERT INTO __v8_tagging_origin(target_kind, target_id, tag_id, source, work_source_id)
+SELECT target_kind, target_id, tag_id, source, work_source_id
+FROM tagging_origin;
+
+-- 先删视图与子表，再删被引用表；这样即使 foreign_keys=ON 也不会级联删数据。
+DROP VIEW IF EXISTS asset_with_primary_path;
+DROP TABLE tagging_origin;
+DROP TABLE work_source_tag;
+DROP TABLE work_source;
+DROP TABLE work_asset;
+DROP TABLE work_edge;
+DROP TABLE work_artist;
+DROP TABLE asset_location;
+DROP TABLE external_ref;
+DROP TABLE collection_member;
+DROP TABLE collection;
+DROP TABLE work;
+DROP TABLE asset;
+
+-- SQLDelight 的迁移模型不会因 DROP TABLE 自动忘掉索引名；显式清掉旧索引，
+-- 运行时 DROP TABLE 已经删过的索引在这里是 no-op。
+DROP INDEX IF EXISTS asset_source_hash;
+DROP INDEX IF EXISTS asset_indexed_at;
+DROP INDEX IF EXISTS asset_md5;
+DROP INDEX IF EXISTS location_device_path;
+DROP INDEX IF EXISTS location_asset;
+DROP INDEX IF EXISTS location_one_primary;
+DROP INDEX IF EXISTS location_stale;
+DROP INDEX IF EXISTS work_edge_child;
+DROP INDEX IF EXISTS work_asset_asset;
+DROP INDEX IF EXISTS work_asset_order;
+DROP INDEX IF EXISTS work_source_identity;
+DROP INDEX IF EXISTS work_source_work;
+DROP INDEX IF EXISTS work_source_tag_mapped;
+DROP INDEX IF EXISTS work_artist_artist;
+DROP INDEX IF EXISTS tagging_origin_work_source;
+DROP INDEX IF EXISTS tagging_origin_target;
+
+CREATE TABLE asset (
+    id               BLOB    NOT NULL PRIMARY KEY,
+    content_hash     BLOB    NOT NULL,
+    indexed_at       INTEGER NOT NULL,
+    byte_size        INTEGER NOT NULL DEFAULT 0,
+    media_kind       TEXT    NOT NULL DEFAULT 'image',
+    md5              TEXT,
+    file_source_site TEXT    NOT NULL DEFAULT 'unknown'
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX asset_source_hash ON asset(file_source_site, content_hash);
+CREATE INDEX asset_source_md5 ON asset(file_source_site, md5);
+CREATE INDEX asset_indexed_at ON asset(indexed_at DESC);
+
+CREATE TABLE asset_location (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    asset_id      BLOB    NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    path          TEXT    NOT NULL,
+    kind          TEXT    NOT NULL DEFAULT 'original',
+    is_primary    INTEGER NOT NULL DEFAULT 0,
+    is_missing    INTEGER NOT NULL DEFAULT 0,
+    mtime_sec     INTEGER NOT NULL,
+    last_seen_run INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX location_path ON asset_location(path);
+CREATE INDEX location_asset ON asset_location(asset_id);
+CREATE UNIQUE INDEX location_one_primary
+    ON asset_location(asset_id) WHERE is_primary = 1;
+CREATE INDEX location_stale ON asset_location(last_seen_run);
+
+CREATE TABLE work (
+    id           BLOB    NOT NULL PRIMARY KEY,
+    title        TEXT    NOT NULL,
+    work_kind    TEXT    NOT NULL DEFAULT 'standalone',
+    created_at   INTEGER NOT NULL,
+    layout       TEXT    NOT NULL DEFAULT 'flat',
+    folder_path  TEXT,
+    sidecar_path TEXT
+) WITHOUT ROWID;
+
+CREATE TABLE work_edge (
+    parent_id     BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    child_id      BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    position_hint INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (parent_id, child_id)
+) WITHOUT ROWID;
+
+CREATE INDEX work_edge_child ON work_edge(child_id);
+
+CREATE TABLE work_asset (
+    work_id  BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    asset_id BLOB NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    role     TEXT NOT NULL DEFAULT 'page',
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (work_id, asset_id, role)
+) WITHOUT ROWID;
+
+CREATE INDEX work_asset_asset ON work_asset(asset_id);
+
+CREATE TABLE work_source (
+    id            BLOB NOT NULL PRIMARY KEY,
+    work_id       BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    site          TEXT NOT NULL,
+    source_kind   TEXT NOT NULL,
+    source_id     TEXT NOT NULL,
+    url           TEXT,
+    metadata_json TEXT,
+    fetched_at    INTEGER,
+    created_at    INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX work_source_identity
+    ON work_source(site, source_kind, source_id);
+CREATE INDEX work_source_work ON work_source(work_id);
+
+CREATE TABLE work_source_tag (
+    id              BLOB    NOT NULL PRIMARY KEY,
+    work_source_id  BLOB    NOT NULL REFERENCES work_source(id) ON DELETE CASCADE,
+    raw_name        TEXT    NOT NULL,
+    raw_category    TEXT,
+    translated_name TEXT,
+    source_tag_id   TEXT,
+    mapped_tag_id   BLOB    REFERENCES tag(id) ON DELETE SET NULL,
+    UNIQUE (work_source_id, raw_name)
+) WITHOUT ROWID;
+
+CREATE INDEX work_source_tag_mapped ON work_source_tag(mapped_tag_id);
+
+CREATE TABLE work_artist (
+    work_id    BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    artist_id  INTEGER NOT NULL,
+    origin     TEXT    NOT NULL,
+    confirmed  INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (work_id, artist_id)
+) WITHOUT ROWID;
+
+CREATE INDEX work_artist_artist ON work_artist(artist_id);
+
+CREATE TABLE tagging_origin (
+    target_kind     TEXT NOT NULL,
+    target_id       BLOB NOT NULL,
+    tag_id          BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+    source          TEXT NOT NULL,
+    work_source_id  BLOB NOT NULL REFERENCES work_source(id) ON DELETE CASCADE,
+    PRIMARY KEY (target_kind, target_id, tag_id, source, work_source_id)
+) WITHOUT ROWID;
+
+CREATE INDEX tagging_origin_work_source ON tagging_origin(work_source_id);
+CREATE INDEX tagging_origin_target ON tagging_origin(target_kind, target_id);
+
+INSERT INTO asset(id, content_hash, indexed_at, byte_size, media_kind, md5, file_source_site)
+SELECT id, content_hash, indexed_at, byte_size, media_kind, md5, file_source_site
+FROM __v8_asset;
+
+INSERT INTO work(
+    id, title, work_kind, created_at, layout, folder_path, sidecar_path
+)
+SELECT id, title, work_kind, created_at, layout, folder_path, sidecar_path
+FROM __v8_work;
+
+INSERT INTO asset_location(
+    id, asset_id, path, kind, is_primary, is_missing, mtime_sec, last_seen_run
+)
+SELECT id, asset_id, path, kind, is_primary, is_missing, mtime_sec, last_seen_run
+FROM __v8_asset_location;
+
+INSERT INTO work_asset(work_id, asset_id, role, position)
+SELECT work_id, asset_id, role, position
+FROM __v8_work_asset;
+
+INSERT INTO work_edge(parent_id, child_id, position_hint)
+SELECT parent_id, child_id, position_hint
+FROM __v8_work_edge;
+
+INSERT INTO work_source(
+    id, work_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
+)
+SELECT id, work_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
+FROM __v8_work_source;
+
+INSERT INTO work_source_tag(
+    id, work_source_id, raw_name, raw_category, translated_name, source_tag_id, mapped_tag_id
+)
+SELECT id, work_source_id, raw_name, raw_category, translated_name, source_tag_id, mapped_tag_id
+FROM __v8_work_source_tag;
+
+INSERT INTO work_artist(work_id, artist_id, origin, confirmed, created_at)
+SELECT work_id, artist_id, origin, confirmed, created_at
+FROM __v8_work_artist;
+
+INSERT INTO tagging_origin(target_kind, target_id, tag_id, source, work_source_id)
+SELECT target_kind, target_id, tag_id, source, work_source_id
+FROM __v8_tagging_origin;
+
+DROP TABLE __v8_asset;
+DROP TABLE __v8_asset_location;
+DROP TABLE __v8_work;
+DROP TABLE __v8_work_asset;
+DROP TABLE __v8_work_edge;
+DROP TABLE __v8_work_source;
+DROP TABLE __v8_work_source_tag;
+DROP TABLE __v8_work_artist;
+DROP TABLE __v8_tagging_origin;
+
+CREATE VIEW asset_with_primary_path AS
+SELECT
+    a.id           AS asset_id,
+    a.content_hash AS content_hash,
+    a.indexed_at   AS indexed_at,
+    a.media_kind   AS media_kind,
+    l.path         AS primary_path
+FROM asset AS a
+LEFT JOIN asset_location AS l
+    ON l.asset_id = a.id AND l.is_primary = 1 AND l.is_missing = 0;

@@ -7,6 +7,7 @@ import io.github.universalprogressions.nexus.gallerydl.DanbooruTree
 import io.github.universalprogressions.nexus.hashing.Hasher
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.model.ContentHash
+import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -177,7 +178,7 @@ class DanbooruPostImporterTest {
     }
 
     @Test
-    fun `external ref records the post url`() = runTest {
+    fun `import records source tags and provenance`() = runTest {
         val root = tmp.newFolder("Nexus")
         val post = post(12177412, parentId = 12175617)
         treeImporter.import(
@@ -189,13 +190,16 @@ class DanbooruPostImporterTest {
 
         val written = writer.write(post, "abc".toByteArray(), root, "https://cdn/x.jpg")
             as DanbooruLibraryWriter.Result.Success
-        val assetId = postImporter.import(post, written)!!
+        postImporter.import(post, written)
 
-        val refs = database.externalRefs.forAsset(assetId)
-        assertEquals(1, refs.size)
-        assertEquals("danbooru", refs.single().site)
-        assertEquals("12177412", refs.single().post)
-        assertEquals("https://danbooru.donmai.us/posts/12177412", refs.single().url)
+        val work = database.works.findBySource("danbooru", "12177412")!!
+        val source = database.works.sources(work.id).single()
+        assertTrue(
+            database.works.sourceTags(source.id).any {
+                it.rawName == "some_artist" && it.mappedTagId != null
+            },
+        )
+        assertTrue(database.taggings.originsFor(TagTargetKind.Work, work.id).isNotEmpty())
     }
 
     @Test

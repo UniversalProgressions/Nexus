@@ -134,35 +134,3 @@ data class WorkEdge(
      */
     val positionHint: Int = 0,
 )
-
-/**
- * 策展集合。
- *
- * 与 work 的区别：collection **不定义作品边界**，可以随意装 asset 和 work 的混合。
- */
-data class Collection(
-    val id: Id,
-    val name: String,
-    val coverAssetId: Id? = null,
-    val createdAt: Long = 0L,
-)
-
-/** collection 的成员，可以是 asset 或 work。 */
-data class CollectionMember(
-    val collectionId: Id,
-    val memberKind: CollectionMemberKind,
-    val memberId: Id,
-    val addedAt: Long = 0L,
-)
-
-enum class CollectionMemberKind(val wireName: String) {
-    Asset("asset"),
-    Work("work"),
-    ;
-
-    companion object {
-        fun fromWireName(name: String): CollectionMemberKind =
-            entries.firstOrNull { it.wireName == name }
-                ?: throw IllegalArgumentException("unknown collection member kind: $name")
-    }
-}

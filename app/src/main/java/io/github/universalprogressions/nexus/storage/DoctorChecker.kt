@@ -110,8 +110,8 @@ class DoctorChecker(private val database: NexusDatabase) {
                 Finding(
                     Check.MissingLocations,
                     queries.countMissingLocations().executeAsOne(),
-                    queries.selectMissingLocations(5).executeAsList().map { row ->
-                        row.path.substringAfterLast('/')
+                    queries.selectMissingLocations(5).executeAsList().map { path ->
+                        path.substringAfterLast('/')
                     },
                 )
             },

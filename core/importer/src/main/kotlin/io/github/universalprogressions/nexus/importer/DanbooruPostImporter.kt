@@ -1,6 +1,5 @@
 package io.github.universalprogressions.nexus.importer
 
-import io.github.universalprogressions.nexus.database.ExternalRef
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.gallerydl.DanbooruPostDto
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
@@ -15,6 +14,7 @@ import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.Tagging
+import io.github.universalprogressions.nexus.model.TaggingOrigin
 import io.github.universalprogressions.nexus.model.WorkAssetRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,7 +22,7 @@ import java.io.File
 
 /**
  * 把**一个已下载好的 Danbooru post** 完整入库：
- * `asset` + `location` + `work_asset` + `external_ref` + `tagging`。
+ * `asset` + `location` + `work_asset` + `work_source_tag` + `tagging`。
  *
  * ## 为什么需要它
  *
@@ -61,10 +61,13 @@ class DanbooruPostImporter(
     ): Id? = withContext(Dispatchers.IO) {
         val work = database.works.findBySource(SITE, post.id.toString())
             ?: return@withContext null
+        val workSource = database.works.sources(work.id)
+            .firstOrNull { it.site == SITE && it.sourceId == post.id.toString() }
 
         val hash = ContentHash(hexToBytes(written.sha256))
         val now = clock()
         val sourceMd5 = post.md5?.takeIf { it.isNotBlank() }
+        val sidecarJson = runCatching { written.sidecarFile.readText() }.getOrNull()
 
         database.inTransaction {
             // ── 1. asset：按 hash 复用（同内容不同 post → 同一个 asset）──
@@ -114,20 +117,15 @@ class DanbooruPostImporter(
             // 一张图一个 work，所以是一对一；role=Page 与现有 UI 的“页”概念对齐。
             database.works.addAsset(work.id, assetId, WorkAssetRole.Page)
 
-            // ── 4. 来源记录 ────────────────────────────────────────
-            database.externalRefs.upsert(
-                ExternalRef(
-                    site = SITE,
-                    post = post.id.toString(),
-                    page = 0,
-                    assetId = assetId,
-                    url = POST_URL_PREFIX + post.id,
-                    payload = null,
-                    createdAt = now,
-                ),
-            )
-
-            // ── 5. 标签：打在 work 上（importer.md §2.1）─────────────
+            // ── 4. 标签：打在 work 上（importer.md §2.1）─────────────
+            workSource?.let { source ->
+                database.works.updateSourceMetadata(
+                    source.id,
+                    POST_URL_PREFIX + post.id,
+                    sidecarJson ?: source.metadataJson,
+                    now,
+                )
+            }
             // 词表里没有的标签也会新建（来源标签，importer.md §2.2）。
             post.tags().forEach { tag ->
                 val entity = database.tags.resolveOrCreate(tag.name, tag.category) ?: return@forEach
@@ -141,6 +139,23 @@ class DanbooruPostImporter(
                         createdAt = now,
                     ),
                 )
+                if (workSource != null) {
+                    database.works.addSourceTag(
+                        workSourceId = workSource.id,
+                        tagId = entity.id,
+                        rawName = tag.name,
+                        rawCategory = tag.category,
+                    )
+                    database.taggings.addOrigin(
+                        TaggingOrigin(
+                            targetKind = TagTargetKind.Work,
+                            targetId = work.id,
+                            tagId = entity.id,
+                            source = TagSource.Import,
+                            workSourceId = workSource.id,
+                        ),
+                    )
+                }
             }
 
             assetId

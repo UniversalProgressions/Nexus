@@ -54,7 +54,7 @@ class WorkRepository(private val db: NexusDb) {
                 title = row.title,
                 kind = WorkKind.fromWireName(row.work_kind),
                 createdAt = row.created_at,
-                source = sourceOf(row.source_site, row.source_post),
+                source = null,
                 layout = WorkLayout.fromWireName(row.layout),
                 folderPath = row.folder_path,
                 sidecarPath = row.sidecar_path,
@@ -84,14 +84,11 @@ class WorkRepository(private val db: NexusDb) {
             work.title,
             work.kind.wireName,
             work.createdAt,
-            work.source?.site,
-            work.source?.post,
             work.layout.wireName,
             work.folderPath,
             work.sidecarPath,
         )
-        // 多来源模型的兼容写入：旧单 source 字段会自动生成第一条 work_source。
-        // 后续 Step 2 会切到显式的多来源写入；这里先保证新 Work 不会漏掉 SourceRecord。
+        // `Work.source` 只是构造期的便捷值；持久化身份统一落到 work_source。
         val source = work.source
         if (source != null && source.site.isNotBlank() && source.post.isNotBlank()) {
             addSource(
@@ -323,15 +320,6 @@ class WorkRepository(private val db: NexusDb) {
             .executeAsList()
             .map { it.asset_id.toId() to WorkAssetRole.fromWireName(it.role) }
 
-    /**
-     * 拼一个 [WorkSource]；两个字段任一为空就返回 null。
-     *
-     * 写成辅助函数是因为跨模块的 `val` 不能 smart cast，
-     * 每次都要写成 `if (a != null && b != null) X(a, b) else null` 很啰嗦。
-     */
-    private fun sourceOf(site: String?, post: String?): WorkSource? =
-        if (site != null && post != null) WorkSource(site = site, post = post) else null
-
     /** 一个 asset 属于哪些 work —— 搜索结果归并成 work 卡片时用。 */
     fun worksContaining(assetId: Id): List<Id> =
         queries.selectWorksForAsset(assetId.toBytes())
@@ -361,14 +349,9 @@ class WorkRepository(private val db: NexusDb) {
      */
     @Suppress("UNUSED_PARAMETER")
     fun summaries(): List<WorkSummary> {
-        // 注意最后两个参数：`source_post_` / `source_site_` 是 SQL 里原有的
-        // external_ref 子查询（它们比 work 表的新列更早存在），
-        // 加列后重名，SQLDelight 自动加了尾随下划线。
-        // 我们只用 work 表上的 source_site / source_post，这两列忽略。
-        // 历史兼容：SQL 查询不再选出 work.ownership 列。
-        val works = queries.selectWorkSummaries { workId, title, kind, createdAt, sourceSite,
-            sourcePost, layout, folderPath, sidecarPath, memberCount, coverPath,
-            _, _ ->
+        val works = queries.selectWorkSummaries {
+                workId, title, kind, createdAt, layout, folderPath, sidecarPath,
+                memberCount, coverPath ->
             WorkSummary(
                 id = workId.toId(),
                 title = title,
@@ -376,7 +359,7 @@ class WorkRepository(private val db: NexusDb) {
                 createdAt = createdAt,
                 memberCount = memberCount,
                 coverPath = coverPath,
-                source = sourceOf(sourceSite, sourcePost),
+                source = null,
                 layout = WorkLayout.fromWireName(layout),
                 folderPath = folderPath,
                 sidecarPath = sidecarPath,

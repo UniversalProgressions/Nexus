@@ -247,8 +247,9 @@ class LibraryScanner(
 
         entries.forEach { entry ->
             val known = database.assets.findLocation(deviceId, entry.path)
+            val knownSize = known?.let { database.assets.findById(it.assetId)?.byteSize }
             if (known != null &&
-                known.size == entry.size &&
+                knownSize == entry.size &&
                 known.mtimeSeconds == entry.mtimeSeconds
             ) {
                 skip += entry

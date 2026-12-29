@@ -1,6 +1,5 @@
 package io.github.universalprogressions.nexus.importer
 
-import io.github.universalprogressions.nexus.database.ExternalRef
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.WorkSourceMetadataService
 import io.github.universalprogressions.nexus.ehentai.EhentaiGallery
@@ -59,7 +58,6 @@ class EhentaiGalleryImporter(
                     sidecarPath = null,
                 ),
             )
-            var firstAssetId: Id? = null
             files.forEachIndexed { index, file ->
                 val hash = batch.hashes.getValue(file)
                 val existing = database.assets.findByHash("e-hentai", hash)
@@ -75,7 +73,6 @@ class EhentaiGalleryImporter(
                     database.assets.insert(asset)
                     asset.id
                 }
-                if (firstAssetId == null) firstAssetId = assetId
                 if (database.assets.findLocation(deviceId, file.absolutePath) == null) {
                     val hasPrimary = existing != null &&
                         database.assets.locationsOf(assetId).any { it.isPrimary }
@@ -96,19 +93,6 @@ class EhentaiGalleryImporter(
                     )
                 }
                 database.works.addAsset(workId, assetId, WorkAssetRole.Page, position = index)
-            }
-            firstAssetId?.let { assetId ->
-                database.externalRefs.upsert(
-                    ExternalRef(
-                        site = "e-hentai",
-                        post = gallery.gid.toString(),
-                        page = 0,
-                        assetId = assetId,
-                        url = gallery.url,
-                        payload = EhentaiMetadata.metadataJson(gallery),
-                        createdAt = now,
-                    ),
-                )
             }
         }
         // WorkRepository.insert 已按 legacy source 自动生成 work_source(gallery/gid)；

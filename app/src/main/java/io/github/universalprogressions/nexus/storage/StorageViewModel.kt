@@ -261,8 +261,8 @@ class StorageViewModel(
      * 重试一个只有骨架的 Danbooru 作品。
      *
      * 空 work 是持久的 pending 标记：重启/被杀/队列清空后都能再发现。
-     * 重试按 source_post 重新取元数据，复用幂等下载器；成功后它按
-     * source_site + source_post 找到原 work 并挂上成员。
+     * 重试按 work_source 的站点 id 重新取元数据，复用幂等下载器；成功后它按
+     * source identity 找到原 work 并挂上成员。
      */
     fun retryPendingDownload(workId: Id) {
         val current = _state.value

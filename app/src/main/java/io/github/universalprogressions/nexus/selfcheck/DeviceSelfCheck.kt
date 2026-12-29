@@ -131,12 +131,12 @@ object DeviceSelfCheck {
                     assetId, hash, System.currentTimeMillis(), 0, "image", null, "unknown",
                 )
                 db.db.assetQueries.insertLocation(
-                    ByteArray(16) { 10 }, assetId, "dev", "/a.png",
-                    "root", "original", 1, 0, 1, 1, 1,
+                    ByteArray(16) { 10 }, assetId, "/a.png",
+                    "original", 1, 0, 1, 1,
                 )
                 db.db.assetQueries.insertLocation(
-                    ByteArray(16) { 11 }, assetId, "dev", "/b.png",
-                    "root", "original", 1, 0, 1, 1, 1,
+                    ByteArray(16) { 11 }, assetId, "/b.png",
+                    "original", 1, 0, 1, 1,
                 )
             }.isFailure
 

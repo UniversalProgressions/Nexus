@@ -8,11 +8,12 @@ import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.Tagging
+import io.github.universalprogressions.nexus.model.TaggingOrigin
 import io.github.universalprogressions.nexus.nhentai.NhentaiSidecar
 import java.io.File
 
 /**
- * 从已有的 `external_ref.payload` 补全作品标签。
+ * 从已有 sidecar/来源元数据补全作品标签。
  *
  * ## 为什么需要
  *
@@ -20,7 +21,7 @@ import java.io.File
  * 于是一批已经入库的作品会缺画师/角色标签 —— 标题里有名字，元数据里却没有，
  * 也没法点它搜索。重新下载整棵树只为了补几个标签，代价太大。
  *
- * `external_ref` 里保留了导入时的原始 sidecar JSON（Danbooru 的 post sidecar，
+ * 磁盘 sidecar 保留了导入时的原始 JSON（Danbooru 的 post sidecar，
  * 或 nhentai 的 gallery sidecar），所以可以**离线补全**：读 payload →
  * 解析标签 → 缺的补进词表（来源标签）和 tagging。
  *
@@ -39,17 +40,72 @@ class WorkTagBackfill(private val database: NexusDatabase) {
      * @return 新写入的 tagging 数（0 表示没有缺失或 payload 不可用）。
      */
     fun backfill(workId: Id): Int {
-        val payload = payloadOf(workId) ?: return 0
+        val existing = database.works.tags(workId).map { it.first }.toSet()
+        val now = System.currentTimeMillis()
 
+        // 主路径：来源标签现在有稳定的 work_source_tag 行。旧 external_ref 已删除，
+        // 不再需要为了补标签重新解析 sidecar。Pixiv 原始标签没有映射时不自动建
+        // canonical；Danbooru/nhentai/e-hentai 保留原来的投影行为。
+        val sourceTagRefs = database.works.sources(workId).flatMap { source ->
+            database.works.sourceTags(source.id).map { source to it }
+        }
+        if (sourceTagRefs.isNotEmpty()) {
+            var added = 0
+            database.inTransaction {
+                sourceTagRefs.forEach { (source, raw) ->
+                    val mapped = raw.mappedTagId?.let { database.tags.findById(it) }
+                    val canonicalName = mapped?.name ?: IdFactory.normalizeTagName(raw.rawName)
+                    if (canonicalName in existing) return@forEach
+                    val entity = mapped ?: when (source.site) {
+                        "pixiv" -> database.tags.resolve(raw.rawName)
+                        else -> database.tags.resolveOrCreate(
+                            raw.rawName,
+                            canonicalCategoryFor(source.site, raw.rawCategory),
+                        )
+                    } ?: return@forEach
+                    if (raw.mappedTagId == null) {
+                        database.works.addSourceTag(
+                            workSourceId = source.id,
+                            tagId = entity.id,
+                            rawName = raw.rawName,
+                            rawCategory = raw.rawCategory,
+                            translatedName = raw.translatedName,
+                            sourceTagId = raw.sourceTagId,
+                        )
+                    }
+                    val inserted = database.taggings.upsert(
+                        Tagging(
+                            targetKind = TagTargetKind.Work,
+                            targetId = workId,
+                            tagId = entity.id,
+                            source = TagSource.Import,
+                            review = TagReview.Accepted,
+                            createdAt = now,
+                        ),
+                    )
+                    if (inserted) added++
+                    database.taggings.addOrigin(
+                        TaggingOrigin(
+                            targetKind = TagTargetKind.Work,
+                            targetId = workId,
+                            tagId = entity.id,
+                            source = TagSource.Import,
+                            workSourceId = source.id,
+                        ),
+                    )
+                }
+            }
+            return added
+        }
+
+        // 兜底：极少见的手工/旧工作没有 work_source_tag，只能读磁盘 sidecar。
+        val payload = payloadOf(workId) ?: return 0
         val tags = tagsOf(payload) ?: return 0
         if (tags.isEmpty()) return 0
-
-        val existing = database.works.tags(workId).map { it.first }.toSet()
         val missing = tags.filter { (name, _) -> IdFactory.normalizeTagName(name) !in existing }
         if (missing.isEmpty()) return 0
 
         var added = 0
-        val now = System.currentTimeMillis()
         database.inTransaction {
             missing.forEach { (name, category) ->
                 val entity = database.tags.resolveOrCreate(name, category) ?: return@forEach
@@ -69,19 +125,27 @@ class WorkTagBackfill(private val database: NexusDatabase) {
         return added
     }
 
+    private fun canonicalCategoryFor(site: String, rawCategory: String?): String {
+        val raw = rawCategory?.lowercase()
+        return when (site.lowercase()) {
+            "nhentai", "e-hentai", "exhentai" -> when (raw) {
+                "artist" -> "artist"
+                "parody", "series" -> "copyright"
+                "character" -> "character"
+                else -> "general"
+            }
+            else -> raw?.takeIf {
+                it in setOf("general", "artist", "copyright", "character", "meta")
+            } ?: "general"
+        }
+    }
+
     /**
      * 找原始 sidecar：
-     * 1. `external_ref.payload`（如果导入时存了）；
-     * 2. 成员文件旁边的同名 `.json`（Danbooru 平铺布局就是 `{sha}.json`）；
-     * 3. 目录里的 `nhentai.json` / `.nexus.json`。
+     * 1. 成员文件旁边的同名 `.json`（Danbooru 平铺布局就是 `{sha}.json`）；
+     * 2. 目录里的 `nhentai.json` / `.nexus.json`。
      */
     private fun payloadOf(workId: Id): String? {
-        database.works.members(workId).forEach { member ->
-            database.externalRefs.forAsset(member.assetId)
-                .firstOrNull { !it.payload.isNullOrBlank() }
-                ?.let { return it.payload }
-        }
-
         database.works.members(workId).forEach { member ->
             val path = member.path ?: return@forEach
             val file = File(path)

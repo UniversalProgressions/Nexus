@@ -223,17 +223,14 @@ class LibraryQueryRepositoryTest {
     }
 
     @Test
-    fun `query excludes forgotten non-image and handles offset cursor`() {
+    fun `query excludes non-image and handles offset cursor`() {
         val w = work("one", createdAt = 1)
         val alpha = tag("alpha")
         tagWork(w, alpha)
         val good = asset(1)
-        val forgotten = asset(2)
         val video = asset(3, mediaKind = MediaKind.Video)
         addAsset(w, good)
-        addAsset(w, forgotten)
         addAsset(w, video)
-        database.assets.forget(forgotten, at = 99)
 
         val page1 = repository.query(QuerySpec(limit = 1, cursor = null))
         assertEquals(1, page1.workCount)

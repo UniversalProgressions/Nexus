@@ -5,6 +5,10 @@
 > 目标数据模型、表草案与迁移以 [multi-source-gallery.md](multi-source-gallery.md) 为准；
 > 在该文实施完成前，本文仍描述当前代码行为。
 >
+> **2026-12-29 更新：** Phase 1 的干净 schema（v8）、sidecar v3 和两级 gallery 已落地；
+> `collection`、`external_ref`、`forgotten_at`、位置表旧字段等已从 schema 删除。
+> 数据模型与迁移的最新基线以 [artist-supplement.md](artist-supplement.md) 和 §10 为准。
+>
 > 状态：v1 · 2026-10-31 · **不写 DDL**；具体表结构在实现时按 SQLDelight 编写。
 > 本文只回答：有哪些实体、它们怎么关联、谁是身份、什么时候删、什么能重建。
 

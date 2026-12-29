@@ -16,7 +16,7 @@ class AssetRepository(private val db: NexusDb) {
 
     private val queries get() = db.assetQueries
 
-    fun count(): Long = queries.countVisibleAssets().executeAsOne()
+    fun count(): Long = queries.countAssets().executeAsOne()
 
     fun findById(id: Id): Asset? =
         queries.selectAssetById(id.toBytes()).executeAsOneOrNull()?.toModel()
@@ -70,15 +70,6 @@ class AssetRepository(private val db: NexusDb) {
         return findByHash(asset.fileSourceSite, asset.contentHash) ?: asset
     }
 
-    /** 遗忘：写墓碑，不删行（data-model.md §4）。 */
-    fun forget(id: Id, at: Long) {
-        queries.forgetAsset(at, id.toBytes())
-    }
-
-    fun unforget(id: Id) {
-        queries.unforgetAsset(id.toBytes())
-    }
-
     fun delete(id: Id) {
         queries.deleteAsset(id.toBytes())
     }
@@ -97,27 +88,29 @@ class AssetRepository(private val db: NexusDb) {
         queries.selectOrphanAssets().executeAsList().map { it.toModel() }
 
     fun findLocation(deviceId: String, path: String): AssetLocation? =
-        queries.selectLocationByDevicePath(deviceId, path).executeAsOneOrNull()?.toModel()
+        queries.selectLocationByPath(path).executeAsOneOrNull()?.toModel()
 
     fun insertLocation(location: AssetLocation) {
         queries.insertLocation(
             location.id.toBytes(),
             location.assetId.toBytes(),
-            location.deviceId,
             location.path,
-            location.rootId,
             location.kind.wireName,
             if (location.isPrimary) 1L else 0L,
             if (location.isMissing) 1L else 0L,
-            location.size,
             location.mtimeSeconds,
             location.lastSeenRun,
         )
     }
 
     /** 本次扫描看到了这个位置：更新 run 与文件属性，清除 missing。 */
-    fun touchLocation(id: Id, runId: Long, size: Long, mtimeSeconds: Long) {
-        queries.touchLocation(runId, size, mtimeSeconds, id.toBytes())
+    fun touchLocation(
+        id: Id,
+        runId: Long,
+        @Suppress("UNUSED_PARAMETER") size: Long,
+        mtimeSeconds: Long,
+    ) {
+        queries.touchLocation(runId, mtimeSeconds, id.toBytes())
     }
 
     /**
@@ -127,12 +120,12 @@ class AssetRepository(private val db: NexusDb) {
      * 整卷文件误标成 missing（见 docs/spec/core-storage.md §5）。
      */
     fun markStaleLocationsMissing(rootId: String, runId: Long) {
-        queries.markStaleLocationsMissing(rootId, runId)
+        queries.markStaleLocationsMissing(runId)
     }
 
     /** 某个 root 下已标 missing 的位置数。 */
     fun countMissingUnderRoot(rootId: String): Long =
-        queries.countMissingUnderRoot(rootId).executeAsOne()
+        queries.countMissingLocations().executeAsOne()
 
     /**
      * 设置 primary。

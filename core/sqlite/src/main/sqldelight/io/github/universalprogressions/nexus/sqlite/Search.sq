@@ -129,7 +129,10 @@ JOIN tag AS t ON t.id = tg.tag_id
 JOIN work AS w ON w.id = tg.target_id
 WHERE tg.target_kind = 'work'
   AND tg.review = 'accepted'
-  AND w.source_site = 'danbooru'
+  AND EXISTS (
+      SELECT 1 FROM work_source AS ws
+      WHERE ws.work_id = w.id AND ws.site = 'danbooru'
+  )
 GROUP BY t.id, t.name, t.category
 ORDER BY work_count DESC, t.name;
 
@@ -147,7 +150,6 @@ SELECT
 FROM work_asset AS wa
 JOIN asset AS a ON a.id = wa.asset_id
 WHERE a.media_kind = 'image'
-  AND a.forgotten_at IS NULL
 ORDER BY wa.work_id, wa.asset_id, wa.role;
 
 -- Phone API 动图检测用：取图片 asset 的已有位置路径（INNER JOIN 保证 path 非空）。
@@ -158,7 +160,6 @@ FROM work_asset AS wa
 JOIN asset AS a ON a.id = wa.asset_id
 JOIN asset_location AS l ON l.asset_id = a.id
 WHERE a.media_kind = 'image'
-  AND a.forgotten_at IS NULL
 ORDER BY wa.work_id, wa.asset_id, l.is_primary DESC, l.is_missing ASC, l.path;
 
 -- Phone API：每个 work 的非图片媒体类型（video / archive / audio 等）。
@@ -168,5 +169,4 @@ SELECT DISTINCT wa.work_id, a.media_kind
 FROM work_asset AS wa
 JOIN asset AS a ON a.id = wa.asset_id
 WHERE a.media_kind != 'image'
-  AND a.forgotten_at IS NULL
 ORDER BY wa.work_id, a.media_kind;

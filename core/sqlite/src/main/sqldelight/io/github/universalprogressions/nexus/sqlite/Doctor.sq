@@ -13,14 +13,12 @@
  */
 countOrphanAssets:
 SELECT COUNT(*) FROM asset AS a
-WHERE a.forgotten_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM asset_location AS l WHERE l.asset_id = a.id);
+WHERE NOT EXISTS (SELECT 1 FROM asset_location AS l WHERE l.asset_id = a.id);
 
 selectOrphanAssets:
 SELECT a.id, a.byte_size, a.media_kind
 FROM asset AS a
-WHERE a.forgotten_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM asset_location AS l WHERE l.asset_id = a.id)
+WHERE NOT EXISTS (SELECT 1 FROM asset_location AS l WHERE l.asset_id = a.id)
 LIMIT :limit;
 
 /**
@@ -33,7 +31,7 @@ countMissingLocations:
 SELECT COUNT(*) FROM asset_location WHERE is_missing = 1;
 
 selectMissingLocations:
-SELECT device_id, path FROM asset_location
+SELECT path FROM asset_location
 WHERE is_missing = 1
 LIMIT :limit;
 
@@ -46,8 +44,7 @@ LIMIT :limit;
  */
 countAssetsWithoutPrimary:
 SELECT COUNT(*) FROM asset AS a
-WHERE a.forgotten_at IS NULL
-  AND EXISTS (
+WHERE EXISTS (
       SELECT 1 FROM asset_location AS l
       WHERE l.asset_id = a.id AND l.is_missing = 0
   )
@@ -88,13 +85,13 @@ SELECT COUNT(*) FROM work_edge WHERE parent_id = child_id;
 /**
  * 路径重复的 managed location。
  *
- * (device, path) 有唯一索引，所以这里查的是「同一路径在 db 里出现多次」
+ * path 有唯一索引，所以这里查的是「同一路径在 db 里出现多次」
  * —— 正常情况应该为 0，非 0 说明索引被破坏或数据被外部改过。
  */
 countDuplicateLocations:
 SELECT COUNT(*) FROM (
-    SELECT device_id, path FROM asset_location
-    GROUP BY device_id, path
+    SELECT path FROM asset_location
+    GROUP BY path
     HAVING COUNT(*) > 1
 );
 

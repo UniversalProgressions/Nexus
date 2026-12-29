@@ -10,8 +10,6 @@ package io.github.universalprogressions.nexus.model
  * @param id 实体 ID。
  * @param contentHash SHA-256。
  * @param indexedAt 首次入库时间（epoch ms），用于默认排序。
- * @param forgottenAt 墓碑时间。非 null 表示用户主动「遗忘」了这份内容；
- *   搜索默认不返回，导入也不复活（见 data-model.md §4）。
  * @param byteSize 字节数。
  * @param mediaKind 媒体类型。
  */
@@ -21,7 +19,6 @@ data class Asset(
     val indexedAt: Long,
     val byteSize: Long = 0L,
     val mediaKind: MediaKind = MediaKind.Image,
-    val forgottenAt: Long? = null,
     /**
      * 来源站点的内容哈希（Danbooru 的 `post.md5`）。
      *
@@ -38,8 +35,6 @@ data class Asset(
      */
     val fileSourceSite: String = "unknown",
 ) {
-    /** 是否已被遗忘（墓碑）。 */
-    val isForgotten: Boolean get() = forgottenAt != null
 }
 
 /** 媒体类型。决定 UI 展示方式与可用的元数据提取器。 */
