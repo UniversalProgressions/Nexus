@@ -7,13 +7,13 @@
 
 ## 当前待做
 
-- [ ] **Danbooru 作者中心与 Pixiv 补充采集（Phase 0–1 完成，Phase 2 待开始）**
+- [ ] **Danbooru 作者中心与 Pixiv 补充采集（Phase 0–1 完成，Phase 2 进行中）**
   设计基线见 [spec/artist-supplement.md](spec/artist-supplement.md) 与
   ADR-AND-039（2026-12-29）。覆盖单帖 Pixiv 下载、作者实体/匹配、Pixiv→Danbooru
   标签映射、gallery 两层分桶、sidecar v3、破坏性数据库重建、统一下载队列和训练
   数据方向。Phase 1 已完成干净 schema v8、sidecar v3、旧数据迁移与真实库副本
-  dry-run；Pixiv 客户端、统一下载队列、标签/作者服务和作者页尚未写；下一阶段按
-  规格 §10 从 Phase 2 开始，每个 Phase 的完成门槛在 §10。
+  dry-run；Phase 2 已落地统一队列模型与私有 JSON 持久化，尚未接入前台服务和
+  各来源执行器；Pixiv 客户端、标签/作者服务和作者页尚未写。
   - [x] **Phase 0 — 冻结 schema 级决定**：关闭主来源/标签 provenance/手工标签
     持久化/队列状态/作者名单等未定项，冻结 DB、sidecar v3、source payload 和
     一次性迁移设计（2026-12-29 完成，决策见规格 §10）。
@@ -25,7 +25,8 @@
     导出启动迁移均完成；真实库副本从 v4 迁到 v8，行数/映射保留，完整性检查通过。
   - [ ] **Phase 2 — 统一下载队列**：统一任务/前台服务，迁移收藏同步、Danbooru
     导入、nhentai/e-hentai 直下载；暂停/继续/取消、杀进程恢复、staging 语义、
-    通知；不做多作品并发。
+    通知；不做多作品并发。**进行中**：`core:queue` 任务模型、状态机与私有 JSON
+    持久化已完成；前台服务、执行器接入和旧队列迁移未开始。
   - [ ] **Phase 3 — 标签/作者服务**：Wiki `other_names` 映射、tag 外部 id 与 alias
     状态、改名/合并、映射缓存、Danbooru artist/urls 拉取和按 Pixiv userId 匹配。
     可与 Phase 2 并行。

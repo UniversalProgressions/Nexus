@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**Phase 1 已完成，Phase 2 待开始**（2026-12-29）。
+> 状态：**Phase 1 已完成，Phase 2 进行中**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -452,6 +452,13 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - v7→v8 迁移测试在 `foreign_keys=ON` 下验证不会因重建父表级联删除成员/来源数据。
 
 ### Phase 2 — 统一下载任务队列
+
+实施进展（2026-12-29）：
+
+- 新增 `core:queue` 纯 Kotlin 模块：统一 `TaskKind` / `TaskStatus` / `TaskProgress` /
+  `TaskError` / `DownloadTask`、队列级与任务级暂停、去重、重试、取消、杀进程后
+  Running→Queued 归一；私有 JSON 使用临时文件 + fsync + rename；
+- 尚未接入单个前台服务和各来源执行器，旧收藏/导入队列仍在使用。
 
 - 定义统一任务类型、状态、持久化结构和单个前台服务；复用现有通知；
 - 收藏同步、Danbooru 导入、nhentai/e-hentai 直下载全部改走同一队列，各来源保留

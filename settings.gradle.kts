@@ -58,6 +58,7 @@ include(":core:gallerydl")
 include(":core:nhentai")
 include(":core:ehentai")
 include(":core:importer")
+include(":core:queue")
 
 // spike —— 临时验证模块，确认 core:database 的 schema 落地后删除
 include(":spike:sqldelight")
