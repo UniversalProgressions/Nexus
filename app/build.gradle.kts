@@ -92,6 +92,7 @@ dependencies {
     implementation(project(":core:storage"))
     // Danbooru 关系树拉取：导入页需要 DanbooruClient / DanbooruTreeFetcher
     implementation(project(":core:gallerydl"))
+    implementation(project(":core:queue"))
     // Android driver：只在 app 层引入，core:database 保持 driver 无关
     implementation(libs.sqldelight.ad)
     // OkHttp 客户端实例由 app 提供

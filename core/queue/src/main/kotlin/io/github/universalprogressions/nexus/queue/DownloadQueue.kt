@@ -171,7 +171,6 @@ data class DownloadQueue(
         else it.copy(
             status = TaskStatus.Failed,
             error = error,
-            progress = it.progress.copy(failed = it.progress.failed + 1),
             updatedAt = now,
         )
     }

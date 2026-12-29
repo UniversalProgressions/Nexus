@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import io.github.universalprogressions.nexus.common.tag.TagCategory
+import io.github.universalprogressions.nexus.download.DownloadQueueService
 import io.github.universalprogressions.nexus.importer.favorites.FavoriteMeta
 import io.github.universalprogressions.nexus.importer.favorites.FavoriteRecord
 import io.github.universalprogressions.nexus.importer.layout.LibraryPath
@@ -102,7 +103,7 @@ fun FavoritesScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { _ ->
-        pendingSyncId?.let { FavoriteSyncService.start(context, it) }
+        pendingSyncId?.let { DownloadQueueService.enqueueFavorite(context, it) }
         pendingSyncId = null
     }
     val anySyncRunning = syncStates.values.any { it.running }
@@ -125,7 +126,7 @@ fun FavoritesScreen(
             pendingSyncId = id
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            FavoriteSyncService.start(context, id)
+            DownloadQueueService.enqueueFavorite(context, id)
         }
     }
 

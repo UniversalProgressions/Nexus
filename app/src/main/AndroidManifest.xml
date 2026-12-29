@@ -121,9 +121,9 @@
             android:exported="false"
             android:stopWithTask="false" />
 
-        <!-- 收藏同步前台服务：长任务与页面生命周期解耦。 -->
+        <!-- 统一下载队列前台服务：收藏同步与各来源下载。 -->
         <service
-            android:name=".favorites.FavoriteSyncService"
+            android:name=".download.DownloadQueueService"
             android:exported="false"
             android:foregroundServiceType="dataSync"
             android:stopWithTask="false" />
