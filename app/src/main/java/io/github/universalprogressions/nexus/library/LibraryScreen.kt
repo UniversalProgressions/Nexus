@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -81,6 +83,8 @@ fun LibraryScreen(
     onImport: () -> Unit,
     /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
+    /** 列表滚动状态由路由层持有，返回同一过滤库页面时原样恢复。 */
+    gridState: LazyGridState = rememberLazyGridState(),
     /** 标题/标签/来源筛选通过浮层一次应用或清空后，同步到路由状态。 */
     onFiltersChanged: (tags: List<String>, sources: Set<String>) -> Unit = { _, _ -> },
     /** 点击一个筛选 chip：切换它在筛选里的存在。 */
@@ -268,6 +272,7 @@ fun LibraryScreen(
                             }
                         } else {
                             LazyVerticalGrid(
+                                state = gridState,
                                 columns = GridCells.Adaptive(minSize = 140.dp),
                                 // 底部多留一截：悬浮按钮浮在列表上，不留白会压住最后一行。
                                 contentPadding = PaddingValues(

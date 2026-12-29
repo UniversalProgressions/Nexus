@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -117,6 +118,9 @@ fun NexusAppRoot(
     // 离开库时 `LibraryScreen` 整个被拆掉，它内部的 `LazyGridState` 也跟着丢了。
     // 用 `SaveableStateHolder` 把状态挂在路由 key 上，回来时原样恢复。
     val screenState = rememberSaveableStateHolder()
+    // 每个过滤库页面（按完整 route encode 区分）持有自己的滚动状态。
+    // 不从 rememberSaveable 的恢复时机碰运气：离开库进查看器再返回时，必须回到原位置。
+    val libraryGridStates = remember { mutableMapOf<String, LazyGridState>() }
 
     // ── 处理启动意图 ────────────────────────────────────────
     //
@@ -253,8 +257,9 @@ fun NexusAppRoot(
     }
 
     when (val current = stack.current) {
-        is Route.Library -> screenState.SaveableStateProvider(current.encode()) {
-            LibraryRoute(
+    is Route.Library -> screenState.SaveableStateProvider(current.encode()) {
+      val gridState = libraryGridStates.getOrPut(current.encode()) { LazyGridState() }
+      LibraryRoute(
                 route = current,
                 libraryVm = libraryVm,
                 onOpenWork = openWorkFromLibrary,
@@ -284,12 +289,13 @@ fun NexusAppRoot(
                     }
                     stack = stack.replaceTop(current.copy(tagFilters = next))
                 },
-                onOpenSource = { key ->
+        onOpenSource = { key ->
                     val selected = current.sourceFilters.toSet()
                     val next = if (key in selected) selected - key else selected + key
                     stack = stack.replaceTop(current.copy(sourceFilters = next.sorted()))
-                },
-            )
+        },
+        gridState = gridState,
+      )
         }
 
         Route.Favorites -> FavoritesScreen(
@@ -649,14 +655,22 @@ private fun LibraryRoute(
     onFiltersChanged: (List<String>, Set<String>) -> Unit,
     onOpenTag: (String) -> Unit,
     onOpenSource: (String) -> Unit,
+    gridState: LazyGridState,
 ) {
     // 从别的屏幕回来时刷新，否则新导入的书不会出现
     LaunchedEffect(Unit) { libraryVm.reload() }
 
     // 路由带了筛选条件就同步给 ViewModel
-    LaunchedEffect(route.tagFilters) { libraryVm.setTagFilters(route.tagFilters) }
+    LaunchedEffect(route.tagFilters) {
+        if (libraryVm.state.value.tagFilters != route.tagFilters) {
+            libraryVm.setTagFilters(route.tagFilters)
+        }
+    }
     LaunchedEffect(route.sourceFilters) {
-        libraryVm.setSourceFilters(route.sourceFilters.toSet())
+        val wanted = route.sourceFilters.toSet()
+        if (libraryVm.state.value.sourceFilters != wanted) {
+            libraryVm.setSourceFilters(wanted)
+        }
     }
 
     LibraryScreen(
@@ -670,6 +684,7 @@ private fun LibraryRoute(
         onFiltersChanged = onFiltersChanged,
         onOpenTag = onOpenTag,
         onOpenSource = onOpenSource,
+        gridState = gridState,
     )
 }
 
