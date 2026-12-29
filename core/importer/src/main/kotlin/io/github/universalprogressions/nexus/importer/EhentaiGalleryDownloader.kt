@@ -211,7 +211,8 @@ class EhentaiGalleryDownloader(
 
                 is LibraryOrganizer.Result.Failed -> EhentaiDirectResult.Failure(
                     EhentaiDirectFailure.Organize,
-                    "已导入但整理失败：${organize.reason}",
+                    "已导入但整理失败：${organize.reason}" +
+                        (organize.detail?.let { "（$it）" } ?: ""),
                 )
             }
         } finally {

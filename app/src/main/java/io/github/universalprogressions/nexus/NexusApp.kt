@@ -452,7 +452,9 @@ fun NexusAppRoot(
         }
 
         is Route.PixivDirect -> screenState.SaveableStateProvider(current.encode()) {
-            val pixivVm: PixivDirectViewModel = viewModel {
+            // 每个作品路由单独一份状态：否则从另一个 post 进入时会共享 URL/task，
+            // 上一个任务的进度会在下一次队列广播前残留在新页面上。
+            val pixivVm: PixivDirectViewModel = viewModel(key = "pixiv-direct:${current.presetUrl}") {
                 PixivDirectViewModel(context)
             }
             LaunchedEffect(current.presetUrl) {

@@ -449,7 +449,13 @@ class DownloadQueueService : Service() {
             task.status == TaskStatus.Paused -> "已暂停"
             task.kind == TaskKind.FavoriteSync ->
                 "收藏同步 ${task.progress.done}/${task.progress.total}"
-            else -> "${task.kind.name} ${task.progress.done}/${task.progress.total}"
+            else -> {
+                val waiting = queue.tasks.count {
+                    it.status == TaskStatus.Queued && it.id != task.id
+                }
+                "${task.kind.name} ${task.progress.done}/${task.progress.total}" +
+                    if (waiting > 0) " · 另有 $waiting 个排队" else ""
+            }
         }
         val progress = task?.progress ?: TaskProgress()
         return NotificationCompat.Builder(this, CHANNEL_ID)

@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.universalprogressions.nexus.queue.TaskStatus
+import io.github.universalprogressions.nexus.queue.TaskKind
 
 /** Pixiv 单作品下载/检查更新的确认与任务状态界面。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -102,11 +104,41 @@ fun PixivDirectScreen(
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             state.task?.let { task ->
-                Text("队列任务状态：${statusLabel(task.status)}", style = MaterialTheme.typography.titleMedium)
-                if (task.progress.total > 0) {
-                    Text("${task.progress.done}/${task.progress.total}  ${task.progress.message}")
-                } else if (task.progress.message.isNotBlank()) {
-                    Text(task.progress.message)
+                Text("当前作品队列状态：${statusLabel(task.status)}", style = MaterialTheme.typography.titleMedium)
+                when (task.status) {
+                    TaskStatus.Running -> {
+                        if (task.progress.total > 0) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    (task.progress.done.toFloat() / task.progress.total)
+                                        .coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text("${task.progress.done}/${task.progress.total}  ${task.progress.message}")
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            if (task.progress.message.isNotBlank()) Text(task.progress.message)
+                        }
+                    }
+
+                    TaskStatus.Queued -> {
+                        Text(
+                            if (state.tasksAhead > 0) {
+                                "排队中：前面还有 ${state.tasksAhead} 个任务，当前任务完成后会自动开始。"
+                            } else {
+                                "排队中：等待当前任务完成或队列恢复后开始。"
+                            },
+                        )
+                    }
+
+                    else -> {
+                        if (task.progress.total > 0) {
+                            Text("${task.progress.done}/${task.progress.total}  ${task.progress.message}")
+                        } else if (task.progress.message.isNotBlank()) {
+                            Text(task.progress.message)
+                        }
+                    }
                 }
                 task.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -128,12 +160,40 @@ fun PixivDirectScreen(
                         TextButton(onClick = vm::remove) { Text("移除记录") }
                     }
                 }
+            } ?: run {
+                if (state.urlInput.isNotBlank()) {
+                    Text("当前作品还没有下载/检查更新任务。", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+
+            // 另一个任务正在跑时，解释通知栏为什么显示的是它；本页的排队任务
+            // 要等它结束后才会开始。
+            state.running?.takeIf { it.id != state.task?.id }?.let { running ->
+                val progress = running.progress
+                Text(
+                    "后台正在运行：${kindLabel(running.kind)} " +
+                        if (progress.total > 0) {
+                            "${progress.done}/${progress.total} ${progress.message}"
+                        } else {
+                            progress.message.ifBlank { "准备中…" }
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             TextButton(onClick = onFinished, modifier = Modifier.fillMaxWidth()) {
                 Text("回库列表")
             }
         }
     }
+}
+
+private fun kindLabel(kind: TaskKind): String = when (kind) {
+    TaskKind.FavoriteSync -> "收藏同步"
+    TaskKind.DanbooruImport -> "Danbooru 导入"
+    TaskKind.NhentaiDirect -> "nhentai"
+    TaskKind.EhentaiDirect -> "e-hentai"
+    TaskKind.PixivIllust -> "Pixiv"
 }
 
 private fun statusLabel(status: TaskStatus): String = when (status) {

@@ -444,6 +444,9 @@ class StorageViewModel(
             LibraryOrganizer.Reason.NoMembers -> "这个作品没有可用的文件"
             LibraryOrganizer.Reason.TargetExists ->
                 "目标目录已存在，没有覆盖。请先清理库里的同名目录。"
+            LibraryOrganizer.Reason.LocationsFailed ->
+                "文件已写入，但位置迁移失败；源文件已保留，请重试。" +
+                    (result.detail?.let { "（$it）" } ?: "")
         }
     }
 

@@ -126,7 +126,10 @@ class PixivGalleryDownloader(
                 PixivGalleryResult.Failure("已导入但只写入了部分文件，请重试")
 
             is LibraryOrganizer.Result.Failed ->
-                PixivGalleryResult.Failure("整理失败：${organized.reason}")
+                PixivGalleryResult.Failure(
+                    "整理失败：${organized.reason}" +
+                        (organized.detail?.let { "（$it）" } ?: ""),
+                )
         }
     }
 

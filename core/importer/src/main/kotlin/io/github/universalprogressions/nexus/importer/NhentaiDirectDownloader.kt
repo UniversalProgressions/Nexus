@@ -203,7 +203,8 @@ class NhentaiDirectDownloader(
 
                 is LibraryOrganizer.Result.Failed -> NhentaiDirectResult.Failure(
                     NhentaiDirectFailure.Organize,
-                    "已导入但整理失败：${organize.reason}",
+                    "已导入但整理失败：${organize.reason}" +
+                        (organize.detail?.let { "（$it）" } ?: ""),
                 )
             }
         } finally {

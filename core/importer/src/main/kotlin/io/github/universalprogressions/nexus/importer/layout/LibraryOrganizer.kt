@@ -108,9 +108,20 @@ class LibraryOrganizer(
             galleryWorkId = workId.asUuidString(),
         )
 
-        // 目标已存在 → 报冲突，不动任何东西（§6「目标冲突：报错并中止」）
+        // 目标已存在 → 报冲突，不动任何东西（§6「目标冲突：报错并中止」）。
+        // 例外：目录里是本 Work 上次整理留下的 sidecar（UUID 相同）。上次可能
+        // 已写文件但 DB 迁移失败；允许继续就是恢复路径，writer 会按 sha256 幂等
+        // 复用文件并重写正确的 sidecar。陌生目录仍然拒绝。
         if (target.workDir != files.first().parentFile && target.workDir.exists()) {
-            return@withContext Result.Failed(Reason.TargetExists)
+            val existingSidecar = if (target.sidecarFile.isFile) {
+                runCatching { target.sidecarFile.readText() }.getOrNull()
+                    ?.let(GallerySidecarV3::decodeOrNull)
+            } else {
+                null
+            }
+            if (existingSidecar?.work?.id != workId.asUuidString()) {
+                return@withContext Result.Failed(Reason.TargetExists)
+            }
         }
 
         val sidecar = GallerySidecarV3Builder.build(
@@ -138,7 +149,10 @@ class LibraryOrganizer(
                     )
                 },
                 sidecar = sidecar,
-                deleteSource = deleteSource,
+                // 不能在 DB 迁移成功前删源：复制/写 sidecar 完成但 location 迁移
+                // 失败时，Work 仍指向 staging；源一旦被删，库里的作品就全黑且
+                // 无法在没有重新下载的情况下恢复。源在 DB 提交后才删。
+                deleteSource = false,
                 onProgress = onProgress,
             ),
         )
@@ -150,15 +164,31 @@ class LibraryOrganizer(
         }
 
         // ── DB：把 work 与 location 迁到新路径 ───────────────────
-        val moved = database.inTransaction {
-            migrateLocations(workId, written, target)
+        val moved = try {
+            database.inTransaction {
+                migrateLocations(workId, written, target)
+            }
+        } catch (e: Exception) {
+            // 源文件仍保留在 staging，Work 仍处于 original 状态，可重试；
+            // 已经把文件写进目标目录的 sidecar 带本 Work UUID，重试会复用它们。
+            return@withContext Result.Failed(
+                Reason.LocationsFailed,
+                "位置迁移失败：${e.message ?: e.javaClass.simpleName}",
+            )
+        }
+
+        // DB 已经指向托管位置，现在才允许删源。
+        val sourceRemoved = if (deleteSource) {
+            files.all { source -> !source.exists() || source.delete() }
+        } else {
+            false
         }
 
         Result.Success(
             work = work,
             target = target,
             files = written.all,
-            sourceRemoved = written.sourceRemoved,
+            sourceRemoved = sourceRemoved,
             locationsMoved = moved,
         )
     }
@@ -180,8 +210,16 @@ class LibraryOrganizer(
     ): Int {
         var moved = 0
         val fileSourceSite = database.works.findById(workId)?.source?.site ?: "unknown"
-        val roleByAsset = database.works.members(workId).associate { it.assetId to it.role }
+        val existingMembers = database.works.members(workId)
+        val roleByAsset = existingMembers.associate { it.assetId to it.role }
+        // (work_id, role, position) 有唯一索引。直接把旧位置重新编号成
+        // 别人的旧位置会中途撞约束（典型：p10 被排到 p2 前面）。先整体挪到
+        // 负数临时位置，再写最终 0..n；这样任意重排都是安全的。
+        existingMembers.forEachIndexed { index, member ->
+            database.works.setAssetPosition(workId, member.assetId, member.role, -(index + 1))
+        }
         val nextPosition = mutableMapOf<io.github.universalprogressions.nexus.model.WorkAssetRole, Int>()
+        val assigned = mutableSetOf<Pair<Id, io.github.universalprogressions.nexus.model.WorkAssetRole>>()
 
         written.all.forEach { file ->
             val hash = hasherHash(file.sha256) ?: return@forEach
@@ -191,6 +229,7 @@ class LibraryOrganizer(
             val position = nextPosition.getOrDefault(role, 0)
             database.works.setAssetPosition(workId, asset.id, role, position)
             nextPosition[role] = position + 1
+            assigned += asset.id to role
 
             // 旧位置：不在新 work 目录下的那些。分三种情况，**不能一律删行**：
             // - Original（就地的源）：整理完就不属于这个 work 了，删行、不动文件；
@@ -236,6 +275,16 @@ class LibraryOrganizer(
                 moved++
             }
         }
+
+        // 极少数情况下（成员文件缺失或 hash 未匹配）某个成员没有出现在 written 中；
+        // 它也被临时挪成了负数，必须补回非负位置，不能把负位置留在库里。
+        existingMembers
+            .filterNot { (it.assetId to it.role) in assigned }
+            .forEach { member ->
+                val position = nextPosition.getOrDefault(member.role, 0)
+                database.works.setAssetPosition(workId, member.assetId, member.role, position)
+                nextPosition[member.role] = position + 1
+            }
 
         // work 本身改为 managed + 新的形态与路径
         database.works.updatePlacement(
@@ -285,7 +334,7 @@ class LibraryOrganizer(
         data class PartiallyWritten(val result: LibraryWriter.Result) : Result
 
         /** 无法开始。 */
-        data class Failed(val reason: Reason) : Result
+        data class Failed(val reason: Reason, val detail: String? = null) : Result
     }
 
     enum class Reason {
@@ -297,6 +346,9 @@ class LibraryOrganizer(
 
         /** 目标目录已经存在。不覆盖、不合并。 */
         TargetExists,
+
+        /** 文件和 sidecar 已写入，但 DB 位置迁移失败；源仍保留，可重试。 */
+        LocationsFailed,
     }
 
     /**

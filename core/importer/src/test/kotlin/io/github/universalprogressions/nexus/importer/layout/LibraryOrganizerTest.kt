@@ -12,6 +12,7 @@ import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
+import io.github.universalprogressions.nexus.model.WorkAssetRole
 import io.github.universalprogressions.nexus.model.WorkSource
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import kotlinx.coroutines.test.runTest
@@ -337,6 +338,120 @@ class LibraryOrganizerTest {
             LibraryOrganizer.Result.Failed(LibraryOrganizer.Reason.WorkNotFound),
             result,
         )
+    }
+
+    @Test
+    fun `reordering members with unique position index does not collide`() = runTest {
+        val source = tmp.newFolder("user-reorder")
+        val x10 = file(source, "x10.jpg", "ten")
+        val x2 = file(source, "x2.jpg", "two")
+        val x1 = file(source, "x1.jpg", "one")
+        val workId = IdFactory.random()
+        database.works.insert(
+            Work(
+                id = workId,
+                title = "t",
+                kind = WorkKind.Sequence,
+                createdAt = 1L,
+                source = WorkSource("nhentai", "1"),
+                layout = WorkLayout.Folder,
+                folderPath = source.absolutePath,
+            ),
+        )
+        val realHasher = RealHasher()
+        listOf(x10, x2, x1).forEachIndexed { index, f ->
+            val assetId = IdFactory.random()
+            database.assets.insert(
+                Asset(
+                    id = assetId,
+                    contentHash = realHasher.hex(f.readBytes()),
+                    indexedAt = 1L,
+                    byteSize = f.length(),
+                    fileSourceSite = "nhentai",
+                ),
+            )
+            database.assets.insertLocation(
+                AssetLocation(
+                    id = IdFactory.random(),
+                    assetId = assetId,
+                    deviceId = "local",
+                    path = f.absolutePath,
+                    rootId = "shared",
+                    kind = LocationKind.Original,
+                    size = f.length(),
+                    mtimeSeconds = 1L,
+                ),
+            )
+            database.works.addAsset(workId, assetId, WorkAssetRole.Page, position = index)
+        }
+        // 真机上 WorkMemberPositionBackfill 会建这个唯一索引。
+        database.driver.execute(
+            null,
+            "CREATE UNIQUE INDEX work_asset_order ON work_asset(work_id, role, position)",
+            0,
+        )
+        val root = tmp.newFolder("Nexus")
+
+        val result = organizer.organize(
+            workId = workId,
+            root = root,
+            style = LibraryOrganizer.Style(site = "nhentai", workId = "1", kind = "gallery"),
+            deleteSource = true,
+        )
+
+        assertTrue(result.toString(), result is LibraryOrganizer.Result.Success)
+        val members = database.works.members(workId)
+        assertEquals(listOf("x1.jpg", "x2.jpg", "x10.jpg"), members.map { File(it.path!!).name })
+        assertEquals(listOf(0, 1, 2), members.map { it.position })
+        assertFalse("DB 迁移成功后才删除源文件", x1.exists() || x2.exists() || x10.exists())
+        val sidecar = GallerySidecarV3.decodeOrNull(
+            File(galleryDir(root, workId), ".nexus.json").readText(),
+        )!!
+        assertEquals(listOf("x1.jpg", "x2.jpg", "x10.jpg"), sidecar.files.map { it.name })
+    }
+
+    @Test
+    fun `target with same work sidecar is resumed instead of rejected`() = runTest {
+        val source = tmp.newFolder("user-resume")
+        val image = file(source, "1.jpg", "aaa")
+        val workId = insertWork(
+            layout = WorkLayout.Folder,
+            folderPath = source.absolutePath,
+            files = listOf(image),
+            source = WorkSource("nhentai", "1"),
+            fileSourceSite = "nhentai",
+        )
+        val root = tmp.newFolder("Nexus")
+        val target = LibraryPath.Gallery(root, workId.asUuidString())
+        target.workDir.mkdirs()
+        File(target.workDir, "1.jpg").writeText("aaa")
+        target.sidecarFile.writeText(
+            GallerySidecarV3.encode(
+                GallerySidecarV3(
+                    work = GallerySidecarV3.WorkRef(
+                        id = workId.asUuidString(),
+                        title = "t",
+                        kind = "sequence",
+                    ),
+                    fileSourceSite = "nhentai",
+                    files = listOf(GallerySidecarV3.FileRef("1.jpg", "previous")),
+                    sources = listOf(GallerySidecarV3.Source("nhentai", "gallery", "1")),
+                ),
+            ),
+        )
+
+        val result = organizer.organize(
+            workId = workId,
+            root = root,
+            style = LibraryOrganizer.Style(site = "nhentai", workId = "1", kind = "gallery"),
+            deleteSource = true,
+        )
+
+        assertTrue(result.toString(), result is LibraryOrganizer.Result.Success)
+        assertFalse("成功提交后源文件删除", image.exists())
+        val sidecar = GallerySidecarV3.decodeOrNull(target.sidecarFile.readText())!!
+        assertEquals(listOf("1.jpg"), sidecar.files.map { it.name })
+        assertEquals(1, database.works.members(workId).size)
     }
 
     // ------------------------------------------------------------ helpers

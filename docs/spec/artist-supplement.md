@@ -658,3 +658,13 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   `work_artist`（多 artist 绑定、manual 保留、未匹配/多候选只报告）；
   Work 详情提供「重新匹配作者」→ 按 Pixiv userId 直查 `artist_urls`、确认后绑定并
   重写 sidecar `artists[]`；相关后端/UI 测试与全量测试、APK 构建通过。
+- 2026-12-29：真机 107 页 Pixiv 下载发现 organizer 失败路径缺陷：旧安装包按文件名
+  重排（第一段数字是共享的 illustId，p10 排到 p2 前），在 `work_asset_order` 唯一
+  索引上触发 UNIQUE constraint；`LibraryWriter` 已先删 staging，但 DB 位置迁移事务
+  回滚，Work 仍指向空的 staging，因此缩略图/查看器全黑，而 gallery 里的文件本身
+  校验有效、sidecar 完整。修复：Pixiv 整理保留 DB position（已在 `ec5bc49e`）；
+  organizer 改为 DB 迁移成功后才删源、迁移前把成员位置整体挪到负数临时位置再写
+  最终位置、目标目录若带同一 Work UUID 的 sidecar 允许续写恢复；补充唯一位置索引
+  重排与目标续写回归测试。`PixivDirectViewModel` 改为按路由 key 隔离，URL 变化时
+  立即从队列重算当前任务，页面区分“当前作品排队/运行”和“后台正在运行的其他任务”，
+  通知栏并显示等待排队数。
