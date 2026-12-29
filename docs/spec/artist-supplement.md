@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**设计定稿，尚未实现**（2026-12-29）。
+> 状态：**Phase 0 决策已冻结，Phase 1 实施中**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -148,7 +148,8 @@ work_artist
   tagging；
 - 两个标签合并时：除 alias 外还要迁移 `tagging`、来源标签映射和别名目标，
   处理主键/来源冲突；仅加 alias 不够；
-- `tag_alias` 需要保存 Danbooru alias 状态；本地是否保留已删除的历史别名待定；
+- `tag_alias` 保存 Danbooru alias 状态；只有 active 状态参与自动解析，历史
+  inactive 记录保留但不自动解析；
 - 收藏查询字符串可以保持旧名，通过 Danbooru/本地 alias 解析；分类缓存需要刷新；
 - 标签词表更新、映射和 alias 是缓存还是需要持久化，仍待定；数据库重建后若在线
   重新拉取，则应在恢复流程中明确说明。
@@ -263,6 +264,8 @@ work_artist
 - `canonical` 映射结果不写入 sidecar，由原始标签和映射数据重算；
 - `artists[]` 只保留 artist_id 和关联来源，不复制可重新同步的别名/URL；
 - 用户手工标签也进 sidecar；否则数据库重建会丢失它们；
+- sidecar 的 `user_tags[]` 存 canonical tag 的 `name` 和 `category`，不存本地
+  tag id；恢复时按当前词表/alias 解析，必要时创建本地 tag；
 - 所有来源 payload 要有自己的 `payload_schema` 版本号，共享层只当不透明 JSON。
 
 ### 5.3 来源数据
@@ -291,7 +294,10 @@ work_artist
 - 新表：Danbooru artist、artist URL、Work–artist 关联、来源标签映射缓存；
   现有 tag 增加外部 tag id，alias 增加状态/更新时间。
 - `tagging` 仍用于作品/资产上的 canonical 标签断言，区分手工、导入和 AI；
-  标签具体来自哪条 `work_source` 的 provenance 仍需设计（见待定）。
+  `tagging_origin` 记录该断言由哪条 `work_source` 的标签映射贡献；手工标签没有
+  origin；
+- Work 不保存 `primary_source_id`；按 `work_source(created_at, id)` 最早的来源作为
+  展示主来源。`Work.title` 是独立显示值，后来附加来源不覆盖它；
 
 ### 6.1 目标表轮廓（最终 DDL 在 Phase 0 冻结）
 
@@ -300,14 +306,13 @@ work_artist
 ```text
 work
   id, title, kind, layout, folder_path, sidecar_path, created_at
-  [primary_source_id 待定]
 
 work_source
   work_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
 
 work_source_tag
-  work_source_id, raw_name, raw_category, translated_name,
-  source_tag_id（可选）, mapped_tag_id（可空），以及其他最终确定的键
+  id BLOB PK, work_source_id, raw_name, raw_category, translated_name,
+  source_tag_id（可选）, mapped_tag_id（可空）
 
 asset
   id, file_source_site, content_hash, md5（保留）, byte_size, media_kind, indexed_at
@@ -326,7 +331,10 @@ tag_alias
 
 tagging
   target_kind, target_id, tag_id, source, review, created_at
-  [标签的 work_source 来源 provenance 待定]
+
+tagging_origin
+  target_kind, target_id, tag_id, source, work_source_id
+  PRIMARY KEY(target_kind, target_id, tag_id, source, work_source_id)
 
 source_tag_mapping（缓存）
   raw tag/key -> canonical tag id, 解析时间、来源等
@@ -344,8 +352,8 @@ meta
   数据库/同步元信息
 ```
 
-`work.primary_source_id`、标签 provenance、`work_source_tag` 的最终主键、
-`source_tag_mapping` 字段在 Phase 0 决定；本轮文档不对这些未定项做实现承诺。
+`work_source_tag` 使用自己的 BLOB 主键，同一来源下的 raw tag 名唯一。
+`source_tag_mapping` 是可丢弃的缓存表，字段在 Phase 3 实现映射服务时再确定。
 
 ## 7. 下载队列
 
@@ -353,15 +361,20 @@ meta
   新设计统一到一个任务队列与一个前台服务，各来源只保留自己的解析/下载/入库执行器；
 - 收藏同步作为批量任务类型进入统一队列；Pixiv 不新增第四套队列；
 - 当前决定不做多个作品任务同时下载，也不新增“批量并发下载”入口；旧“全局并发默认 2”
-  不再作为当前目标；
+  不再作为当前目标；单帖多页首期按页串行；
 - 保留现有通知体验；暂停、继续、取消、失败、重试和任务恢复在统一队列里定义；
+- 队列和任务的持久化放在 app 私有 JSON 文件中，不新增数据库表；失败/暂停保留
+  staging，明确取消才清理 staging；
 - 标签同步、作者资料同步和手工打标不是下载任务，但会写同一个 Work；需要按 Work
   串行化写 sidecar/DB，避免并发覆盖。
 
 ## 8. 训练数据的已定方向（导出实现延后）
 
-- 训练标签只使用 Danbooru canonical 标签；Pixiv 原始标签必须先映射到 canonical
-  标签，未映射的原始标签不参与 caption；标题和描述不参与 caption；
+- 训练标签只使用 Danbooru canonical 词汇；任何来源的原始标签只要映射到 canonical
+  标签都可以作为候选标签（包括 nhentai/e-hentai）；未映射的原始标签、标题和描述
+  不参与 caption；
+- 最终是否采用、删除或替换某张图的标签，由用户在 Nexus Companion 的标签审核界面
+  逐张检查决定；Android 库保存 canonical 标签和每条标签的来源 provenance；
 - 训练只排除 AI 生成作品；R-18、低分辨率、缺标签都允许进入；
 - 本地保留的历史图片可以进入训练集；
 - 导出时按内容哈希去重，Danbooru 内容优先，其他来源的图片其次；
@@ -371,14 +384,9 @@ meta
 
 ## 9. 仍未定
 
-- 多来源 Work 的主来源：标题、描述、封面等展示字段以哪条 source 为准，是否保存
-  `primary_source_id`；
-- canonical 标签的来源 provenance：`tagging` 如何记录来自哪个 `work_source`；
 - 本地关注作者名单的入口、作者页/筛选、已有 Danbooru 作品的作者回填；
 - 多 artist 标签、组合账号的处理；
-- 标签完整同步频率、已删除 alias 的保留策略、多候选映射的 UI、标签合并的完整事务；
-- 手工标签在 sidecar 中用名称还是稳定 tag id 表示，以及标签改名/合并时如何更新；
-- 数据库重建后 aliases、标签映射、作者资料是否允许完全重新联网获取；
+- 标签完整同步频率、多候选映射的 UI、标签合并的完整事务；
 - 统一队列的优先级、页级并发、强制停止/系统杀进程的恢复细节、旧队列迁移；
 - 多个操作同时修改同一 Work 的串行化实现；
 - 训练导出全部细节，以及 AI 生成判定字段来源。
@@ -403,7 +411,25 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   sidecar v3 JSON、旧数据→新结构的转换规则；
 - 产出：更新本规格和 ADR；不写业务代码。
 
+2026-12-29 已确认：
+
+- 多来源 Work 以最早加入的 `work_source` 为主；不新增 `primary_source_id`，
+  `Work.title` 独立且不被后来来源覆盖；
+- 训练标签使用 canonical 词汇，任何来源的原始标签映射到 canonical 后都是候选；
+  用户最终在 Nexus Companion 审核；库中保留 `tagging_origin` 的标签来源；
+- 在线取得的标签 alias、映射和作者资料是可重新获取的缓存；DB 重建后可联网补拉；
+- 手工标签在 sidecar 按 canonical 名称/分类保存；alias 只有 active 参与自动解析；
+- 下载队列持久化使用 app 私有 JSON；作者关注名单作为用户数据持久化在受管文件中，
+  不新增数据库字段；标签映射缓存表到 Phase 3 再冻结。
+
 ### Phase 1 — 新数据层、sidecar v3 与一次性迁移
+
+实施分两段，先做增量基础、再做破坏性切换：
+
+- **1A（进行中，2026-12-29 已开始）**：追加新表/列、sidecar v3 的独立读写类与测试；
+  当前运行时仍使用旧的 `work`/`tagging` 和 v2 sidecar，不能把新表当作运行状态；
+- **1B（未开始）**：一次性迁移旧数据、两层 gallery 搬迁、删除旧 schema 并重建 DB，
+  然后才切换运行时读写。
 
 - 实现新的 SQLDelight schema：删冗余表/列，保留 MD5，加入 artist、tag 外部 id、
   alias 状态、来源标签映射等新表；整改 `work_source_tag`；
@@ -474,4 +500,8 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   Danbooru 作者；
 - 2026-12-29：确认 Pixiv 顶层没有 `updateDate`、响应头无 ETag/Last-Modified；
   `uploadDate` 可作为图片内容修订锚点；
-- 以上均为设计依据，**尚未写 Pixiv 客户端或数据库迁移代码**。
+- 2026-12-29：Phase 0 决策冻结；Phase 1A 新增 schema v5 基础结构（danbooru artist、
+  artist URL、work-artist、tagging provenance、tag 外部 id、alias 状态）和
+  `GallerySidecarV3` 编解码器；JVM 全量测试与 `:app:assembleDebug` 通过。
+- 2026-12-29：随机词表库已重新生成到 schema v5；Phase 1B 的旧数据迁移、运行时切换
+  和破坏性 DB 重设尚未开始。Pixiv 客户端尚未开始。

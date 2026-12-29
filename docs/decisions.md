@@ -527,6 +527,8 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
   - 新增 Danbooru artist 实体、平台 URL（含 Pixiv userId）和 `work_artist`；
     已下载 Pixiv 作品可按 `userId` 反查 `artist_urls` 重新匹配作者，不重新下载；
     作者资料同步只取资料，不扫描作品；
+  - 多来源 Work 以最早加入的 `work_source` 作为展示主来源，不保存
+    `primary_source_id`；`Work.title` 独立，后来附加来源不覆盖；
   - 一个 Pixiv illust 一个 Work，多页为成员；共享 gallery 改为
     `/Nexus/gallery/<uuid[0:2]>/<uuid[2:4]>/<uuid>/`，内部 UUID 写入 sidecar；
   - 同一 Work 只保留不同内容哈希的图片；`page_count` 是来源当前页数，和本地图片数
@@ -540,18 +542,21 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
   - 用户接受**破坏性数据库更新**：新版本可删除旧 DB 重建；删掉 `external_ref`、
     collection、ownership、旧 source 字段、forgotten 状态等冗余；**保留 MD5**
     （Danbooru 下载前去重的必要缓存），重做 `work_source_tag`，补作者/来源映射表；
+    `tagging_origin` 记录 canonical 标签由哪条来源贡献；
   - 各来源下载任务统一到一个队列/前台服务（先不做多作品并发，保留现有通知，
     支持暂停/继续/取消/杀进程恢复，失败保留 staging/已完成页）；
   - 标签映射直接来自 Danbooru Wiki `other_names`，支持标签改名/别名/合并的在线
     更新；未映射原始标签保留但不进训练 caption；
-  - 训练数据方向：只用 Danbooru canonical 标签，排除未映射原始标签、标题和描述；
-    只过滤 AI 生成作品，R-18/低分辨率/缺标签允许；保留图片可进入训练集；导出按
-    内容哈希去重且 Danbooru 优先，导出格式留待以后。
+  - 训练数据方向：只用 Danbooru canonical 词汇，任何来源映射到 canonical 的标签
+    都可作为候选，未映射原始标签、标题和描述不进入 caption；最终由用户在
+    Nexus Companion 的标签审核界面逐张确认/修改/删除。只过滤 AI 生成作品，
+    R-18/低分辨率/缺标签允许；保留图片可进入训练集；导出按内容哈希去重且
+    Danbooru 优先，导出格式留待以后。
 - 理由：作者补充和训练数据需要作者、来源、文件身份、标签 provenance 分离；
   Pixiv 文件名会随编辑复用，不能作为内容身份；用户接受破坏性升级，正好清除多轮
   迭代遗留的双重来源和死表。
 - 代价：数据库、sidecar、导入/恢复/搜索/作者 UI、全部下载入口都要统一改造；
   需要一次性把旧 DB 的用户数据（手工标签、内部 UUID 等）补进 sidecar 再重建。
   多来源主来源/标签 provenance、作者页、队列细节、迁移恢复仍有未定项。
-- 状态：**设计定稿，未实现**（2026-12-29）。完整决策与待定清单见
+- 状态：**Phase 0 决策已冻结，Phase 1A 实施中**（2026-12-29）。完整决策与待定清单见
   [spec/artist-supplement.md](spec/artist-supplement.md)；实施顺序与各阶段完成门槛见其中 §10。

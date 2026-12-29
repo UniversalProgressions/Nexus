@@ -63,7 +63,7 @@ SELECT t.* FROM tag AS t WHERE t.name = :input
 UNION
 SELECT t.* FROM tag AS t
 JOIN tag_alias AS a ON a.tag_id = t.id
-WHERE a.alias = :input;
+WHERE a.alias = :input AND a.status = 'active';
 
 selectAliasesForTag:
 SELECT alias FROM tag_alias WHERE tag_id = ? ORDER BY alias;

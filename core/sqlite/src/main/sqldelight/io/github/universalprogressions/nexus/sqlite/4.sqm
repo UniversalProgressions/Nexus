@@ -1,0 +1,65 @@
+-- v4 → v5：作者补充采集的第一批基础结构。
+--
+-- 本步只增加新表/列，不改动现有运行时读写路径；最终的干净 schema 切换在
+-- sidecar v3、一次性迁移和新代码完成后统一进行。见
+-- docs/spec/artist-supplement.md 的 Phase 1。
+
+-- Tag 外部身份：Danbooru tag id 才是跨改名稳定的身份。
+ALTER TABLE tag ADD COLUMN danbooru_tag_id INTEGER;
+CREATE UNIQUE INDEX tag_danbooru_id ON tag(danbooru_tag_id)
+    WHERE danbooru_tag_id IS NOT NULL;
+
+-- Alias 状态；当前解析仍兼容旧数据，默认全部活跃。
+ALTER TABLE tag_alias ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE tag_alias ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+
+-- Danbooru 作者资料（在线可重建的缓存）。
+CREATE TABLE danbooru_artist (
+    id            INTEGER NOT NULL PRIMARY KEY,
+    name          TEXT NOT NULL,
+    other_names   TEXT NOT NULL DEFAULT '[]',
+    group_name    TEXT,
+    is_deleted    INTEGER NOT NULL DEFAULT 0,
+    is_banned     INTEGER NOT NULL DEFAULT 0,
+    fetched_at    INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE TABLE danbooru_artist_url (
+    id            INTEGER NOT NULL PRIMARY KEY,
+    artist_id     INTEGER NOT NULL REFERENCES danbooru_artist(id) ON DELETE CASCADE,
+    url           TEXT NOT NULL,
+    platform      TEXT NOT NULL,
+    account_key   TEXT NOT NULL,
+    is_active     INTEGER NOT NULL DEFAULT 1
+) WITHOUT ROWID;
+
+CREATE INDEX danbooru_artist_url_artist ON danbooru_artist_url(artist_id);
+CREATE INDEX danbooru_artist_url_lookup
+    ON danbooru_artist_url(platform, account_key)
+    WHERE is_active = 1;
+
+-- Work ↔ Danbooru artist 的显式关系；这是组织/关联，不是标签。
+CREATE TABLE work_artist (
+    work_id       BLOB NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    artist_id     INTEGER NOT NULL REFERENCES danbooru_artist(id) ON DELETE CASCADE,
+    origin        TEXT NOT NULL,
+    confirmed     INTEGER NOT NULL DEFAULT 1,
+    created_at    INTEGER NOT NULL,
+    PRIMARY KEY (work_id, artist_id)
+) WITHOUT ROWID;
+
+CREATE INDEX work_artist_artist ON work_artist(artist_id);
+
+-- Canonical 标签断言的来源 provenance。
+-- manual/AI 断言没有 work_source origin；import 断言可有多条 work_source。
+CREATE TABLE tagging_origin (
+    target_kind     TEXT NOT NULL,
+    target_id       BLOB NOT NULL,
+    tag_id          BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+    source          TEXT NOT NULL,
+    work_source_id  BLOB NOT NULL REFERENCES work_source(id) ON DELETE CASCADE,
+    PRIMARY KEY (target_kind, target_id, tag_id, source, work_source_id)
+) WITHOUT ROWID;
+
+CREATE INDEX tagging_origin_work_source ON tagging_origin(work_source_id);
+CREATE INDEX tagging_origin_target ON tagging_origin(target_kind, target_id);

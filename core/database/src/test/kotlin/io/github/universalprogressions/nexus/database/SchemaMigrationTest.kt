@@ -4,6 +4,7 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Properties
@@ -124,5 +125,80 @@ class SchemaMigrationTest {
         val summary = db.works.summaries().single()
         assertEquals("T", summary.title)
         assertEquals("/a/b/.nexus.json", summary.sidecarPath)
+    }
+
+    @Test
+    fun `phase one schema has artist, provenance and tag identity fields`() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
+
+        val tables = driver.executeQuery(
+            null,
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+            { cursor ->
+                val names = mutableListOf<String>()
+                while (cursor.next().value) names += cursor.getString(0).orEmpty()
+                QueryResult.Value(names)
+            },
+            0,
+        ).value
+
+        for (table in listOf(
+            "danbooru_artist",
+            "danbooru_artist_url",
+            "work_artist",
+            "tagging_origin",
+        )) {
+            assertTrue("$table should exist", table in tables)
+        }
+
+        fun columns(table: String): List<String> = driver.executeQuery(
+            null,
+            "PRAGMA table_info($table)",
+            { cursor ->
+                val names = mutableListOf<String>()
+                while (cursor.next().value) names += cursor.getString(1).orEmpty()
+                QueryResult.Value(names)
+            },
+            0,
+        ).value
+
+        assertTrue("tag.danbooru_tag_id should exist", "danbooru_tag_id" in columns("tag"))
+        assertTrue("tag_alias.status should exist", "status" in columns("tag_alias"))
+        assertTrue("tag_alias.updated_at should exist", "updated_at" in columns("tag_alias"))
+    }
+
+    @Test
+    fun `only active tag aliases resolve`() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
+        val tagId = "00112233445566778899aabbccddeeff"
+
+        driver.execute(
+            null,
+            """
+            INSERT INTO tag(id, name, category, post_count, is_deprecated)
+            VALUES (X'$tagId', 'current_tag', 'general', 0, 0)
+            """.trimIndent(),
+            0,
+        )
+        driver.execute(
+            null,
+            """
+            INSERT INTO tag_alias(alias, tag_id, status)
+            VALUES ('active_old_name', X'$tagId', 'active')
+            """.trimIndent(),
+            0,
+        )
+        driver.execute(
+            null,
+            """
+            INSERT INTO tag_alias(alias, tag_id, status)
+            VALUES ('retired_old_name', X'$tagId', 'retired')
+            """.trimIndent(),
+            0,
+        )
+
+        val db = NexusDatabase(driver)
+        assertEquals("current_tag", db.tags.resolve("active_old_name")?.name)
+        assertNull(db.tags.resolve("retired_old_name"))
     }
 }
