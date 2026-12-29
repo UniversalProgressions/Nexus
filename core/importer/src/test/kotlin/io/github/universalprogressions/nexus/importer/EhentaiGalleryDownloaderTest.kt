@@ -124,6 +124,49 @@ class EhentaiGalleryDownloaderTest {
         assertEquals(0L, db.works.count())
     }
 
+    @Test
+    fun `retained staging resumes from completed pages after failure`() = runTest {
+        val db = newDb()
+        val hasher = Sha256Hasher()
+        val root = tmp.newFolder("Nexus")
+        val stage = File(root, ".nexus-staging/task-1")
+        val source = FakeSource(failOn = "/2.png")
+        val downloader = EhentaiGalleryDownloader(
+            EhentaiGalleryImporter(db, hasher, "test-device", "test-root"),
+            LibraryOrganizer(db, LibraryWriter(hasher)),
+            source,
+            root,
+        )
+        val gallery = gallery(
+            pages = listOf(
+                EhentaiPage(1, "tok1", "https://e-hentai.org/s/tok1/4438041-1"),
+                EhentaiPage(2, "tok2", "https://e-hentai.org/s/tok2/4438041-2"),
+            ),
+        )
+
+        val first = downloader.download(
+            gallery,
+            stagingDir = stage,
+            retainStagingOnFailure = true,
+        )
+        assertTrue(first is EhentaiDirectResult.Failure)
+        assertEquals(0L, db.works.count())
+        assertEquals("page-one", File(stage, "0001.png").readText())
+        assertEquals(1, source.downloads.size)
+
+        source.failOn = null
+        val second = downloader.download(
+            gallery,
+            stagingDir = stage,
+            retainStagingOnFailure = true,
+        )
+
+        assertTrue(second is EhentaiDirectResult.Success)
+        assertEquals(1L, db.works.count())
+        assertEquals(2, source.downloads.size)
+        assertTrue(!stage.exists())
+    }
+
     private fun newDb(): NexusDatabase {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
         driver.execute(null, "PRAGMA foreign_keys = ON", 0)
@@ -144,7 +187,9 @@ class EhentaiGalleryDownloaderTest {
         fetchedAt = 1234L,
     )
 
-    private class FakeSource(private val failOn: String? = null) : EhentaiImageSource {
+    private class FakeSource(var failOn: String? = null) : EhentaiImageSource {
+        val downloads = mutableListOf<String>()
+
         override suspend fun resolvePageImage(page: EhentaiPage): EhentaiPageImage =
             EhentaiPageImage(
                 pageIndex = page.index,
@@ -154,7 +199,9 @@ class EhentaiGalleryDownloaderTest {
             )
 
         override suspend fun downloadImage(url: String, destination: File) {
-            if (failOn != null && url.endsWith(failOn)) error("network down")
+            val failing = failOn
+            if (failing != null && url.endsWith(failing)) error("network down")
+            downloads += url
             destination.writeText(if (url.endsWith("/1.png")) "page-one" else "page-two")
         }
     }

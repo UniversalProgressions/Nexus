@@ -26,4 +26,18 @@ class TaskPayloadsTest {
         )
         assertNull(TaskPayloads.favoriteId(task))
     }
+
+    @Test
+    fun `direct download tasks carry url and their own staging key`() {
+        val nhentai = TaskPayloads.nhentaiDirectTask(" https://nhentai.net/g/1 ", now = 2L)
+        assertEquals(TaskKind.NhentaiDirect, nhentai.kind)
+        assertEquals("nhentai:https://nhentai.net/g/1", nhentai.dedupeKey)
+        assertEquals("https://nhentai.net/g/1", TaskPayloads.url(nhentai))
+        assertEquals(nhentai.id, nhentai.stagingKey)
+
+        val ehentai = TaskPayloads.ehentaiDirectTask("https://e-hentai.org/g/2/token/", now = 3L)
+        assertEquals(TaskKind.EhentaiDirect, ehentai.kind)
+        assertEquals("e-hentai:https://e-hentai.org/g/2/token/", ehentai.dedupeKey)
+        assertEquals(ehentai.id, ehentai.stagingKey)
+    }
 }

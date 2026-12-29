@@ -119,6 +119,57 @@ class NhentaiDirectDownloaderTest {
         assertEquals(0L, db.works.count())
     }
 
+    @Test
+    fun `retained staging resumes from completed pages after failure`() = runTest {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
+        driver.execute(null, "PRAGMA foreign_keys = ON", 0)
+        val db = NexusDatabase(driver)
+        val hasher = Sha256Hasher()
+        val root = tmp.newFolder("Nexus")
+        val stage = File(root, ".nexus-staging/task-1")
+        var failPage2 = true
+        val fetched = mutableListOf<String>()
+        val fetcher = NhentaiPageFetcher { url, destination ->
+            fetched += url
+            if (failPage2 && url.endsWith("/2.jpg")) error("network down")
+            destination.writeText(if (url.endsWith("/1.jpg")) "page-one" else "page-two")
+        }
+        val downloader = NhentaiDirectDownloader(
+            GalleryImporter(db, hasher, "test-device", "test-root"),
+            LibraryOrganizer(db, LibraryWriter(hasher)),
+            fetcher,
+            root,
+        )
+        val gallery = gallery(
+            pages = listOf(
+                page(number = 1, path = "1.jpg"),
+                page(number = 2, path = "2.jpg"),
+            ),
+        )
+
+        val first = downloader.download(
+            gallery,
+            stagingDir = stage,
+            retainStagingOnFailure = true,
+        )
+        assertTrue(first is NhentaiDirectResult.Failure)
+        assertEquals(0L, db.works.count())
+        assertEquals("page-one", File(stage, "0001.jpg").readText())
+        assertEquals(2, fetched.size)
+
+        failPage2 = false
+        val second = downloader.download(
+            gallery,
+            stagingDir = stage,
+            retainStagingOnFailure = true,
+        )
+
+        assertTrue(second is NhentaiDirectResult.Success)
+        assertEquals(1L, db.works.count())
+        assertEquals(3, fetched.size)
+        assertTrue(!stage.exists())
+    }
+
     private fun gallery(pages: List<NhentaiPage>) = NhentaiGallery(
         galleryId = 691431,
         mediaId = "987654",

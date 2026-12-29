@@ -363,9 +363,8 @@ fun NexusAppRoot(
         is Route.NhentaiDirect -> screenState.SaveableStateProvider(current.encode()) {
             val directVm: NhentaiDirectViewModel = viewModel {
                 NhentaiDirectViewModel(
-                    importer = AppGraph.importer(context),
-                    organizer = AppGraph.libraryOrganizer(context),
-                    root = AppGraph.libraryRoot(context),
+                    context = context,
+                    client = AppGraph.nhentaiClient(),
                 )
             }
             LaunchedEffect(current.presetUrl) {
@@ -385,14 +384,7 @@ fun NexusAppRoot(
         Route.EhentaiDirect -> screenState.SaveableStateProvider(current.encode()) {
             val ehentaiVm: EhentaiDirectViewModel = viewModel {
                 EhentaiDirectViewModel(
-                    importer = io.github.universalprogressions.nexus.importer.EhentaiGalleryImporter(
-                        database = AppGraph.database(context),
-                        hasher = io.github.universalprogressions.nexus.hashing.Sha256Hasher(),
-                        deviceId = AppGraph.DEVICE_ID,
-                        rootId = AppGraph.ROOT_ID,
-                    ),
-                    organizer = AppGraph.libraryOrganizer(context),
-                    root = AppGraph.libraryRoot(context),
+                    context = context,
                     client = AppGraph.ehentaiClient(),
                 )
             }

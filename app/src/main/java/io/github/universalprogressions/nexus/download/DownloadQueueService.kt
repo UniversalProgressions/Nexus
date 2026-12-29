@@ -18,6 +18,7 @@ import io.github.universalprogressions.nexus.AppGraph
 import io.github.universalprogressions.nexus.MainActivity
 import io.github.universalprogressions.nexus.R
 import io.github.universalprogressions.nexus.account.DanbooruAccountStore
+import io.github.universalprogressions.nexus.account.EhentaiAccountStore
 import io.github.universalprogressions.nexus.favorites.FavoriteSyncQueueStore
 import io.github.universalprogressions.nexus.queue.DownloadQueue
 import io.github.universalprogressions.nexus.queue.DownloadQueueStore
@@ -51,6 +52,8 @@ class DownloadQueueService : Service() {
     private lateinit var store: DownloadQueueStore
     private lateinit var storeFile: File
     private lateinit var favoriteExecutor: FavoriteSyncTaskExecutor
+    private lateinit var nhentaiExecutor: NhentaiDirectTaskExecutor
+    private lateinit var ehentaiExecutor: EhentaiDirectTaskExecutor
     private var queue = DownloadQueue()
     private var worker: Job? = null
     private var destroyed = false
@@ -61,11 +64,14 @@ class DownloadQueueService : Service() {
         super.onCreate()
         // 收藏同步等执行器在进程被杀后重新启动时也需要凭据缓存。
         DanbooruAccountStore.initialize(applicationContext)
+        EhentaiAccountStore.initialize(applicationContext)
         storeFile = File(filesDir, QUEUE_FILE)
         store = DownloadQueueStore(storeFile)
         queue = loadInitialQueue()
         migrateLegacyFavoriteQueue()
         favoriteExecutor = FavoriteSyncTaskExecutor(applicationContext)
+        nhentaiExecutor = NhentaiDirectTaskExecutor(applicationContext)
+        ehentaiExecutor = EhentaiDirectTaskExecutor(applicationContext)
         DownloadQueueBus.publish(queue)
         ensureChannel()
     }
@@ -234,6 +240,14 @@ class DownloadQueueService : Service() {
                     handler.post { applyProgress(task.id, progress) }
                 }
 
+                TaskKind.NhentaiDirect -> nhentaiExecutor.execute(task) { progress ->
+                    handler.post { applyProgress(task.id, progress) }
+                }
+
+                TaskKind.EhentaiDirect -> ehentaiExecutor.execute(task) { progress ->
+                    handler.post { applyProgress(task.id, progress) }
+                }
+
                 else -> TaskExecutionOutcome.Failed(
                     "这个任务类型还没有接入统一队列（${task.kind.name}）",
                 )
@@ -267,12 +281,26 @@ class DownloadQueueService : Service() {
 
     private fun settleAfterWorker() {
         if (destroyed) return
+        cleanupCancelledStaging()
         val next = queue.nextRunnable()
         if (!queue.paused && next != null) {
             startWorker()
             return
         }
         if (queue.tasks.none { it.status == TaskStatus.Running }) stopIfIdle()
+    }
+
+    /** 只有用户明确取消的任务才清理 staging；失败/暂停保留现场。 */
+    private fun cleanupCancelledStaging() {
+        val stagingRoot = File(AppGraph.libraryRoot(this), ".nexus-staging").canonicalFile
+        queue.tasks
+            .filter { it.status == TaskStatus.Cancelled && !it.stagingKey.isNullOrBlank() }
+            .forEach { task ->
+                val dir = File(stagingRoot, task.stagingKey!!).canonicalFile
+                if (dir.parentFile == stagingRoot) {
+                    runCatching { dir.deleteRecursively() }
+                }
+            }
     }
 
     private fun stopIfIdle() {
@@ -424,6 +452,22 @@ class DownloadQueueService : Service() {
             now: Long = System.currentTimeMillis(),
         ) {
             enqueue(context, TaskPayloads.favoriteTask(favoriteId, now))
+        }
+
+        fun enqueueNhentaiDirect(
+            context: Context,
+            url: String,
+            now: Long = System.currentTimeMillis(),
+        ) {
+            enqueue(context, TaskPayloads.nhentaiDirectTask(url, now))
+        }
+
+        fun enqueueEhentaiDirect(
+            context: Context,
+            url: String,
+            now: Long = System.currentTimeMillis(),
+        ) {
+            enqueue(context, TaskPayloads.ehentaiDirectTask(url, now))
         }
 
         fun pauseTask(context: Context, taskId: String) = send(context, ACTION_PAUSE_TASK, taskId)

@@ -60,6 +60,8 @@ class EhentaiGalleryDownloader(
         gallery: EhentaiGallery,
         onProgress: (downloaded: Int, total: Int) -> Unit = { _, _ -> },
         onStage: (String) -> Unit = {},
+        stagingDir: File? = null,
+        retainStagingOnFailure: Boolean = false,
     ): EhentaiDirectResult = withContext(Dispatchers.IO) {
         val pages = gallery.pages.sortedBy { it.index }
         if (pages.isEmpty()) {
@@ -74,8 +76,8 @@ class EhentaiGalleryDownloader(
                 "无法创建临时目录 ${stagingRoot.absolutePath}",
             )
         }
-        val stage = File(stagingRoot, "ehentai-${gallery.gid}-${newStageId()}")
-        if (!stage.mkdirs()) {
+        val stage = stagingDir ?: File(stagingRoot, "ehentai-${gallery.gid}-${newStageId()}")
+        if (!stage.exists() && !stage.mkdirs()) {
             return@withContext EhentaiDirectResult.Failure(
                 EhentaiDirectFailure.Io,
                 "无法创建临时目录 ${stage.absolutePath}",
@@ -86,6 +88,21 @@ class EhentaiGalleryDownloader(
         try {
             val files = ArrayList<File>(pages.size)
             for ((index, page) in pages.withIndex()) {
+                val destination = File(
+                    stage,
+                    String.format(Locale.ROOT, "%04d.%s", index + 1, "jpg"),
+                )
+                // 续用 staging：已完成的页面不再解析/下载。扩展名以第一次成功时
+                // 的实际后缀为准（下面找不到时按页面信息重新解析）。
+                val existing = stage.listFiles()?.firstOrNull {
+                    it.isFile && !it.name.endsWith(".part") &&
+                        it.name.startsWith(String.format(Locale.ROOT, "%04d.", index + 1))
+                }
+                if (existing != null && existing.length() > 0L) {
+                    files += existing
+                    onProgress(index + 1, pages.size)
+                    continue
+                }
                 val image = try {
                     source.resolvePageImage(page)
                 } catch (e: CancellationException) {
@@ -96,12 +113,10 @@ class EhentaiGalleryDownloader(
                         "第 ${page.index} 页解析失败：${e.message ?: e.javaClass.simpleName}",
                     )
                 }
-                val destination = File(
-                    stage,
-                    String.format(Locale.ROOT, "%04d.%s", index + 1, extensionOf(image.url)),
-                )
+                val actualDestination = File(stage, "${destination.nameWithoutExtension}.${extensionOf(image.url)}")
+                val part = File(stage, "${actualDestination.name}.part")
                 try {
-                    source.downloadImage(image.url, destination)
+                    source.downloadImage(image.url, part)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -110,13 +125,20 @@ class EhentaiGalleryDownloader(
                         "第 ${page.index} 页下载失败：${e.message ?: e.javaClass.simpleName}",
                     )
                 }
-                if (!destination.isFile || destination.length() == 0L) {
+                if (!part.isFile || part.length() == 0L) {
                     return@withContext EhentaiDirectResult.Failure(
                         EhentaiDirectFailure.Download,
                         "第 ${page.index} 页没有下载到内容",
                     )
                 }
-                files += destination
+                if (!part.renameTo(actualDestination)) {
+                    runCatching { part.delete() }
+                    return@withContext EhentaiDirectResult.Failure(
+                        EhentaiDirectFailure.Io,
+                        "无法完成第 ${page.index} 页的落盘",
+                    )
+                }
+                files += actualDestination
                 onProgress(index + 1, pages.size)
             }
 
@@ -194,7 +216,10 @@ class EhentaiGalleryDownloader(
             }
         } finally {
             // 未成功导入时删掉 staging；已经建 Work 后的整理失败保留现场。
-            if (workId == null) runCatching { stage.deleteRecursively() }
+            // 统一队列失败/暂停保留 staging，取消/成功后由调用方清理。
+            if (!retainStagingOnFailure && workId == null) {
+                runCatching { stage.deleteRecursively() }
+            }
         }
     }
 

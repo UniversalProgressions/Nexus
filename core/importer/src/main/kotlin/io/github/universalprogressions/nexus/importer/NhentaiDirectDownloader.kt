@@ -62,6 +62,8 @@ class NhentaiDirectDownloader(
         gallery: NhentaiGallery,
         onProgress: (downloaded: Int, total: Int) -> Unit = { _, _ -> },
         onStage: (String) -> Unit = {},
+        stagingDir: File? = null,
+        retainStagingOnFailure: Boolean = false,
     ): NhentaiDirectResult = withContext(Dispatchers.IO) {
         val pages = gallery.pages.sortedBy { it.number }
         if (pages.isEmpty()) {
@@ -76,8 +78,8 @@ class NhentaiDirectDownloader(
                 "无法创建临时目录 ${stagingRoot.absolutePath}",
             )
         }
-        val stage = File(stagingRoot, "nhentai-${gallery.galleryId}-${newStageId()}")
-        if (!stage.mkdirs()) {
+        val stage = stagingDir ?: File(stagingRoot, "nhentai-${gallery.galleryId}-${newStageId()}")
+        if (!stage.exists() && !stage.mkdirs()) {
             return@withContext NhentaiDirectResult.Failure(
                 NhentaiDirectFailure.Io,
                 "无法创建临时目录 ${stage.absolutePath}",
@@ -91,8 +93,14 @@ class NhentaiDirectDownloader(
                     stage,
                     String.format(Locale.ROOT, "%04d.%s", index + 1, extensionOf(page.url)),
                 )
+                // 失败/暂停后继续任务时，已完成页面直接复用。
+                if (destination.isFile && destination.length() > 0L) {
+                    onProgress(index + 1, pages.size)
+                    continue
+                }
+                val part = File(stage, "${destination.name}.part")
                 try {
-                    fetcher.fetch(page.url, destination)
+                    fetcher.fetch(page.url, part)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -101,10 +109,17 @@ class NhentaiDirectDownloader(
                         "第 ${index + 1} 页下载失败：${e.message ?: e.javaClass.simpleName}",
                     )
                 }
-                if (!destination.isFile || destination.length() == 0L) {
+                if (!part.isFile || part.length() == 0L) {
                     return@withContext NhentaiDirectResult.Failure(
                         NhentaiDirectFailure.Download,
                         "第 ${index + 1} 页没有下载到内容",
+                    )
+                }
+                if (!part.renameTo(destination)) {
+                    runCatching { part.delete() }
+                    return@withContext NhentaiDirectResult.Failure(
+                        NhentaiDirectFailure.Io,
+                        "无法完成第 ${index + 1} 页的落盘",
                     )
                 }
                 onProgress(index + 1, pages.size)
@@ -193,7 +208,9 @@ class NhentaiDirectDownloader(
             }
         } finally {
             // 只有还没开始导入时才删除 staging；导入后失败保留现场用于重试排查。
-            if (imported == null) {
+            // 统一队列要求失败/暂停保留 staging；retainStagingOnFailure=true 时
+            // 由调用方在“确认取消”或成功后清理。
+            if (!retainStagingOnFailure && imported == null) {
                 runCatching { stage.deleteRecursively() }
             }
         }

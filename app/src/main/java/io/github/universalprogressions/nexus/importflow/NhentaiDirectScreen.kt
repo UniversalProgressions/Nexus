@@ -118,7 +118,7 @@ fun NhentaiDirectScreen(
                         Text("${result.pages} 页已保存到：")
                         Text(result.target.workDir.absolutePath)
                     } else if (state.error == null) {
-                        Text("本次没有完成")
+                        Text(state.progressLabel ?: "已加入下载队列")
                     }
                     Button(onClick = onFinished, modifier = Modifier.fillMaxWidth()) {
                         Text("回库列表")

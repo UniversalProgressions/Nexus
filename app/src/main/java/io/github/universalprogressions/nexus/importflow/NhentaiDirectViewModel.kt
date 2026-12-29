@@ -1,12 +1,10 @@
 package io.github.universalprogressions.nexus.importflow
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import io.github.universalprogressions.nexus.importer.GalleryImporter
-import io.github.universalprogressions.nexus.importer.NhentaiDirectDownloader
-import io.github.universalprogressions.nexus.importer.NhentaiDirectFailure
 import io.github.universalprogressions.nexus.importer.NhentaiDirectResult
-import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
+import io.github.universalprogressions.nexus.download.DownloadQueueService
 import io.github.universalprogressions.nexus.nhentai.NhentaiClient
 import io.github.universalprogressions.nexus.nhentai.NhentaiException
 import io.github.universalprogressions.nexus.nhentai.NhentaiGallery
@@ -18,7 +16,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
-import java.io.File
 
 enum class NhentaiDirectStep {
     EnterUrl,
@@ -44,20 +41,11 @@ data class NhentaiDirectUiState(
  * [NhentaiDirectDownloader] 里，可独立单测。
  */
 class NhentaiDirectViewModel(
-    private val importer: GalleryImporter,
-    private val organizer: LibraryOrganizer,
-    private val root: File,
+    private val context: Context,
     private val client: NhentaiClient = NhentaiClient(OkHttpClient()),
 ) : ViewModel() {
     private val _state = MutableStateFlow(NhentaiDirectUiState())
     val state: StateFlow<NhentaiDirectUiState> = _state.asStateFlow()
-
-    private val downloader = NhentaiDirectDownloader(
-        importer = importer,
-        organizer = organizer,
-        fetcher = NhentaiClientPageFetcher(client),
-        root = root,
-    )
 
     fun onUrlChanged(text: String) {
         _state.update { it.copy(urlInput = text, error = null) }
@@ -121,54 +109,17 @@ class NhentaiDirectViewModel(
             _state.update { it.copy(error = "需要「所有文件访问」权限才能把下载写入 Nexus 库。") }
             return
         }
-        viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    step = NhentaiDirectStep.Downloading,
-                    error = null,
-                    progressLabel = "准备下载…",
-                    result = null,
-                )
-            }
-            val result = downloader.download(
-                gallery = gallery,
-                onProgress = { done, total ->
-                    _state.update { state ->
-                        if (state.step != NhentaiDirectStep.Downloading) state
-                        else state.copy(progressLabel = "正在下载 $done/$total 页…")
-                    }
-                },
-                onStage = { label ->
-                    _state.update { state ->
-                        if (state.step != NhentaiDirectStep.Downloading) state
-                        else state.copy(progressLabel = label)
-                    }
-                },
+        DownloadQueueService.enqueueNhentaiDirect(
+            context.applicationContext,
+            gallery.canonicalUrl,
+        )
+        _state.update {
+            it.copy(
+                step = NhentaiDirectStep.Done,
+                error = null,
+                progressLabel = "已加入下载队列，可在通知栏查看进度。",
+                result = null,
             )
-            when (result) {
-                is NhentaiDirectResult.Success -> _state.update {
-                    it.copy(
-                        step = NhentaiDirectStep.Done,
-                        progressLabel = null,
-                        result = result,
-                        error = null,
-                    )
-                }
-
-                is NhentaiDirectResult.Failure -> {
-                    val retrySafe = result.stage == NhentaiDirectFailure.NoPages ||
-                        result.stage == NhentaiDirectFailure.Download ||
-                        result.stage == NhentaiDirectFailure.Io
-                    _state.update {
-                        it.copy(
-                            step = if (retrySafe) NhentaiDirectStep.Confirm else NhentaiDirectStep.Done,
-                            progressLabel = null,
-                            result = null,
-                            error = result.message,
-                        )
-                    }
-                }
-            }
         }
     }
 
