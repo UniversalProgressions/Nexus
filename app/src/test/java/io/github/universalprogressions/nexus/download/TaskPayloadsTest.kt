@@ -55,4 +55,26 @@ class TaskPayloadsTest {
         assertEquals(TreeScope.WholeTree, TaskPayloads.danbooruScope(task))
         assertNull(task.stagingKey)
     }
+
+    @Test
+    fun `pixiv tasks canonicalize URL and carry force flag with own staging key`() {
+        val task = TaskPayloads.pixivTask(
+            " https://www.pixiv.net/en/artworks/115093123?utm_source=x ",
+            forceFullCheck = true,
+            now = 6L,
+        )
+        assertEquals(TaskKind.PixivIllust, task.kind)
+        assertEquals("pixiv:https://www.pixiv.net/artworks/115093123", task.dedupeKey)
+        assertEquals("https://www.pixiv.net/artworks/115093123", TaskPayloads.url(task))
+        assertEquals(task.id, task.stagingKey)
+        assertEquals(true, TaskPayloads.pixivForceFullCheck(task))
+
+        val normal = TaskPayloads.pixivTask(
+            "https://www.pixiv.net/i/115093123",
+            now = 7L,
+        )
+        assertEquals(task.dedupeKey, normal.dedupeKey)
+        assertEquals(false, TaskPayloads.pixivForceFullCheck(normal))
+        assertEquals("https://www.pixiv.net/artworks/115093123", TaskPayloads.url(normal))
+    }
 }

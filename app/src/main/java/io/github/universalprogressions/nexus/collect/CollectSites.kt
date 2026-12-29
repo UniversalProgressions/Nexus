@@ -51,5 +51,13 @@ object CollectSites {
             homeUrl = "https://nhentai.net",
             importable = true,
         ),
+        // 只支持单个 artwork；作品列表/收藏/搜索/小说仍只浏览，最终由 LinkAnalyzer 判定。
+        CollectSite(
+            id = "pixiv",
+            title = "Pixiv",
+            host = "www.pixiv.net",
+            homeUrl = "https://www.pixiv.net",
+            importable = true,
+        ),
     )
 }

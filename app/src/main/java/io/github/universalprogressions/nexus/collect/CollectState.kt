@@ -53,7 +53,7 @@ sealed interface CollectOffer {
         val url: String,
     ) : CollectOffer
 
-    /** nhentai gallery：交给 nhentai 直接下载页，不需要 Danbooru 的树范围选择。 */
+    /** 单站点直接下载（nhentai gallery / Pixiv 单作品），不需要 Danbooru 的树范围选择。 */
     data class DirectDownload(
         val site: String,
         val summary: String,
@@ -106,7 +106,7 @@ object CollectDecision {
     fun offer(pageUrl: String): CollectOffer =
         when (val analysis = LinkAnalyzer.analyze(pageUrl)) {
             is LinkAnalysis.Supported -> {
-                if (analysis.site == "nhentai") {
+                if (analysis.site == "nhentai" || analysis.site == "pixiv") {
                     return CollectOffer.DirectDownload(
                         site = analysis.site,
                         summary = analysis.summary,

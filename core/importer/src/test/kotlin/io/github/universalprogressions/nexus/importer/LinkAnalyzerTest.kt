@@ -78,12 +78,35 @@ class LinkAnalyzerTest {
     // ------------------------------------------------------------ pixiv
 
     @Test
-    fun `pixiv is recognized but not supported`() {
+    fun `pixiv artwork is supported and has its illust id`() {
         val result = LinkAnalyzer.analyze("https://www.pixiv.net/artworks/12345678")
 
-        assertTrue(result is LinkAnalysis.RecognizedButUnavailable)
-        assertEquals("pixiv", (result as LinkAnalysis.RecognizedButUnavailable).site)
-        assertTrue(result.reason.contains("暂未支持"))
+        assertTrue("应该是 Supported，实际 $result", result is LinkAnalysis.Supported)
+        result as LinkAnalysis.Supported
+        assertEquals("pixiv", result.site)
+        assertEquals("12345678", result.targetId)
+        assertTrue(result.summary.contains("12345678"))
+    }
+
+    @Test
+    fun `pixiv language path and legacy URL are supported`() {
+        val localized = LinkAnalyzer.analyze("https://www.pixiv.net/en/artworks/12345678")
+        assertEquals("12345678", (localized as LinkAnalysis.Supported).targetId)
+        val legacy = LinkAnalyzer.analyze(
+            "https://www.pixiv.net/member_illust.php?mode=medium&illust_id=12345678",
+        )
+        assertEquals("12345678", (legacy as LinkAnalysis.Supported).targetId)
+    }
+
+    @Test
+    fun `pixiv user page and novel are recognized but unavailable`() {
+        val user = LinkAnalyzer.analyze("https://www.pixiv.net/users/5995704")
+        assertTrue(user is LinkAnalysis.RecognizedButUnavailable)
+        assertEquals("pixiv", (user as LinkAnalysis.RecognizedButUnavailable).site)
+        assertTrue(user.reason.contains("/artworks/"))
+
+        val novel = LinkAnalyzer.analyze("https://www.pixiv.net/novel/show.php?id=123")
+        assertTrue(novel is LinkAnalysis.RecognizedButUnavailable)
     }
 
     // ------------------------------------------------------------ 其他

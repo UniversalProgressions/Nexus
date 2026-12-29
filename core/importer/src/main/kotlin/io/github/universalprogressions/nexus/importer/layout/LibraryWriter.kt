@@ -44,6 +44,8 @@ class LibraryWriter(
      * @param files 待托管的文件（来自用户原始位置）。
      * @param sidecar sidecar 内容。它的 `files` 由本类**写入时补齐**，调用方不必填。
      * @param deleteSource 写成功后是否删源。默认 true（copy-first 的语义）。
+     * @param baseFiles 已存在于目标目录、需要原样保留在 sidecar 里的成员（按页序）。
+     *   用于向已托管 gallery 追加新内容时，避免新写入把旧成员从 sidecar 里丢掉。
      */
     data class Request(
         val target: LibraryPath,
@@ -51,6 +53,7 @@ class LibraryWriter(
         val sidecar: GallerySidecarV3,
         val deleteSource: Boolean = true,
         val onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        val baseFiles: List<GallerySidecarV3.FileRef> = emptyList(),
     )
 
     /**
@@ -162,7 +165,7 @@ class LibraryWriter(
         val sidecar = request.sidecar.copy(
             // v3 只保留 name + sha256；数组顺序就是页序，必须沿用请求顺序，
             // 不能按 written/reused 分组拼接（复用旧文件的页会被排到后面）。
-            files = ordered.filterNotNull().map { f ->
+            files = request.baseFiles + ordered.filterNotNull().map { f ->
                 GallerySidecarV3.FileRef(name = f.name, sha256 = f.sha256)
             },
         )

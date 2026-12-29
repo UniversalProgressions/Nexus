@@ -84,11 +84,18 @@ class LibraryOrganizer(
         //
         // 这里按文件名自然排序，与 importer.md §2.5 一致：
         // `2.jpg` < `10.jpg` < `100.jpg`。
-        val files: List<File> = database.works.members(workId)
+        val memberFiles: List<File> = database.works.members(workId)
             .mapNotNull { it.path }
             .map(::File)
             .filter { it.isFile }
-            .sortedWith(NATURAL_ORDER)
+        // Pixiv 的 `{illustId}_p{n}` 文件名第一段数字都是 illustId；通用自然排序会
+        // 退化成字符串序（p10 在 p2 前）。这类 Work 的页序由 DB position /
+        // sidecar 数组顺序表达，整理时必须原样保留。
+        val files: List<File> = if (style.preserveMemberOrder) {
+            memberFiles
+        } else {
+            memberFiles.sortedWith(NATURAL_ORDER)
+        }
 
         if (files.isEmpty()) {
             return@withContext Result.Failed(Reason.NoMembers)
@@ -312,13 +319,21 @@ class LibraryOrganizer(
          * 唯一需要改名的场景是 Danbooru pool（`0001_{post_id}_{原名}`，§4.4.1）。
          */
         val renaming: ((File, Int) -> String)? = null,
+        /**
+         * true 表示按 DB 的成员 position 顺序写入，不再用文件名自然排序。
+         * Pixiv 多页文件名共享 illustId 前缀，必须用显式页序。
+         */
+        val preserveMemberOrder: Boolean = false,
     ) {
         fun renamedFor(source: File, index: Int): String =
             renaming?.invoke(source, index) ?: source.name
 
         fun toPath(root: File, multiFile: Boolean, galleryWorkId: String): LibraryPath {
             // e-hentai / nhentai（旧数据源 id 仍为 nhentai）共用来源中立的 gallery 目录。
-            if (site == LibraryPath.SITE_NHENTAI || site == LibraryPath.SITE_EHENTAI) {
+            if (site == LibraryPath.SITE_NHENTAI ||
+                site == LibraryPath.SITE_EHENTAI ||
+                site == LibraryPath.SITE_PIXIV
+            ) {
                 return LibraryPath.Gallery(root, galleryWorkId)
             }
 

@@ -6,6 +6,7 @@ import io.github.universalprogressions.nexus.gallerydl.DanbooruPostRef
 import io.github.universalprogressions.nexus.gallerydl.DanbooruSearchRef
 import io.github.universalprogressions.nexus.gallerydl.DanbooruUrl
 import io.github.universalprogressions.nexus.nhentai.NhentaiUrl
+import io.github.universalprogressions.nexus.pixiv.PixivUrl
 
 /**
  * 判断一个链接能否用 Nexus 处理。
@@ -23,7 +24,7 @@ import io.github.universalprogressions.nexus.nhentai.NhentaiUrl
  * |---|---|
  * | **danbooru** | ✅ 完整可用：拉整棵关系树 + 下载 + 入库 |
  * | **nhentai** | ✅ 可直接下载 gallery 并入库（也可本地文件夹 + 元数据导入） |
- * | **pixiv** | ❌ 没有客户端 |
+ * | **pixiv** | ✅ 单 artwork 可入统一队列（Collected 来自 WebView Cookie） |
  *
  * > nhentai 已有直接下载（第 3 步），因此可以给真正的下载入口。
  */
@@ -109,14 +110,22 @@ object LinkAnalyzer {
         )
     }
 
-    private fun analyzePixiv(raw: String, host: String): LinkAnalysis =
-        LinkAnalysis.RecognizedButUnavailable(
+    private fun analyzePixiv(raw: String, host: String): LinkAnalysis {
+        val ref = PixivUrl.parse(raw) ?: return LinkAnalysis.RecognizedButUnavailable(
             raw = raw,
             host = host,
             site = "pixiv",
-            reason = "Pixiv 暂未支持（还没有实现 Pixiv 客户端）。",
+            reason = "Pixiv 这里只支持单个作品页 /artworks/{id}；作品列表、小说、用户页暂不支持。",
             hint = null,
         )
+        return LinkAnalysis.Supported(
+            raw = raw,
+            host = host,
+            site = "pixiv",
+            targetId = ref.illustId.toString(),
+            summary = "Pixiv 作品 ${ref.illustId}",
+        )
+    }
 
     // ------------------------------------------------------------ helper
 

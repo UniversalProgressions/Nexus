@@ -42,6 +42,8 @@ import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectViewModel
+import io.github.universalprogressions.nexus.importflow.PixivDirectScreen
+import io.github.universalprogressions.nexus.importflow.PixivDirectViewModel
 import io.github.universalprogressions.nexus.importflow.SourceAttachService
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectViewModel
@@ -52,6 +54,7 @@ import io.github.universalprogressions.nexus.library.SeriesDetailScreen
 import io.github.universalprogressions.nexus.library.ViewerNavigation
 import io.github.universalprogressions.nexus.library.WorkDetailScreen
 import io.github.universalprogressions.nexus.library.toMetadataUi
+import io.github.universalprogressions.nexus.pixiv.PixivUrl
 import io.github.universalprogressions.nexus.metadata.TagSyncService
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.selfcheck.AndroidSelfCheckDriver
@@ -328,6 +331,7 @@ fun NexusAppRoot(
             onDanbooruImport = { stack = stack.push(Route.DanbooruImport()) },
             onNhentaiDirect = { stack = stack.push(Route.NhentaiDirect()) },
             onEhentaiDirect = { stack = stack.push(Route.EhentaiDirect) },
+            onPixivDirect = { stack = stack.push(Route.PixivDirect()) },
             bottomBar = bottomBar,
         ) }
 
@@ -392,6 +396,24 @@ fun NexusAppRoot(
             )
         }
 
+        is Route.PixivDirect -> screenState.SaveableStateProvider(current.encode()) {
+            val pixivVm: PixivDirectViewModel = viewModel {
+                PixivDirectViewModel(context)
+            }
+            LaunchedEffect(current.presetUrl) {
+                if (current.presetUrl.isNotBlank()) pixivVm.presetUrl(current.presetUrl)
+            }
+            PixivDirectScreen(
+                vm = pixivVm,
+                onBack = { stack.pop()?.let { stack = it } },
+                onFinished = {
+                    libraryVm.reload()
+                    stack = stack.resetToRoot()
+                },
+                bottomBar = bottomBar,
+            )
+        }
+
         is Route.DanbooruImport -> screenState.SaveableStateProvider(current.encode()) {
             // VM 在顶层共享（见上），这里只负责按路由把链接灌进去。
             //
@@ -433,7 +455,11 @@ fun NexusAppRoot(
                 stack = stack.push(Route.DanbooruImport(url))
             },
             onOpenDirectDownload = { url ->
-                stack = stack.push(Route.NhentaiDirect(url))
+                if (PixivUrl.parse(url) != null) {
+                    stack = stack.push(Route.PixivDirect(url))
+                } else {
+                    stack = stack.push(Route.NhentaiDirect(url))
+                }
             },
             queuedCount = importQueue.count { it.isActive },
             bottomBar = bottomBar,

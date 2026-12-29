@@ -37,6 +37,7 @@ fun ImportHomeScreen(
     onDanbooruImport: () -> Unit,
     onNhentaiDirect: () -> Unit,
     onEhentaiDirect: () -> Unit,
+    onPixivDirect: () -> Unit,
     /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
 ) {
@@ -81,6 +82,14 @@ fun ImportHomeScreen(
                 // 主路径已经变成「在采集页看到就点导入」，这里只是查看和兜底。
                 footnote = "在「采集」里点「导入」之后，任务会出现在这里。",
                 onClick = onDanbooruImport,
+            )
+
+            ImportOptionCard(
+                title = "Pixiv 单作品下载 / 检查更新",
+                detail = "粘贴 /artworks/{id} 链接，下载全部 original 页面并保存到 Nexus/gallery；" +
+                    "已有作品按锚点检查更新，只追加新内容。",
+                footnote = "需要先验证过「所有文件访问」权限；需要登录时在采集页登录 Pixiv。",
+                onClick = onPixivDirect,
             )
         }
     }

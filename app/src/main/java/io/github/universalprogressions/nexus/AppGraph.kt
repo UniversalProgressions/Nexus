@@ -30,6 +30,7 @@ import io.github.universalprogressions.nexus.library.WorkRefresher
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import io.github.universalprogressions.nexus.storage.DoctorChecker
 import okhttp3.OkHttpClient
+import io.github.universalprogressions.nexus.pixiv.PixivClient
 import java.io.File
 
 /**
@@ -309,6 +310,16 @@ object AppGraph {
     )
 
     fun nhentaiClient(): NhentaiClient = NhentaiClient(httpClient = SharedHttpClient.instance)
+
+    /**
+     * Pixiv 网页 Ajax 客户端。Cookie 由执行器从 WebView 当场读取后传入，
+     * 这里只注入请求头，不持久化；cookieProvider 每次请求调用。
+     */
+    fun pixivClient(cookieProvider: () -> String?): PixivClient =
+        PixivClient(
+            httpClient = SharedHttpClient.instance,
+            cookieProvider = cookieProvider,
+        )
 
     /** 登录页测试凭据用：候选凭据只对这个临时 client 生效，验证通过后才保存。 */
     fun danbooruClientForCredentials(login: String, apiKey: String): DanbooruClient =

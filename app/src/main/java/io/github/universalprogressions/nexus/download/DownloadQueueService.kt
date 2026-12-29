@@ -57,6 +57,7 @@ class DownloadQueueService : Service() {
     private lateinit var nhentaiExecutor: NhentaiDirectTaskExecutor
     private lateinit var ehentaiExecutor: EhentaiDirectTaskExecutor
     private lateinit var danbooruImportExecutor: DanbooruImportTaskExecutor
+    private lateinit var pixivExecutor: PixivIllustTaskExecutor
     private var queue = DownloadQueue()
     private var worker: Job? = null
     private var destroyed = false
@@ -77,6 +78,7 @@ class DownloadQueueService : Service() {
         nhentaiExecutor = NhentaiDirectTaskExecutor(applicationContext)
         ehentaiExecutor = EhentaiDirectTaskExecutor(applicationContext)
         danbooruImportExecutor = DanbooruImportTaskExecutor(applicationContext)
+        pixivExecutor = PixivIllustTaskExecutor(applicationContext)
         DownloadQueueBus.publish(queue)
         ensureChannel()
     }
@@ -311,6 +313,10 @@ class DownloadQueueService : Service() {
                 }
 
                 TaskKind.DanbooruImport -> danbooruImportExecutor.execute(task) { progress ->
+                    handler.post { applyProgress(task.id, progress) }
+                }
+
+                TaskKind.PixivIllust -> pixivExecutor.execute(task) { progress ->
                     handler.post { applyProgress(task.id, progress) }
                 }
 
@@ -551,6 +557,19 @@ class DownloadQueueService : Service() {
             now: Long = System.currentTimeMillis(),
         ) {
             enqueue(context, TaskPayloads.ehentaiDirectTask(url, now))
+        }
+
+        /**
+         * 单个 Pixiv illust 入队。本地已有该作品时执行器会走“检查更新”路径；
+         * forceFullCheck 仅对已有 Work 生效。
+         */
+        fun enqueuePixiv(
+            context: Context,
+            url: String,
+            forceFullCheck: Boolean = false,
+            now: Long = System.currentTimeMillis(),
+        ) {
+            enqueue(context, TaskPayloads.pixivTask(url, forceFullCheck, now))
         }
 
         fun pauseTask(context: Context, taskId: String) = send(context, ACTION_PAUSE_TASK, taskId)

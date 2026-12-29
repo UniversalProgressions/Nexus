@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**Phase 3 已完成，Phase 4 进行中**（2026-12-29）。
+> 状态：**Phase 4 已完成，Phase 5 待开始**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -523,29 +523,39 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 
 ### Phase 4 — Pixiv 单帖下载、入库与更新
 
-实施进展（2026-12-29）：
+2026-12-29 实施结果：
 
-- 新增 `core:pixiv`：URL 解析（`/artworks`、语言前缀路径、`/i/`、旧式
-  `member_illust.php`，拒绝小说/用户页）、网页 Ajax 客户端
-  `/ajax/illust/{id}` 与 `/ajax/illust/{id}/pages`；
-- 规范化 payload（`pixiv.illust.v1`，不含 tags），保留描述 HTML 和派生纯文本、
-  作者 userId/userName/userAccount、create/upload/reupload 日期、pageCount、
-xRestrict、aiType 和统计；
-- `/pages` 数组保持页序，只接受每页 `urls.original`；缺失 original、ugoira、
-  R18 页列表 404 都返回明确失败；
-- 页级下载器：串行、每页最多自动重试 3 次、先 `.part` 后落盘、无 byte-range、
-  复用 staging 已完成页，失败删除失败的 `.part` 并保留已完成页；
-- 尚未实现入库器/更新锚点、统一队列接入、WebView Cookie 采集和 UI。
+- `core:pixiv`：URL 解析（`/artworks`、语言前缀、`/i/`、旧式 `member_illust.php`，
+  拒绝小说/用户页/ugoira）、网页 Ajax 客户端、`/pages` 原数组页序、只接受
+  `urls.original`、规范化 `pixiv.illust.v1` payload（不含 tags）、每页最多自动重试
+  3 次、`.part` 原子落盘、跳过已完成 staging 页；
+- `PixivGalleryImporter`：一个 illust 对应一个内部 UUID Work；同一 Work 按 SHA-256
+  只保留不同内容，多页按 `/pages` 顺序写 `work_asset.position`；写
+  `work_source`/`pixiv.illust.v1` metadata、来源原始标签、canonical 映射和
+  `tagging_origin`；已有 Work 只追加新哈希，不删除旧成员；
+- 入库/整理：gallery 两级 UUID 桶 + v3 sidecar；`LibraryOrganizer` 对 Pixiv 保留
+  DB 页序，不再按共享 illustId 前缀的文件名重排（107 页测试覆盖）；
+- 更新：`PixivUpdatePolicy` 解析 `upload_date`/`reupload_date`/`page_count` 锚点，
+  未变化只刷新 metadata 与 sidecar；变化/缺失/强制核对时下载全部当前页并按哈希
+  只追加新内容，不把 `page_count` 与本地文件数比较；
+- `LibraryWriter`/`GalleryWorkCommitter`：追加新成员时保留旧 sidecar files[]，
+  重写完整 v3 sidecar，只把新成员 location 迁为 Managed，旧文件不删；
+- 统一队列：`TaskKind.PixivIllust` payload、`PixivIllustTaskExecutor`、
+  `DownloadQueueService` 执行分支；从 WebView `CookieManager` 当场读 Cookie 注入
+  请求头，不落盘；失败/暂停保留 staging，取消由队列清理；已存在的 Work 自动走
+  检查更新，payload 的 `force_full_check` 提供强制完整核对；
+- 标签：执行器用 `TagSyncService.mapSourceTag("pixiv", raw)` 解析唯一/多候选/无匹配，
+  写入 importer；作者关联按 §2.2 保留“重新匹配 + 确认”流程，随 Phase 5 的 UI 接入；
+- 采集页：`LinkAnalyzer` 支持 Pixiv 单作品、拒绝小说/用户页并给出说明；
+  `CollectSites`、`CollectOffer.DirectDownload`、`PixivDirectScreen` 和导入首页入口
+  已接入；支持查看队列状态、暂停/继续/取消/重试和强制完整核对；
+- 自动化验证：URL/Ajax/ugoira/R18 失败、重复页折叠、失败不建 Work 且重试续用、
+  metadata-only、锚点变化追加、替换页保留旧图并加后缀、强制核对、107 页顺序、
+  标签 provenance、队列 payload、采集决策与站点表测试全部通过；
+- 真机：debug APK 覆盖安装保留数据，设备数据库从 v8 迁移到 v9（integrity ok，
+  4795 works / 5099 assets / source_tag_mapping 表存在）；本次受设备锁屏 PIN 限制，
+  未执行 Pixiv 真机下载 UI 烟测，公开/R-18 真机下载留待解锁后复验。
 
-- 新增 `core:pixiv`：URL 解析、网页 Ajax 客户端、`/pages` 页序、original URL、
-  Referer、WebView Cookie、规范化 payload 和原始标签；
-- 接入统一队列：all-or-nothing 下载、staging 续用、重试 3 次、失败不建 Work、
-  成功后才写 sidecar/DB；
-- 接入采集页的 Pixiv 入口和 WebView；不加用户作品列表/收藏/搜索/小说/ugoira；
-- 实现唯一内容集合、内部 UUID、两层 gallery、sidecar v3 和更新检查：
-  `uploadDate`/`reuploadDate`/`pageCount` 快锚点，变化/不确定时全量下载哈希比较，
-  支持强制完整核对；
-- 用 Phase 3 的服务做 Pixiv userId → 作者关联和标签 canonical 映射；
 - **完成门槛**：公开与 R-18（登录后）作品可下载；107 页作品能完成；单页失败保留
   staging 且无 Work；重试不会重复；插入/替换图片后能补新图；重复页面折叠后不因
   `page_count` 反复判定更新；ugoira/小说明确拒绝。
@@ -611,3 +621,10 @@ xRestrict、aiType 和统计；
 - 2026-12-29：Phase 4 开始：真实 Pixiv 网页 Ajax 核对 detail/pages 字段，
   `core:pixiv` 完成 URL 解析、Cookie/Referer 请求、规范化 payload、original 校验、
   页序、ugoira/小说拒绝与每页重试 3 次/staging 复用的下载器测试。
+- 2026-12-29：Phase 4 完成：Pixiv importer（唯一内容/来源标签/provenance）、
+  all-or-nothing 下载器、锚点更新策略（metadata-only/全量 SHA-256/强制核对）、
+  `GalleryWorkCommitter` 追加与 sidecar v3、统一队列执行器（WebView Cookie +
+  `TagSyncService` 标签映射）、采集页 DirectDownload 与 PixivDirectScreen、
+  导入首页入口全部接入；107 页顺序测试发现并修复共享 illustId 前缀被通用自然排序
+  重排的问题（Pixiv 整理改为保留 DB position/sidecar 顺序）。全量测试与 APK 构建
+  通过；设备 v8→v9 迁移 integrity ok，真机 Pixiv 下载 UI 烟测因设备锁屏 PIN 未执行。

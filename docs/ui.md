@@ -303,11 +303,12 @@ onWindowFocusChanged(true)    ← 第一个「确定拿到焦点」的时刻，�
 |---|---|
 | **danbooru** | ✅ `Supported` → 显示「打开应用」 |
 | **nhentai** | ✅ `Supported` → 直接跳 nhentai 直下载页并预填 gallery URL（2026-12-28） |
-| **pixiv** | ⚠ `RecognizedButUnavailable` —— 没有客户端 |
+| **pixiv** | ✅ 单 artwork `Supported` → `CollectOffer.DirectDownload` → Pixiv 下载/检查更新页；小说、用户页等仍 `RecognizedButUnavailable` |
 | 其他 | ✗ `Unrecognized` —— 显示主机名与原因 |
 
 > nhentai 已支持 gallery 直接下载（第 3 步）；采集页用专用 `CollectOffer.DirectDownload`
-> 进入 nhentai 直下载页，不误用 Danbooru 的整帖/整树导入菜单。
+> 进入 nhentai 直下载页，不误用 Danbooru 的整帖/整树导入菜单。Pixiv 单作品同样使用
+> `DirectDownload`，进入 `PixivDirectScreen`（下载/检查更新/强制完整核对）。
 > 这条由 `LinkAnalyzerTest`/`CollectDecisionTest`/`CollectSitesTest` 钉住。
 
 判断逻辑在 `LinkAnalyzer`（`core:importer`），与 UI 无关、可单测。

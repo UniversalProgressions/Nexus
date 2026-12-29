@@ -22,6 +22,7 @@ class CollectSitesTest {
     private val probes = mapOf(
         "danbooru" to "https://danbooru.donmai.us/posts/1",
         "nhentai" to "https://nhentai.net/g/1",
+        "pixiv" to "https://www.pixiv.net/artworks/1",
     )
 
     @Test

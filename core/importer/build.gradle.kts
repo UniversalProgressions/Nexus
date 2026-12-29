@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":core:nhentai"))
     implementation(project(":core:ehentai"))
     implementation(project(":core:gallerydl"))
+    implementation(project(":core:pixiv"))
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)

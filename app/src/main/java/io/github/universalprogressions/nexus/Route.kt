@@ -62,6 +62,9 @@ sealed interface Route {
     /** e-hentai / exhentai 页面直链下载：gallery HTML → 每页 #img → staging → gallery。 */
     data object EhentaiDirect : Route
 
+    /** Pixiv 单作品：下载或检查更新（presetUrl 来自采集页当前作品地址）。 */
+    data class PixivDirect(val presetUrl: String = "") : Route
+
     /**
      * 导入首页：先选「本地文件夹登记」还是「Danbooru 链接导入」。
      *
@@ -135,6 +138,8 @@ sealed interface Route {
         is NhentaiDirect ->
             if (presetUrl.isBlank()) "nhentai-download" else "nhentai-download:$presetUrl"
         EhentaiDirect -> "ehentai-download"
+        is PixivDirect ->
+            if (presetUrl.isBlank()) "pixiv-download" else "pixiv-download:$presetUrl"
         ImportHome -> "import-home"
         Favorites -> "favorites"
         is FavoriteEdit -> when {
@@ -177,6 +182,9 @@ sealed interface Route {
             text.startsWith("nhentai-download:") ->
                 NhentaiDirect(text.removePrefix("nhentai-download:"))
             text == "ehentai-download" -> EhentaiDirect
+            text == "pixiv-download" -> PixivDirect()
+            text.startsWith("pixiv-download:") ->
+                PixivDirect(text.removePrefix("pixiv-download:"))
             text == "import-home" -> ImportHome
             text == "favorites" -> Favorites
             text == "favorite-edit" -> FavoriteEdit(null)

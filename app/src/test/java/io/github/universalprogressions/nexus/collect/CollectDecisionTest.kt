@@ -39,8 +39,18 @@ class CollectDecisionTest {
     }
 
     @Test
-    fun `pixiv 只给说明`() {
+    fun `pixiv artwork 给出直下载入口`() {
         val offer = CollectDecision.offer("https://www.pixiv.net/artworks/12345678")
+        assertTrue("应该是 DirectDownload，实际 $offer", offer is CollectOffer.DirectDownload)
+        offer as CollectOffer.DirectDownload
+        assertEquals("pixiv", offer.site)
+        assertEquals("https://www.pixiv.net/artworks/12345678", offer.url)
+        assertTrue(offer.summary.contains("12345678"))
+    }
+
+    @Test
+    fun `pixiv 用户页只给说明`() {
+        val offer = CollectDecision.offer("https://www.pixiv.net/users/5995704")
         assertTrue(offer is CollectOffer.NoticeOnly)
     }
 
