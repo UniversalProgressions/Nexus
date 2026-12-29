@@ -2,6 +2,10 @@
 
 > 状态：v1 · 2026-10-31 · 实测数据 + 导入策略
 > 相关：[tagging.md](tagging.md) · [search.md](search.md) · [data-model.md](data-model.md)
+>
+> **2026-12-29 后续：** 新设计计划增加在线标签/Wiki `other_names` 映射、Danbooru
+> tag id、alias 状态和后台词表更新；见 [artist-supplement.md](artist-supplement.md)。
+> 本页仍描述当前随 APK 预编译的静态词表。
 
 ## 1. 数据来源
 

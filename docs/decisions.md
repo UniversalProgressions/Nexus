@@ -304,6 +304,10 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
 - 补充事实：**Danbooru pool 是平的，不存在「父 pool」**；pool 的成员与顺序均由 `/pools/{id}.json` 的 `post_ids` 给出，`/posts.json?tags=ordpool:{id}` 也保证顺序。
 - 状态：已定（2026-11-01）
 
+> **2026-12-29 更新：** 对 managed 多来源 Work，页序现在由
+> `work_asset.position` 和 sidecar `files[]` 数组顺序决定；文件名的“顺序唯一依据”
+> 不再适用。文件名原样保留的规则继续有效。见 ADR-AND-039。
+
 ## ADR-AND-030 Danbooru 按 hash 离散存放，不用目录表达关系
 
 - 决定：
@@ -408,6 +412,10 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
     实现前必须先定新布局（见规格 §5）。
 - 状态：已定（2026-12-06），待实现
 
+> **2026-12-29 更新：** Pixiv 已纳入首期实现范围（见 ADR-AND-039）；
+> “暂不实现”不再成立。网页端点、用户登录态、必须带 Referer、不用 App API、
+> ugoira 暂不支持等结论继续有效；布局改为共享 gallery 的两层 UUID 分桶。
+
 ## ADR-AND-034 库页面：Danbooru 关系树是虚拟系列卡片
 
 - 决定：
@@ -504,3 +512,46 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
 - 代价：数据库与导入/扫描/恢复/删除/搜索/UI 均受影响；必须一次迁移（新 `.sqm`），
   其中 asset 索引重建、可能拆分的旧 asset、目录搬迁需要 dry-run 与回退。
 - 状态：**设计定稿，未实现**（2026-12-28；施工前备份提交）
+
+> **2026-12-29 更新：** 本文的一层 gallery 路径和部分源模型会由
+> ADR-AND-039 / [artist-supplement.md](spec/artist-supplement.md) 的后续设计修订
+> （两层 UUID 分桶、来源 schema 统一、sidecar v3、数据库重设）。
+> 当前已实现的一层布局仍按本文工作，迁移尚未开始。
+
+## ADR-AND-039 Danbooru 作者中心的 Pixiv 补充采集与新库模型
+
+- 决定：
+  - 定位改为以 **Danbooru 作者**为中心，Pixiv 等外部来源的作品作为本地补充，服务后续
+    AI 训练；Pixiv 首期只做单个 artwork，WebView 登录 + 网页 Ajax + 用户 Cookie，
+    不用 App API，用户列表/收藏/搜索/小说/ugoira 首期不做；
+  - 新增 Danbooru artist 实体、平台 URL（含 Pixiv userId）和 `work_artist`；
+    已下载 Pixiv 作品可按 `userId` 反查 `artist_urls` 重新匹配作者，不重新下载；
+    作者资料同步只取资料，不扫描作品；
+  - 一个 Pixiv illust 一个 Work，多页为成员；共享 gallery 改为
+    `/Nexus/gallery/<uuid[0:2]>/<uuid[2:4]>/<uuid>/`，内部 UUID 写入 sidecar；
+  - 同一 Work 只保留不同内容哈希的图片；`page_count` 是来源当前页数，和本地图片数
+    分开；不存在旧历史/版本模型，更新只补充新哈希，旧图保留；
+  - 手动检查更新，使用 Pixiv `uploadDate`/`reuploadDate`/`pageCount` 作为图片内容
+    锚点，变化或不确定时再下载全部页面按 SHA-256 比较；提供强制完整核对；
+  - 统一来源模型：每个来源 payload 带 `payload_schema`，共享 source 外层，来源标签
+    只放在来源级统一 `tags[]`；sidecar v3 精简为 `name + sha256` 文件、来源 metadata、
+    artists、user_tags；`file_source_site`（实际字节来源）和 `sources[].site`
+    （metadata 来源）都保留；
+  - 用户接受**破坏性数据库更新**：新版本可删除旧 DB 重建；删掉 `external_ref`、
+    collection、ownership、旧 source 字段、forgotten 状态等冗余；**保留 MD5**
+    （Danbooru 下载前去重的必要缓存），重做 `work_source_tag`，补作者/来源映射表；
+  - 各来源下载任务统一到一个队列/前台服务（先不做多作品并发，保留现有通知，
+    支持暂停/继续/取消/杀进程恢复，失败保留 staging/已完成页）；
+  - 标签映射直接来自 Danbooru Wiki `other_names`，支持标签改名/别名/合并的在线
+    更新；未映射原始标签保留但不进训练 caption；
+  - 训练数据方向：只用 Danbooru canonical 标签，排除未映射原始标签、标题和描述；
+    只过滤 AI 生成作品，R-18/低分辨率/缺标签允许；保留图片可进入训练集；导出按
+    内容哈希去重且 Danbooru 优先，导出格式留待以后。
+- 理由：作者补充和训练数据需要作者、来源、文件身份、标签 provenance 分离；
+  Pixiv 文件名会随编辑复用，不能作为内容身份；用户接受破坏性升级，正好清除多轮
+  迭代遗留的双重来源和死表。
+- 代价：数据库、sidecar、导入/恢复/搜索/作者 UI、全部下载入口都要统一改造；
+  需要一次性把旧 DB 的用户数据（手工标签、内部 UUID 等）补进 sidecar 再重建。
+  多来源主来源/标签 provenance、作者页、队列细节、迁移恢复仍有未定项。
+- 状态：**设计定稿，未实现**（2026-12-29）。完整决策与待定清单见
+  [spec/artist-supplement.md](spec/artist-supplement.md)。

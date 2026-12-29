@@ -1,11 +1,17 @@
 # TODO / 待办
 
-> 更新：2026-12-28 · **这里只记录未完成、暂停或未排期的事项。**
+> 更新：2026-12-29 · **这里只记录未完成、暂停或未排期的事项。**
 > 已完成的功能、设计理由和验证记录见 [功能总览](features.md)、[规格目录](spec/README.md)；
 > 2026-12-21 之前的完整工作台记录已归档在
 > [todo-archive-2026-12-21.md](todo-archive-2026-12-21.md)。
 
 ## 当前待做
+
+- [ ] **Danbooru 作者中心与 Pixiv 补充采集（设计定稿，尚未实现）**
+  设计基线见 [spec/artist-supplement.md](spec/artist-supplement.md) 与
+  ADR-AND-039（2026-12-29）。覆盖单帖 Pixiv 下载、作者实体/匹配、Pixiv→Danbooru
+  标签映射、gallery 两层分桶、sidecar v3、破坏性数据库重建、统一下载队列和训练
+  数据方向。Pixiv 客户端、作者页、迁移都尚未写；实现前先读该规格。
 
 - [ ] **多来源画廊数据模型（e-hentai / nhentai）**
   设计已冻结（2026-12-28）：来源中立的 `/Nexus/gallery/<workId>/`、`work_source` 多来源

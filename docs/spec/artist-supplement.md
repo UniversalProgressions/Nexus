@@ -1,0 +1,315 @@
+# Danbooru 作者中心与 Pixiv 补充采集
+
+> 状态：**设计定稿，尚未实现**（2026-12-29）。
+> 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
+> 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
+
+本文修订以下旧约定（仅限本文覆盖的范围）：
+
+- ADR-AND-028 / `storage-layout.md` 的“managed 成员按文件名排序”：页序以
+  `work_asset.position` 和 sidecar `files[]` 的数组顺序为准，文件名只供人阅读；
+- ADR-AND-038 / `multi-source-gallery.md` 的一层 gallery 目录：改为按内部 Work UUID
+  两层分桶；
+- ADR-033 / `pixiv.md` 的“暂不实现”和旧 `pixiv/{user_id}/` 布局：Pixiv 进入首期范围，
+  使用共享 gallery；
+- `tag-vocabulary.md` 的纯静态词表更新模式：新增按需联网解析标签和别名；
+- 旧单来源 `work.source_*`、`external_ref` 等兼容结构：数据库重建时不再保留。
+
+## 0. 目标
+
+- 以 **Danbooru 作者**为中心组织本地库；
+- 把 Pixiv（后续可扩展 Fanbox、Patreon 等）的作品作为该作者的本地补充；
+- 为后续 AI 训练提供保留来源、作者、描述和标签的不同内容图片库；
+- 不把 Pixiv 作品伪装成 Danbooru post，也不自动把 Pixiv 作品与 Danbooru post 合并。
+
+## 1. 首期范围
+
+- 从 WebView 当前 URL 识别单个 Pixiv artwork，支持 `/artworks/{id}`；
+  用户自己登录、浏览，应用读取 WebView Cookie；
+- 走网页端点，不用 App API / OAuth；
+- 一个 illust = 一个 Work，多页图片作为成员；
+- 用户作品列表、收藏、搜索、小说、ugoira 首期不做；ugoira 和小说明确标为不支持；
+- 不自动扫描或批量下载某个 Pixiv 作者的全部作品；
+- 采集界面以 WebView 为主，不额外实现站点已有功能；
+- 不做 Pixiv 到 Danbooru post 的自动匹配，不跨来源自动合并 Work。
+
+## 2. 作者模型
+
+### 2.1 实体
+
+使用 Danbooru artist id 作为作者稳定身份，不使用显示名字做身份：
+
+```text
+danbooru_artist
+  id            Danbooru artist id
+  name
+  other_names
+  group_name
+  is_deleted / is_banned
+  fetched_at
+
+danbooru_artist_url
+  id
+  artist_id
+  url
+  platform
+  normalized account key
+  is_active
+
+work_artist
+  work_id
+  artist_id
+  origin        pixiv_user_id / danbooru_tag / manual
+  confirmed
+  created_at
+```
+
+- 作者与作品是多对多；一个组合账号可以关联多个作者，一个作者也可以有多个平台账号；
+- `group_name` 目前只作为资料展示，不假设它是另一条 Danbooru artist 记录；
+- `other_names`、Pixiv `userName`、`userAccount` 只能作为弱线索，自动关联优先使用
+  Danbooru `artist_urls` 中的 Pixiv 数字 `userId`；
+- 作者关联与标签无关：Pixiv 作品可以没有 Danbooru canonical 标签，也仍然可以归到作者；
+- 作者不会自动变成作品标签，也不自动写入 training caption。
+
+### 2.2 同步与手动重新匹配
+
+- “作者资料同步”只拉取 artist 记录、别名、group_name、社交 URL 和 active 状态；
+  不负责扫描或下载该作者的作品；
+- 首次把作者加入本地名单时拉取，之后可按需刷新；
+- 本地“关注作者”名单的建立入口、是否从现有保存的 artist 查询导入，仍待定；
+- 用户先在 Danbooru 网站补上/修改作者平台链接后，可以在库里选中 Pixiv 作品触发
+  “重新匹配作者”：
+  - 从作品来源元数据取 Pixiv `userId`；
+  - 直接查询 `artist_urls.json?search[url]=https://www.pixiv.net/users/{id}`；
+  - 有唯一候选时显示并确认，多个候选或无候选则让用户选择/保持未关联；
+  - 更新 `work_artist` 和 sidecar 的 `artists[]`，不重新下载图片；
+  - 可顺便把确认的作者加入本地关注名单；
+  - 不依赖旧的本地作者缓存。
+
+## 3. 元数据与标签
+
+### 3.1 保留的 Pixiv 字段
+
+使用网页 Ajax 的规范化结果，不保存完整原始响应：
+
+- `illustType`、标题；
+- 原始描述 HTML、展示用纯文本（纯文本可由 HTML 派生）；
+- 标签：原始名、来源提供的英文翻译（可选）；
+- 作者：Pixiv `userId`、`userName`、`userAccount`；
+- `createDate`、`uploadDate`、`reuploadDate`；
+- 宽高、当前 `pageCount`、`xRestrict`、`aiType`；
+- 收藏、浏览、评论、点赞数（存档性质，非当前功能必需）。
+
+`illustId` 不重复放进 payload，由 source identity 表达。标签不放 metadata payload，
+放在来源级统一标签列表中。
+
+### 3.2 Pixiv 标签到 Danbooru 标签
+
+- 映射直接来自 Danbooru Wiki 页面的 `other_names`，不是 `tags.json` 的
+  `tag_aliases`；
+- 请求
+  `/wiki_pages.json?search[other_names_match]={rawTag}&only=title,other_names,tag`；
+  只接受带有效 `tag` 结果的命中；
+- 唯一精确匹配时自动映射到该 Danbooru canonical 标签；
+- 多个匹配时不自动选择，保留原始标签或让用户选择；
+- 没有匹配时保留原始标签，不建立 canonical tag，不参与训练 caption；
+- 映射按原始标签缓存，记录抓取时间；旧映射可按新数据重算；
+- `description`、标题、未映射的原始标签都不参与训练 caption。
+
+### 3.3 标签改名、别名和合并
+
+- canonical 标签增加 Danbooru tag id 作为外部稳定身份；本地 tag id 在改名时保持不变；
+- 同一标签改名时：改 `tag.name`、保留原 id、旧名进入 `tag_alias`，不需要迁移
+  tagging；
+- 两个标签合并时：除 alias 外还要迁移 `tagging`、来源标签映射和别名目标，
+  处理主键/来源冲突；仅加 alias 不够；
+- `tag_alias` 需要保存 Danbooru alias 状态；本地是否保留已删除的历史别名待定；
+- 收藏查询字符串可以保持旧名，通过 Danbooru/本地 alias 解析；分类缓存需要刷新；
+- 标签词表更新、映射和 alias 是缓存还是需要持久化，仍待定；数据库重建后若在线
+  重新拉取，则应在恢复流程中明确说明。
+
+## 4. 下载、更新和去重
+
+### 4.1 下载
+
+- 元数据：`GET /ajax/illust/{id}`；页面列表：`GET /ajax/illust/{id}/pages`，
+  按数组顺序取每页 `urls.original`；
+- 图片只接受 original；任何一页没有 original 都失败，不回退到 master/medium；
+- 图片请求带 `Referer: https://www.pixiv.net/` 和合适 User-Agent；会话 Cookie
+  只在 WebView/需要登录的请求中使用，不写日志、DB 或 sidecar；
+- 全局下载任务队列和各来源执行器分离；原收藏同步、Danbooru 导入、nhentai/e-hentai
+  直下载、Pixiv 下载统一接入一个前台服务/任务队列；
+- 第一版不做多作品并发下载；之前的全局并发默认 2 不再作为当前目标；
+  单帖多页仍是同一个任务，页级并发在实现时再定；
+- 保留现有通知进度；支持暂停、继续、取消；App 被系统杀死后从持久化队列恢复，
+  被用户强制停止后至少下次启动可恢复；
+- 每页失败自动重试 3 次；仍失败时任务进入失败态，保留 staging 和已完成页面，
+  不创建 Work；手动重试从 staging 续用已完成页面；
+- 用户明确取消时才清理 staging；失败清理只允许删除未完成的 `.part`；
+- 不预先检查剩余磁盘空间；空间不足时任务停在失败态并保留已完成文件。
+
+### 4.2 作品内容与重复
+
+- Asset 身份是 `(file_source_site, sha256)`；同一 Work 的图片按不同哈希保存；
+- 一个 post 内内容完全相同的页面只保留一份；`page_count` 是来源当前页数，和本地
+  不同图片数量是两个字段，UI/导出必须区分；
+- 不引入历史版本模型：不保存旧时刻的标题、描述、标签、作者关系；
+- 更新只补充以前没出现过的图片哈希，不删除已保留的图片；
+- 源站删除、私密、作者删号或不可见时，本地文件保留；
+- 如果未来必须保留重复页面的出现次数，需要额外页面 occurrence 模型；当前设计不做；
+- 训练去重只按内容哈希；视觉近似但字节不同的图片由以后再处理的训练前检查负责。
+
+### 4.3 更新判断
+
+- 更新只由用户手动“检查更新”触发，不做自动轮询；
+- 拉取最新 metadata；标题、描述、标签等 metadata 每次都可以更新；
+- Pixiv 顶层没有 `updateDate`，`uploadDate` 被 Danbooru Pixiv extractor 和多个社区
+  工具当作图片内容最后修改时间；它随图片增删、替换、重排等变化，编辑描述不改变它；
+- 保存 `uploadDate`、`reuploadDate`（若存在）和 `pageCount`，用它们做**图片内容**
+  的快速锚点：
+  - 锚点未变化：只更新 metadata，不下载图片；
+  - 锚点变化、缺失或其他不确定性：下载当前全部页面，计算 SHA-256，与 Work 的
+    不同哈希集合比较；只补充新哈希，更新锚点；
+- 提供“强制完整核对”作为兜底，不把未文档化的 `uploadDate` 语义当作唯一保证；
+- 当前响应头没有 ETag / Last-Modified；`/ajax/illust/{id}/pages` 是核对页面内容的
+  必要请求；
+- 重复页面被折叠时，更新后用哈希集合判断，不使用 `page_count == 本地文件数`。
+
+## 5. 落盘与 sidecar
+
+### 5.1 布局
+
+```text
+/Nexus/gallery/<workId[0:2]>/<workId[2:4]>/<workId>/
+  .nexus.json
+  {illustId}_p0.jpg
+  {illustId}_p1.jpg
+  ...
+```
+
+- `workId` 是内部 Work UUID，不是 Pixiv illustId；
+- 现有 gallery 目录迁移到两层桶；nhentai/e-hentai 的现有 Works 也在迁移范围内；
+- 原 `/Nexus/pixiv/{user_id}/...` 方案废弃；
+- 图片保留原始文件名；更新后内容冲突时使用短哈希后缀；页序由 `work_asset.position`
+  和 sidecar 数组顺序决定，不由文件名决定；
+- 不使用历史目录；同一 Work 的所有不同图片都是普通成员；
+- Danbooru 的一图一 Work 和 SHA 分桶布局保持不变，不套用 gallery 的 Work sidecar；
+  数据库层仍统一使用 Work / WorkSource。
+
+### 5.2 共享 Work sidecar v3
+
+```jsonc
+{
+  "schema": 3,
+  "work": { "id": "内部WorkUUID", "title": "…", "kind": "sequence" },
+  "file_source_site": "pixiv",
+  "files": [
+    { "name": "115093123_p0.jpg", "sha256": "…" }
+  ],
+  "sources": [{
+    "site": "pixiv",
+    "source_kind": "illust",
+    "source_id": "115093123",
+    "url": "…",
+    "fetched_at": 0,
+    "metadata": { /* 来源规范化 payload，带 payload_schema */ },
+    "tags": [
+      { "raw_name": "狐耳", "raw_category": null, "translated_name": null }
+    ]
+  }],
+  "artists": [
+    { "artist_id": 148975, "origin": "pixiv_user_id" }
+  ],
+  "user_tags": [
+    { "name": "fox_ears", "category": "general" }
+  ]
+}
+```
+
+- 内部 `work.id` 写入 sidecar，数据库丢失后保持 Work 身份；
+- 顶层旧 `site/work_id/kind/url/fetched_at/artist/tags` 不再使用；来源身份都进
+  `sources[]`；
+- `files[]` 只保留文件名和 sha256；不再保存文件字节大小、`page`；保留 sha256 用于
+  完整性、内容身份和更新比较；
+- `file_source_site` 是实际文件字节来源，`sources[].site` 是 metadata 来源；一个 Work
+  可以有多个 metadata 来源，但当前约定其成员文件来自同一文件来源；
+- `sources[].tags[]` 是来源标签的唯一规范位置；metadata payload 不再另放一份 tags；
+  来源 tag 统一保留原始名、原始分类/namespace/type，能提供时保留来源翻译和来源 tag id；
+- `canonical` 映射结果不写入 sidecar，由原始标签和映射数据重算；
+- `artists[]` 只保留 artist_id 和关联来源，不复制可重新同步的别名/URL；
+- 用户手工标签也进 sidecar；否则数据库重建会丢失它们；
+- 所有来源 payload 要有自己的 `payload_schema` 版本号，共享层只当不透明 JSON。
+
+### 5.3 来源数据
+
+- 所有来源统一到“共同 source 外层 + 来源 payload + 来源标签”三层；
+- nhentai 的 `NhentaiSidecar`、e-hentai 的 `EhentaiGallery`、Pixiv 的
+  `pixiv.illust.v1` 都属于来源 payload；旧 payload 没有版本号或把 tags 内嵌在
+  payload 中，数据库重建时统一迁移；
+- Danbooru 保留现有 `DanbooruPostSidecar` 的特殊磁盘结构（父帖关系、md5、raw 等），
+  数据库中的 source 外层仍统一；其来源 payload 同样要有版本号；
+- 完整 raw Ajax 只保留在 Danbooru 现有 post sidecar 中；Pixiv 不保存完整 raw。
+
+## 6. 数据库重设计
+
+- 用户接受**破坏性数据库更新**：新版本可以删除旧 DB，从 sidecar/文件重新建立；
+  不为旧 schema 保留兼容列和维护多级迁移。
+- 数据库是查询缓存，文件和 sidecar 是权威；重建前必须先把当前 DB 中独有的数据
+  写入 sidecar（尤其手工标签和内部 Work UUID）。
+- 保留 MD5：`asset.md5` 和 Danbooru 的 `post.md5` 是 Danbooru 下载前避免重复的
+  必要缓存；查询必须按 `file_source_site` 限定。
+- 删除：`external_ref`、`collection`、`collection_member`、`work.ownership`、
+  `work.source_site/source_post`、`asset.forgotten_at`、位置表的 `size`、
+  `device_id`、`root_id`（当前只有单机、单库根）；`work_source_tag` 重做。
+- 保留为缓存/行为字段：`asset.byte_size`、`asset.media_kind`、`asset.indexed_at`、
+  `asset_location.mtime_sec/last_seen_run/is_primary/is_missing/kind`、tag 统计等。
+- 新表：Danbooru artist、artist URL、Work–artist 关联、来源标签映射缓存；
+  现有 tag 增加外部 tag id，alias 增加状态/更新时间。
+- `tagging` 仍用于作品/资产上的 canonical 标签断言，区分手工、导入和 AI；
+  标签具体来自哪条 `work_source` 的 provenance 仍需设计（见待定）。
+
+## 7. 下载队列
+
+- 当前实现中，收藏同步、Danbooru 导入、nhentai/e-hentai 直下载是分开的；
+  新设计统一到一个任务队列与一个前台服务，各来源只保留自己的解析/下载/入库执行器；
+- 收藏同步作为批量任务类型进入统一队列；Pixiv 不新增第四套队列；
+- 当前决定不做多个作品任务同时下载，也不新增“批量并发下载”入口；旧“全局并发默认 2”
+  不再作为当前目标；
+- 保留现有通知体验；暂停、继续、取消、失败、重试和任务恢复在统一队列里定义；
+- 标签同步、作者资料同步和手工打标不是下载任务，但会写同一个 Work；需要按 Work
+  串行化写 sidecar/DB，避免并发覆盖。
+
+## 8. 训练数据的已定方向（导出实现延后）
+
+- 训练标签只使用 Danbooru canonical 标签；Pixiv 原始标签必须先映射到 canonical
+  标签，未映射的原始标签不参与 caption；标题和描述不参与 caption；
+- 训练只排除 AI 生成作品；R-18、低分辨率、缺标签都允许进入；
+- 本地保留的历史图片可以进入训练集；
+- 导出时按内容哈希去重，Danbooru 内容优先，其他来源的图片其次；
+- 只有训练特定作者风格时按作者切分训练/验证集；
+- 导出格式、AI 生成判定字段来源、标签组织和训练前视觉近似重复检查以后再设计；
+- 视觉相同但压缩/尺寸不同的图片不靠哈希识别，留给训练前的专用检查。
+
+## 9. 仍未定
+
+- 多来源 Work 的主来源：标题、描述、封面等展示字段以哪条 source 为准，是否保存
+  `primary_source_id`；
+- canonical 标签的来源 provenance：`tagging` 如何记录来自哪个 `work_source`；
+- 本地关注作者名单的入口、作者页/筛选、已有 Danbooru 作品的作者回填；
+- 多 artist 标签、组合账号的处理；
+- 标签完整同步频率、已删除 alias 的保留策略、多候选映射的 UI、标签合并的完整事务；
+- 手工标签在 sidecar 中用名称还是稳定 tag id 表示，以及标签改名/合并时如何更新；
+- 数据库重建后 aliases、标签映射、作者资料是否允许完全重新联网获取；
+- 统一队列的优先级、页级并发、强制停止/系统杀进程的恢复细节、旧队列迁移；
+- 多个操作同时修改同一 Work 的串行化实现；
+- 训练导出全部细节，以及 AI 生成判定字段来源。
+
+## 10. 验证与实践记录
+
+- 2026-12-29：确认 Danbooru Wiki 的 `other_names` 可查询 Pixiv 日文标签到
+  Danbooru 标签的候选映射（如 `狐耳 → fox_ears`、`八重神子 → yae_miko`）；
+- 2026-12-29：确认 `artist_urls.json?search[url]=...` 可用 Pixiv 用户 URL 反查
+  Danbooru 作者；
+- 2026-12-29：确认 Pixiv 顶层没有 `updateDate`、响应头无 ETag/Last-Modified；
+  `uploadDate` 可作为图片内容修订锚点；
+- 以上均为设计依据，**尚未写 Pixiv 客户端或数据库迁移代码**。

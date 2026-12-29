@@ -11,6 +11,10 @@
 > `/Nexus/gallery/<workId>/`，Work 可有多条 `work_source`；Danbooru 仍用
 > `danbooru/<sha 分桶>/`。目标目录、schema、来源内去重与迁移见
 > [multi-source-gallery.md](multi-source-gallery.md)（ADR-AND-038）。
+> **2026-12-29 后续：** 计划中的作者补充采集会把 gallery 改为两层 UUID 分桶、
+> sidecar 升到 v3，并精简数据库；目标设计见 [artist-supplement.md](artist-supplement.md)
+> （ADR-AND-039）。当前实现仍是本节所述的一层布局；实际页序以已实现的
+> `work_asset.position` / sidecar 数组顺序为准，而不是本文部分旧段落的文件名排序。
 > 现有 6 个 nhentai Work 已从旧 `nhentai/<galleryId>/` 迁到新目录；本文下文关于
 > 旧 nhentai 路径、单 source 的记载仅作为历史/兼容说明，实际路径以上述说明为准。
 > 相关：[storage.md](../storage.md) · [core-storage.md](core-storage.md) · [importer.md](importer.md)

@@ -1,6 +1,6 @@
 # Android 设计与决策
 
-> 状态：2026-12-22 · **当前只做 Android（AOSP）**
+> 状态：2026-12-29 · **当前只做 Android（AOSP）**
 > 本文档是 Android 实现的设计基线，可独立带走；旧 Go 仓库只作行为参考，迁移完成后删除。
 > 先看：[当前功能总览](features.md) · [待办](todo.md)
 > 相关：[实施交接](handoff.md) · [需求清单（历史）](requirements.md) · [平台](platform.md) · [设备与硬件](device.md) · [桌面工具（旧草案）](desktop-tool.md) · [存储](storage.md) · [运行时](runtime.md) · [工程结构](structure.md) · [UI 与工具链](ui.md) · [决策](decisions.md) · [待定](open-questions.md)
@@ -28,6 +28,7 @@
 | URL 入口 | Share sheet / `ACTION_VIEW`；剪贴板兜底；**不做应用内 WebView** |
 | Danbooru 关系树 | 查看器左右按 **DFS 先序**切换；库页面**一棵树一张虚拟系列卡**；搜索用草稿+应用；支持添加时间/根 Post ID 排序（ADR-AND-031 / 034 / 035） |
 | 收藏 | 保存的是 Danbooru 查询；首次全量、之后 `updated_at` 增量、失败重试、只读全量核对；`favorites/<uuid>/{meta.json,note.md}`，详见 [spec/favorites.md](spec/favorites.md) |
+| 作者补充 / Pixiv | 以 Danbooru artist 为中心，Pixiv 作品作为独立 Work 补充；首期单帖、WebView 登录、网页 Ajax；作者实体、标签映射、数据库重设和统一下载队列一并改造。**设计定稿，未实现**（ADR-AND-039，详见 [spec/artist-supplement.md](spec/artist-supplement.md)） |
 | PC 查询/导出 | 手机只读 HTTP API（Ktor 3.3.x CIO + OpenAPI，仅 `127.0.0.1:8720`）；PC 经 `adb forward` 访问，不复制 catalog/SQLite；「存储」页实验开关；已实现 tags/suggest、library/query、asset content、thumbnail 等，详见 [phone-api.md](../../nexus-companion/docs/phone-api.md) |
 
 ## 文档
@@ -36,6 +37,7 @@
 |---|---|
 | [features.md](features.md) | **当前功能总览**：现在能做什么、入口、设计原则与未做事项 |
 | [spec/favorites.md](spec/favorites.md) | **收藏 / Danbooru 账号 / 增量同步 / 全量核对 / 收藏备份** 的设计与理由 |
+| [spec/artist-supplement.md](spec/artist-supplement.md) | **Danbooru 作者中心与 Pixiv 补充采集**的设计基线：作者、下载/更新、sidecar v3、数据库重建、标签和队列（未实现） |
 | [handoff.md](handoff.md) | 2026-10-31 的实施交接：早期 bootstrap、里程碑、测试策略（历史参考） |
 | [requirements.md](requirements.md) | ⚠️ **历史文档**：英文需求清单 + Wails 可行性评估（Wails 未采用）。其中 M2「WebView UI」、M7「本地 HTTP API」**已被 ADR-AND-019 / ADR-AND-003 推翻**，仅 M1、M3–M6、M8–M12 的验收项仍有参考价值 |
 | [platform.md](platform.md) | 平台范围、鸿蒙、桌面角色、F-Droid |
