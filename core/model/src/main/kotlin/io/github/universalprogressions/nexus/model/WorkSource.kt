@@ -17,3 +17,20 @@ data class WorkSourceRecord(
     val fetchedAt: Long? = null,
     val createdAt: Long = 0L,
 )
+
+/**
+ * 来源提供的一个原始标签。
+ *
+ * [rawName] 是来源自己的写法，不能与 canonical 标签名混用；[mappedTagId] 为空
+ * 表示当前还没有可信的 canonical 映射，这条原始记录仍必须保留。
+ * [translatedName]、[sourceTagId] 只在来源提供时保存。
+ */
+data class WorkSourceTag(
+    val id: Id,
+    val workSourceId: Id,
+    val rawName: String,
+    val rawCategory: String? = null,
+    val translatedName: String? = null,
+    val sourceTagId: String? = null,
+    val mappedTagId: Id? = null,
+)

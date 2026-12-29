@@ -59,6 +59,13 @@ class WorkSourceMetadataServiceTest {
         }.toSet())
         assertTrue(db.works.tags(workId).any { it.first == "testtag" })
         assertTrue(db.works.tags(workId).any { it.first == "someartist" })
+        assertEquals(
+            setOf(result.source.id),
+            db.taggings.originsFor(TagTargetKind.Work, workId)
+                .filter { it.source == TagSource.Import }
+                .map { it.workSourceId }
+                .toSet(),
+        )
 
         // attaching the same metadata again updates in place (no duplicate source/tag rows)
         val again = service.attach(

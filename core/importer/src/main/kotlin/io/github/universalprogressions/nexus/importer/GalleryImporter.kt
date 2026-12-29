@@ -13,6 +13,7 @@ import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.Tagging
+import io.github.universalprogressions.nexus.model.TaggingOrigin
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkAssetRole
 import io.github.universalprogressions.nexus.model.WorkLayout
@@ -216,6 +217,15 @@ class GalleryImporter(
                         tagId = entity.id,
                         rawName = tag.name,
                         rawCategory = tag.sourceType.ifBlank { tag.category },
+                    )
+                    database.taggings.addOrigin(
+                        TaggingOrigin(
+                            targetKind = TagTargetKind.Work,
+                            targetId = workId,
+                            tagId = entity.id,
+                            source = TagSource.Import,
+                            workSourceId = workSource.id,
+                        ),
                     )
                 }
             }

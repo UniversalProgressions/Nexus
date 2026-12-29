@@ -2,6 +2,7 @@ package io.github.universalprogressions.nexus.database
 
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
+import io.github.universalprogressions.nexus.model.TaggingOrigin
 
 /**
  * 旧 nhentai work 的 work_source_tag 一次性回填（ADR-AND-038 第 2 步）。
@@ -39,6 +40,15 @@ object WorkSourceTagBackfill {
                         tagId = tag.id,
                         rawName = tag.name,
                         rawCategory = tag.category.wireName,
+                    )
+                    database.taggings.addOrigin(
+                        TaggingOrigin(
+                            targetKind = TagTargetKind.Work,
+                            targetId = summary.id,
+                            tagId = tag.id,
+                            source = TagSource.Import,
+                            workSourceId = source.id,
+                        ),
                     )
                     tagCount++
                 }

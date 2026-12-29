@@ -22,11 +22,22 @@ SET url = ?, metadata_json = ?, fetched_at = ?
 WHERE id = ?;
 
 insertWorkSourceTag:
-INSERT OR REPLACE INTO work_source_tag(work_source_id, tag_id, raw_name, raw_category)
-VALUES (?, ?, ?, ?);
+INSERT INTO work_source_tag(
+    id, work_source_id, raw_name, raw_category, translated_name, source_tag_id, mapped_tag_id
+)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectWorkSourceTag:
+SELECT * FROM work_source_tag
+WHERE work_source_id = ? AND raw_name = ?
+LIMIT 1;
+
+updateWorkSourceTag:
+UPDATE work_source_tag
+SET raw_category = ?, translated_name = ?, source_tag_id = ?, mapped_tag_id = ?
+WHERE id = ?;
 
 selectWorkSourceTags:
-SELECT tag_id, raw_name, raw_category
-FROM work_source_tag
+SELECT * FROM work_source_tag
 WHERE work_source_id = ?
 ORDER BY raw_name;

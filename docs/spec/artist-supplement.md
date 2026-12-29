@@ -426,9 +426,9 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 
 实施分两段，先做增量基础、再做破坏性切换：
 
-- **1A（进行中，2026-12-29 已开始）**：追加新表/列、sidecar v3 的独立读写类与测试；
+- **1A（2026-12-29 已完成）**：追加新表/列、sidecar v3 的独立读写类与测试；
   当前运行时仍使用旧的 `work`/`tagging` 和 v2 sidecar，不能把新表当作运行状态；
-- **1B（未开始）**：一次性迁移旧数据、两层 gallery 搬迁、删除旧 schema 并重建 DB，
+- **1B（进行中，2026-12-29 已开始）**：一次性迁移旧数据、两层 gallery 搬迁、删除旧 schema 并重建 DB，
   然后才切换运行时读写。
 
 - 实现新的 SQLDelight schema：删冗余表/列，保留 MD5，加入 artist、tag 外部 id、
@@ -508,5 +508,8 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   alias 的解析行为已有测试。
 - 2026-12-29：Tag 模型/仓库支持 Danbooru tag id 查询与回写、alias 状态写入/更新；
   inactive alias 被保留但不参与自动解析。
-- 2026-12-29：随机词表库已重新生成到 schema v5；Phase 1B 的旧数据迁移、运行时切换
-  和破坏性 DB 重设尚未开始。Pixiv 客户端尚未开始。
+- 2026-12-29：随机词表库已随 schema 重新生成（当前 v6）；Phase 1B 的旧数据迁移、
+  运行时切换和破坏性 DB 重设尚未完成。Pixiv 客户端尚未开始。
+- 2026-12-29：`work_source_tag` 迁到 schema v6：独立 BLOB id、同一来源 raw_name
+  唯一、canonical 映射可空（删除 canonical tag 时只置空）、保留来源翻译和来源
+  tag id；旧数据映射不丢。导入和服务路径同时写入 `tagging_origin`。

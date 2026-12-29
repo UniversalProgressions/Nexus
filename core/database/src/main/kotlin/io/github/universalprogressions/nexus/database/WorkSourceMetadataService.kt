@@ -5,6 +5,7 @@ import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.Tagging
+import io.github.universalprogressions.nexus.model.TaggingOrigin
 import io.github.universalprogressions.nexus.model.WorkSourceRecord
 
 /**
@@ -33,6 +34,8 @@ class WorkSourceMetadataService(private val database: NexusDatabase) {
         val name: String,
         val category: String = "general",
         val rawCategory: String? = null,
+        val translatedName: String? = null,
+        val sourceTagId: String? = null,
     )
 
     sealed interface Result {
@@ -91,6 +94,8 @@ class WorkSourceMetadataService(private val database: NexusDatabase) {
                 tagId = entity.id,
                 rawName = tag.name,
                 rawCategory = tag.rawCategory ?: tag.category,
+                translatedName = tag.translatedName,
+                sourceTagId = tag.sourceTagId,
             )
             sourceTagsWritten++
             val inserted = database.taggings.upsert(
@@ -104,6 +109,15 @@ class WorkSourceMetadataService(private val database: NexusDatabase) {
                 ),
             )
             if (inserted) effectiveTagsAdded++
+            database.taggings.addOrigin(
+                TaggingOrigin(
+                    targetKind = TagTargetKind.Work,
+                    targetId = workId,
+                    tagId = entity.id,
+                    source = TagSource.Import,
+                    workSourceId = record.id,
+                ),
+            )
         }
 
         Result.Attached(

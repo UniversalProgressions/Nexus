@@ -5,6 +5,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Properties
@@ -200,5 +201,99 @@ class SchemaMigrationTest {
         val db = NexusDatabase(driver)
         assertEquals("current_tag", db.tags.resolve("active_old_name")?.name)
         assertNull(db.tags.resolve("retired_old_name"))
+    }
+
+    @Test
+    fun `work source tags migrate to independent rows with optional mapping`() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties())
+        driver.execute(null, "PRAGMA foreign_keys = ON", 0)
+        driver.execute(
+            null,
+            """
+            CREATE TABLE tag(
+                id BLOB NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL
+            )
+            """.trimIndent(),
+            0,
+        )
+        driver.execute(
+            null,
+            """
+            CREATE TABLE work_source(
+                id BLOB NOT NULL PRIMARY KEY
+            )
+            """.trimIndent(),
+            0,
+        )
+        driver.execute(
+            null,
+            """
+            CREATE TABLE work_source_tag(
+                work_source_id BLOB NOT NULL REFERENCES work_source(id) ON DELETE CASCADE,
+                tag_id BLOB NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+                raw_name TEXT NOT NULL,
+                raw_category TEXT,
+                PRIMARY KEY (work_source_id, tag_id)
+            )
+            """.trimIndent(),
+            0,
+        )
+
+        val sourceId = "00112233445566778899aabbccddeeff"
+        val tagId = "ffeeddccbbaa99887766554433221100"
+        driver.execute(null, "INSERT INTO tag VALUES (X'$tagId', 'fox_ears')", 0)
+        driver.execute(null, "INSERT INTO work_source VALUES (X'$sourceId')", 0)
+        driver.execute(
+            null,
+            """
+            INSERT INTO work_source_tag(work_source_id, tag_id, raw_name, raw_category)
+            VALUES (X'$sourceId', X'$tagId', '狐耳', 'tag')
+            """.trimIndent(),
+            0,
+        )
+
+        NexusDb.Schema.migrate(driver, 5, 6).value
+
+        driver.executeQuery(
+            null,
+            """
+            SELECT id, raw_name, raw_category, translated_name, source_tag_id, mapped_tag_id
+            FROM work_source_tag
+            """.trimIndent(),
+            { cursor ->
+                assertTrue(cursor.next().value)
+                assertNotNull(cursor.getBytes(0))
+                assertEquals("狐耳", cursor.getString(1))
+                assertEquals("tag", cursor.getString(2))
+                assertNull(cursor.getString(3))
+                assertNull(cursor.getString(4))
+                assertEquals(tagId, cursor.getBytes(5)?.joinToString("") { "%02x".format(it) })
+                QueryResult.Unit
+            },
+            0,
+        )
+
+        // 同一来源内 raw_name 唯一，但未映射标签可以合法存在。
+        driver.execute(
+            null,
+            """
+            INSERT INTO work_source_tag(
+                id, work_source_id, raw_name, mapped_tag_id
+            ) VALUES (randomblob(16), X'$sourceId', '未映射标签', NULL)
+            """.trimIndent(),
+            0,
+        )
+        driver.execute(null, "DELETE FROM tag WHERE id = X'$tagId'", 0)
+        driver.executeQuery(
+            null,
+            "SELECT mapped_tag_id FROM work_source_tag WHERE raw_name = '狐耳'",
+            { cursor ->
+                assertTrue(cursor.next().value)
+                assertNull(cursor.getBytes(0))
+                QueryResult.Unit
+            },
+            0,
+        )
     }
 }

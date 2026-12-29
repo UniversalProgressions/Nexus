@@ -13,6 +13,7 @@ import io.github.universalprogressions.nexus.model.WorkKind
 import io.github.universalprogressions.nexus.model.WorkLayout
 import io.github.universalprogressions.nexus.model.WorkSource
 import io.github.universalprogressions.nexus.model.WorkSourceRecord
+import io.github.universalprogressions.nexus.model.WorkSourceTag
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 
 /**
@@ -182,26 +183,58 @@ class WorkRepository(private val db: NexusDb) {
 
     fun addSourceTag(
         workSourceId: Id,
-        tagId: Id,
+        tagId: Id?,
         rawName: String,
         rawCategory: String?,
-    ) {
-        db.workSourceQueries.insertWorkSourceTag(
-            workSourceId.toBytes(),
-            tagId.toBytes(),
-            rawName,
-            rawCategory,
+        translatedName: String? = null,
+        sourceTagId: String? = null,
+    ): WorkSourceTag {
+        val existing = db.workSourceQueries
+            .selectWorkSourceTag(workSourceId.toBytes(), rawName)
+            .executeAsOneOrNull()
+        val id = existing?.id?.toId() ?: IdFactory.random()
+        if (existing == null) {
+            db.workSourceQueries.insertWorkSourceTag(
+                id.toBytes(),
+                workSourceId.toBytes(),
+                rawName,
+                rawCategory,
+                translatedName,
+                sourceTagId,
+                tagId?.toBytes(),
+            )
+        } else {
+            db.workSourceQueries.updateWorkSourceTag(
+                rawCategory,
+                translatedName,
+                sourceTagId,
+                tagId?.toBytes(),
+                id.toBytes(),
+            )
+        }
+        return WorkSourceTag(
+            id = id,
+            workSourceId = workSourceId,
+            rawName = rawName,
+            rawCategory = rawCategory,
+            translatedName = translatedName,
+            sourceTagId = sourceTagId,
+            mappedTagId = tagId,
         )
     }
 
-    fun sourceTags(workSourceId: Id): List<WorkSourceTagRef> =
+    fun sourceTags(workSourceId: Id): List<WorkSourceTag> =
         db.workSourceQueries.selectWorkSourceTags(workSourceId.toBytes())
             .executeAsList()
             .map { row ->
-                WorkSourceTagRef(
-                    tagId = row.tag_id.toId(),
+                WorkSourceTag(
+                    id = row.id.toId(),
+                    workSourceId = row.work_source_id.toId(),
                     rawName = row.raw_name,
                     rawCategory = row.raw_category,
+                    translatedName = row.translated_name,
+                    sourceTagId = row.source_tag_id,
+                    mappedTagId = row.mapped_tag_id?.toId(),
                 )
             }
 
@@ -553,13 +586,6 @@ data class WorkMember(
     val path: String?,
     /** 作品内显式页序（ADR-AND-038）；旧数据全 0，用自然文件名排序兜底。 */
     val position: Int = 0,
-)
-
-/** work_source_tag 的读模型（来源标签的原始值 + 映射后的 tag）。 */
-data class WorkSourceTagRef(
-    val tagId: Id,
-    val rawName: String,
-    val rawCategory: String?,
 )
 
 private fun defaultSourceKind(site: String): String =

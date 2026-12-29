@@ -1,0 +1,31 @@
+-- v5 → v6：来源标签改为独立的原始标签记录。
+--
+-- 旧表的 tag_id 是 NOT NULL，导致“尚未映射的原始标签”根本存不下来，也无法
+-- 保存来源翻译与来源 tag id。新表：
+-- - 主键是独立的 BLOB id；
+-- - 同一来源内 raw_name 唯一；
+-- - canonical 映射是可空的 mapped_tag_id，删除 tag 时只置空，不删原始记录。
+--
+-- 旧数据里 tag_id 就是当时唯一的映射结果，迁到 mapped_tag_id。
+
+CREATE TABLE work_source_tag_v6 (
+    id              BLOB    NOT NULL PRIMARY KEY,
+    work_source_id  BLOB    NOT NULL REFERENCES work_source(id) ON DELETE CASCADE,
+    raw_name        TEXT    NOT NULL,
+    raw_category    TEXT,
+    translated_name TEXT,
+    source_tag_id   TEXT,
+    mapped_tag_id   BLOB    REFERENCES tag(id) ON DELETE SET NULL,
+    UNIQUE (work_source_id, raw_name)
+) WITHOUT ROWID;
+
+INSERT INTO work_source_tag_v6(
+    id, work_source_id, raw_name, raw_category, mapped_tag_id
+)
+SELECT randomblob(16), work_source_id, raw_name, raw_category, tag_id
+FROM work_source_tag;
+
+DROP TABLE work_source_tag;
+ALTER TABLE work_source_tag_v6 RENAME TO work_source_tag;
+
+CREATE INDEX work_source_tag_mapped ON work_source_tag(mapped_tag_id);
