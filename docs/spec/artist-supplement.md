@@ -515,11 +515,13 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   tag id；旧数据映射不丢。导入和服务路径同时写入 `tagging_origin`。
 - 2026-12-29：实现纯函数 v2→v3 sidecar 转换器与基于旧 DB 的一次性导出服务；
   导出内部 Work UUID、来源标签、手工标签和 artist 关联，补算缺失 sha256，
-  并把旧来源 payload 的 `tags` 移出来源级、补 `payload_schema`。服务本身尚未接入
-  启动流程。
+  并把旧来源 payload 的 `tags` 移出来源级、补 `payload_schema`。
 - 2026-12-29：运行时切换第一阶段：gallery 写入、整理、下载与恢复改为 v3；恢复仍能
   直接读取旧 v2（无 DB 时生成新 UUID，有 DB 时复用来源对应 Work）；整理/下载写入的
   v3 组合来源标签、手工标签、来源标签和 artist 关系。`LibraryWriter` 修复了复用
   文件排在页尾的顺序问题。gallery 目录改为两级 UUID 桶，并增加一层目录迁移。
 - 2026-12-29：`work_artist` 不再依赖 `danbooru_artist` 资料缓存，数据库清空后可按
   sidecar 的 `artist_id + origin` 重建关系。
+- 2026-12-29：导出服务接入启动流程（目录迁移与来源标签回填之后、可重复执行）；
+  新增“旧 DB 导出 v3 → 空库仅凭 sidecar 恢复”的 dry-run 测试，验证 Work UUID、
+  文件顺序、来源标签、手工标签和作者关系不丢。

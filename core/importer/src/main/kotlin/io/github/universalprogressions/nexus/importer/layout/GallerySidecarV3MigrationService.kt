@@ -1,12 +1,12 @@
 package io.github.universalprogressions.nexus.importer.layout
 
 import io.github.universalprogressions.nexus.database.NexusDatabase
-import io.github.universalprogressions.nexus.hashing.Hasher
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import java.io.File
+import java.security.MessageDigest
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -21,7 +21,6 @@ import java.nio.file.StandardCopyOption
  */
 class GallerySidecarV3MigrationService(
     private val database: NexusDatabase,
-    private val hasher: Hasher,
 ) {
 
     sealed interface Outcome {
@@ -37,7 +36,7 @@ class GallerySidecarV3MigrationService(
         val problems: List<String>,
     )
 
-    suspend fun migrateAll(): Report {
+    fun migrateAll(): Report {
         var migrated = 0
         var current = 0
         val problems = mutableListOf<String>()
@@ -53,7 +52,7 @@ class GallerySidecarV3MigrationService(
         return Report(migrated, current, problems)
     }
 
-    suspend fun migrateWork(workId: Id): Outcome {
+    fun migrateWork(workId: Id): Outcome {
         val work = database.works.findById(workId)
             ?: return Outcome.Problem("work not found")
         val sidecarFile = work.sidecarPath
@@ -81,7 +80,7 @@ class GallerySidecarV3MigrationService(
                 continue
             }
             val file = File(dir, ref.name)
-            val hash = runCatching { hasher.hash(file).toHex() }.getOrNull()
+            val hash = sha256Hex(file)
                 ?: return Outcome.Problem("cannot hash member: ${file.absolutePath}")
             files += ref.copy(sha256 = hash)
         }
@@ -164,4 +163,18 @@ class GallerySidecarV3MigrationService(
 
         return Outcome.Migrated(v3)
     }
+
+    /** 一次性迁移不依赖协程；缺失 sha256 的旧文件才走这里，分块读取避免整文件进内存。 */
+    private fun sha256Hex(file: File): String? = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 16)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
 }

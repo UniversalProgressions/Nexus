@@ -28,12 +28,15 @@ class GallerySidecarV3MigrationServiceTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    @Test
-    fun `exports UUID, source tags, manual tags and artists before DB reset`() = runTest {
+    private fun newDb(): NexusDatabase {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
         driver.execute(null, "PRAGMA foreign_keys = ON", 0)
-        val db = NexusDatabase(driver)
-        val hasher = Sha256Hasher()
+        return NexusDatabase(driver)
+    }
+
+    @Test
+    fun `exports UUID, source tags, manual tags and artists before DB reset`() {
+        val db = newDb()
 
         val dir = tmp.newFolder("legacy")
         File(dir, "2.jpg").writeText("page two")
@@ -92,7 +95,7 @@ class GallerySidecarV3MigrationServiceTest {
         db.artists.save(DanbooruArtist(id = 148975, name = "artist"))
         db.artists.bindWorkArtist(workId, 148975, "manual")
 
-        val service = GallerySidecarV3MigrationService(db, hasher)
+        val service = GallerySidecarV3MigrationService(db)
         val outcome = service.migrateWork(workId)
         assertTrue(outcome is GallerySidecarV3MigrationService.Outcome.Migrated)
 
@@ -120,5 +123,84 @@ class GallerySidecarV3MigrationServiceTest {
         assertTrue(service.migrateWork(workId) is GallerySidecarV3MigrationService.Outcome.AlreadyCurrent)
         assertEquals(text, sidecarFile.readText())
         assertTrue(File(dir, ".nexus.json.part").exists().not())
+    }
+
+    @Test
+    fun `v3 export can rebuild the work into an empty database`() = runTest {
+        val oldDb = newDb()
+        val root = tmp.newFolder("Nexus")
+        val workId = io.github.universalprogressions.nexus.model.IdFactory.random()
+        val uuid = workId.asUuidString()
+        val dir = File(root, "gallery/${uuid.take(2)}/${uuid.drop(2).take(2)}/$uuid")
+            .apply { mkdirs() }
+        File(dir, "1.jpg").writeText("aaa")
+        File(dir, "2.jpg").writeText("bbb")
+        val sidecarFile = File(dir, ".nexus.json")
+        sidecarFile.writeText(
+            LibrarySidecar.encode(
+                LibrarySidecar(
+                    site = "nhentai",
+                    workId = "691431",
+                    kind = "gallery",
+                    title = "old",
+                    files = listOf(
+                        LibrarySidecar.FileRef("2.jpg"),
+                        LibrarySidecar.FileRef("1.jpg"),
+                    ),
+                    tags = listOf(LibrarySidecar.Tag("artist_tag", "artist")),
+                ),
+            ),
+        )
+        oldDb.works.insert(
+            Work(
+                id = workId,
+                title = "rebuilt",
+                kind = WorkKind.Sequence,
+                createdAt = 1L,
+                source = WorkSource("nhentai", "691431"),
+                layout = WorkLayout.Folder,
+                folderPath = dir.absolutePath,
+                sidecarPath = sidecarFile.absolutePath,
+            ),
+        )
+        val source = oldDb.works.sources(workId).single()
+        val artistTag = oldDb.tags.resolveOrCreate("artist_tag", "artist")!!
+        oldDb.works.addSourceTag(
+            source.id,
+            artistTag.id,
+            "artist_tag",
+            "artist",
+        )
+        val manual = oldDb.tags.resolveOrCreate("manual_tag", "general")!!
+        oldDb.taggings.upsert(
+            Tagging(
+                TagTargetKind.Work, workId, manual.id, TagSource.Manual, TagReview.Accepted, 1L,
+            ),
+        )
+        oldDb.artists.save(DanbooruArtist(id = 148975, name = "artist"))
+        oldDb.artists.bindWorkArtist(workId, 148975, "manual")
+
+        val migration = GallerySidecarV3MigrationService(oldDb).migrateWork(workId)
+        assertTrue(migration is GallerySidecarV3MigrationService.Outcome.Migrated)
+
+        // 模拟卸载/DB 丢失：一个完全空的新库只靠磁盘 sidecar 重建。
+        val newDb = newDb()
+        val result = LibraryRecovery(newDb, Sha256Hasher(), "device", "root").recover(root)
+        assertEquals(1, result.worksRecovered)
+        val work = newDb.works.findById(workId)!!
+        assertEquals("rebuilt", work.title)
+        assertEquals("nhentai", work.source?.site)
+        assertEquals(
+            listOf("2.jpg", "1.jpg"),
+            newDb.works.members(workId).map { File(it.path!!).name },
+        )
+        assertEquals(
+            setOf("artist_tag", "manual_tag"),
+            newDb.works.tags(workId).map { it.first }.toSet(),
+        )
+        val raw = newDb.works.sourceTags(newDb.works.sources(workId).single().id).single()
+        assertEquals("artist_tag", raw.rawName)
+        assertEquals(artistTag.id, raw.mappedTagId)
+        assertEquals(listOf(148975L), newDb.artists.workArtists(workId).map { it.artistId })
     }
 }

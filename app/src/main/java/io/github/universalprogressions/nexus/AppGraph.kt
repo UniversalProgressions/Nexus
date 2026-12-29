@@ -19,6 +19,7 @@ import io.github.universalprogressions.nexus.importer.GalleryImporter
 import io.github.universalprogressions.nexus.importer.WorkDeleter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.importer.layout.GalleryDirectoryMigration
+import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3MigrationService
 import io.github.universalprogressions.nexus.database.WorkMemberPositionBackfill
 import io.github.universalprogressions.nexus.database.WorkSourceTagBackfill
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
@@ -129,6 +130,21 @@ object AppGraph {
                     // 旧 nhentai work 的 Import 标签补成 work_source_tag；新导入由 importer 写原始标签。
                     runCatching { WorkSourceTagBackfill.run(db) }
                         .onFailure { Log.w("NexusMigration", "work source tag backfill failed", it) }
+                    // Phase 1B：用旧 DB 补出 UUID/手工标签/来源标签，升级旧 v2 gallery sidecar。
+                    // 必须在目录迁移和来源标签回填之后；失败不阻止启动，运行时仍可读 v2。
+                    runCatching {
+                        val report = GallerySidecarV3MigrationService(db)
+                            .migrateAll()
+                        if (report.problems.isNotEmpty()) {
+                            Log.w(
+                                "NexusMigration",
+                                "sidecar v3 migration: ${report.migrated} migrated, " +
+                                    "${report.alreadyCurrent} current, " +
+                                    "${report.problems.size} problems: " +
+                                    report.problems.joinToString("; "),
+                            )
+                        }
+                    }.onFailure { Log.w("NexusMigration", "sidecar v3 migration failed", it) }
                 }
             }
         }
