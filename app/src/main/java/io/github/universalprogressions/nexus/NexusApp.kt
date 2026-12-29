@@ -298,7 +298,7 @@ fun NexusAppRoot(
       )
         }
 
-        Route.Favorites -> FavoritesScreen(
+        Route.Favorites -> screenState.SaveableStateProvider(current.encode()) { FavoritesScreen(
             vm = favoritesVm,
             onBack = { stack.pop()?.let { stack = it } },
             onOpenFavorite = { id -> stack = stack.push(Route.FavoriteEdit(id)) },
@@ -319,7 +319,7 @@ fun NexusAppRoot(
                 }
             },
             onCreate = { stack = stack.push(Route.FavoriteEdit(null)) },
-        )
+        ) }
 
         is Route.FavoriteEdit -> screenState.SaveableStateProvider(current.encode()) {
             FavoriteEditScreen(
@@ -331,15 +331,15 @@ fun NexusAppRoot(
             )
         }
 
-        Route.ImportHome -> ImportHomeScreen(
+        Route.ImportHome -> screenState.SaveableStateProvider(current.encode()) { ImportHomeScreen(
             onLocalImport = { stack = stack.push(Route.Import) },
             onDanbooruImport = { stack = stack.push(Route.DanbooruImport()) },
             onNhentaiDirect = { stack = stack.push(Route.NhentaiDirect()) },
             onEhentaiDirect = { stack = stack.push(Route.EhentaiDirect) },
             bottomBar = bottomBar,
-        )
+        ) }
 
-        Route.Import -> {
+        Route.Import -> screenState.SaveableStateProvider(current.encode()) {
             val importVm: ImportViewModel = viewModel {
                 ImportViewModel(
                     browser = AppGraph.browser(),
@@ -361,7 +361,7 @@ fun NexusAppRoot(
             )
         }
 
-        is Route.NhentaiDirect -> {
+        is Route.NhentaiDirect -> screenState.SaveableStateProvider(current.encode()) {
             val directVm: NhentaiDirectViewModel = viewModel {
                 NhentaiDirectViewModel(
                     importer = AppGraph.importer(context),
@@ -383,7 +383,7 @@ fun NexusAppRoot(
             )
         }
 
-        Route.EhentaiDirect -> {
+        Route.EhentaiDirect -> screenState.SaveableStateProvider(current.encode()) {
             val ehentaiVm: EhentaiDirectViewModel = viewModel {
                 EhentaiDirectViewModel(
                     importer = io.github.universalprogressions.nexus.importer.EhentaiGalleryImporter(
@@ -408,7 +408,7 @@ fun NexusAppRoot(
             )
         }
 
-        is Route.DanbooruImport -> {
+        is Route.DanbooruImport -> screenState.SaveableStateProvider(current.encode()) {
             // VM 在顶层共享（见上），这里只负责按路由把链接灌进去。
             //
             // 预填链接：从悬浮窗进来时带上剪贴板里的 URL，用户不用再粘。
@@ -437,7 +437,7 @@ fun NexusAppRoot(
             )
         }
 
-        is Route.Collect -> CollectScreen(
+        is Route.Collect -> screenState.SaveableStateProvider(current.encode()) { CollectScreen(
             presetUrl = current.presetUrl,
             onOpenImport = { url, scope ->
                 // **入队**，不是立刻下载：用户可以连着排好几条，
@@ -453,9 +453,9 @@ fun NexusAppRoot(
             },
             queuedCount = importQueue.count { it.isActive },
             bottomBar = bottomBar,
-        )
+        ) }
 
-        Route.Storage -> {
+        Route.Storage -> screenState.SaveableStateProvider(current.encode()) {
             val storageVm: StorageViewModel = viewModel {
                 val storageClient = AppGraph.danbooruClient()
                 StorageViewModel(

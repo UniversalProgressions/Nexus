@@ -182,6 +182,21 @@ applicationId / namespace: io.github.universalprogressions.nexus
 > 文本查看器虽然没有“页”，但仍然应该支持
 > **单击任意位置切换工具栏** —— 否则看长文的时工具栏一直挡着很恼人。
 
+### 返回时保留浏览位置（全局规则，2026-12-29）
+
+**点返回回到上一屏时，必须尽量回到离开前的浏览位置，而不是顶部。**
+
+- 所有顶层路由都包在 `SaveableStateHolder.SaveableStateProvider(route.encode())` 里，
+  路由返回同一 key 时恢复该屏的 `rememberSaveable` 状态；
+- 可滚动的列表/网格用可保存的 `LazyListState` / `LazyGridState` /
+  `rememberScrollState`；库列表按 `Route.Library.encode()`（含筛选条件）在
+  `NexusApp` 显式持有每个过滤页面的 `LazyGridState`，所以从查看器/详情返回仍在原位置；
+- 重新进入页面触发的数据刷新（如 reload）不能把列表重建到顶部；只有用户主动改变筛选/
+  排序/标签页（route key 改变）时，才应使用新页面的初始滚动位置；
+- 页面重入时先比较已有筛选值，相同就不要再 set 一遍（避免无谓的“重新搜索”）；
+- 适用于收藏、库、详情、系列、导入、直下载、采集、存储等所有页面；
+  以后新增可滚动页面也必须接入这一规则。
+
 ### work 之间翻页（非关系树按库卡片顺序）
 
 页内翻到头后，再翻会跳到**上一个 / 下一个 work**。

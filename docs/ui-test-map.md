@@ -44,6 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run-ui-tests.ps1
 | NAV-003 | 底部标签与路由互逆；详情/查看器/系列详情不属于标签页；底栏状态文字优先级（后台任务 > 权限 > 容量） | [ui.md](ui.md) | `AppTabTest` | L1 ✅ |
 | NAV-004 | 查看器切换相邻作品用 `replaceTop`，返回栈不增长 | [ui.md](ui.md) | `RouteStackTest` 只测了栈语义，NexusApp 的实际接线未测 | ◐ |
 | NAV-005 | 从查看器点标签：清空标题搜索、进入按标签筛选的库；返回查看器 | [ui.md](ui.md) | `RouteStackTest` 只覆盖了返回栈；清搜索与 composable 接线未测 | ◐ |
+| NAV-006 | 返回同一路由保留浏览位置：库过滤页→查看器→返回仍在原滚动位置；收藏列表→编辑→返回仍在原位置；各顶层路由用 `SaveableStateProvider(route.encode())` 保存状态 | [ui.md](ui.md) | 真机手测（库过滤页、收藏页面）；滚动恢复尚无 Compose UI 自动测试 | ◐ |
 
 ## 2. 库页面与虚拟系列（LIB）
 
