@@ -37,6 +37,7 @@ fun PixivDirectScreen(
     vm: PixivDirectViewModel,
     onBack: () -> Unit,
     onFinished: () -> Unit,
+    onOpenQueue: () -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -183,6 +184,9 @@ fun PixivDirectScreen(
             }
             TextButton(onClick = onFinished, modifier = Modifier.fillMaxWidth()) {
                 Text("回库列表")
+            }
+            TextButton(onClick = onOpenQueue, modifier = Modifier.fillMaxWidth()) {
+                Text("查看全部下载队列")
             }
         }
     }

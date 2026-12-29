@@ -38,6 +38,7 @@ fun ImportHomeScreen(
     onNhentaiDirect: () -> Unit,
     onEhentaiDirect: () -> Unit,
     onPixivDirect: () -> Unit,
+    onDownloadQueue: () -> Unit,
     /** 底部常驻导航，由 `NexusAppRoot` 提供。 */
     bottomBar: @Composable () -> Unit = {},
 ) {
@@ -77,10 +78,16 @@ fun ImportHomeScreen(
             )
 
             ImportOptionCard(
-                title = "下载",
-                detail = "看正在进行的导入进度；也可以直接粘贴一个 Danbooru 帖子链接。",
-                // 主路径已经变成「在采集页看到就点导入」，这里只是查看和兜底。
-                footnote = "在「采集」里点「导入」之后，任务会出现在这里。",
+                title = "下载队列",
+                detail = "查看所有来源的下载任务和进度；支持暂停、继续、取消、重试和清除已完成。",
+                footnote = "同一时间只执行一个任务；Pixiv、Danbooru、nhentai、e-hentai、收藏同步都在这里。",
+                onClick = onDownloadQueue,
+            )
+
+            ImportOptionCard(
+                title = "Danbooru 链接导入",
+                detail = "粘贴 Danbooru 帖子、画集或搜索链接，预览数量后加入下载队列。",
+                footnote = "在「下载队列」里查看所有来源的进度。",
                 onClick = onDanbooruImport,
             )
 

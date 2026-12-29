@@ -65,6 +65,9 @@ sealed interface Route {
     /** Pixiv 单作品：下载或检查更新（presetUrl 来自采集页当前作品地址）。 */
     data class PixivDirect(val presetUrl: String = "") : Route
 
+    /** 所有来源共用的下载队列页面。 */
+    data object DownloadQueue : Route
+
     /** 作者中心：关注名单与作者入口。 */
     data object Authors : Route
 
@@ -149,6 +152,7 @@ sealed interface Route {
         EhentaiDirect -> "ehentai-download"
         is PixivDirect ->
             if (presetUrl.isBlank()) "pixiv-download" else "pixiv-download:$presetUrl"
+        DownloadQueue -> "download-queue"
         Authors -> "authors"
         is Author -> "author:$artistId"
         is AuthorMatch -> "author-match:$workId"
@@ -197,6 +201,7 @@ sealed interface Route {
             text == "pixiv-download" -> PixivDirect()
             text.startsWith("pixiv-download:") ->
                 PixivDirect(text.removePrefix("pixiv-download:"))
+            text == "download-queue" -> DownloadQueue
             text == "authors" -> Authors
             text.startsWith("author:") ->
                 text.removePrefix("author:").toLongOrNull()?.let(::Author)

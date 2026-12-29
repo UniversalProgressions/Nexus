@@ -66,6 +66,7 @@ class AppTabTest {
         assertEquals(AppTab.Import, tabOf(Route.ImportHome))
         assertEquals(AppTab.Import, tabOf(Route.Import))
         assertEquals(AppTab.Import, tabOf(Route.DanbooruImport()))
+        assertEquals(AppTab.Import, tabOf(Route.DownloadQueue))
     }
 
     @Test

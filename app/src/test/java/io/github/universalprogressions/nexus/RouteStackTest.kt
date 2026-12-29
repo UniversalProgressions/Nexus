@@ -115,6 +115,11 @@ class RouteStackTest {
     }
 
     @Test
+    fun `download queue route round trips`() {
+        assertEquals(Route.DownloadQueue, Route.decode(Route.DownloadQueue.encode()))
+    }
+
+    @Test
     fun `collect route without colon is an empty preset`() {
         assertEquals(Route.Collect(), Route.decode("collect"))
     }

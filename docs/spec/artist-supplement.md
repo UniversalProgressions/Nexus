@@ -675,3 +675,10 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   否则强制走完整下载/整理恢复，并复用旧 Work 成员 location 指向的 staging 目录。
   真机把已有下载页放回旧 staging 后重试成功：DB 107 个成员全部 Managed、位置 0..106，
   sidecar files 顺序 p0→p106，staging 清理，库缩略图与查看器恢复正常。
+- 2026-12-29：补齐统一的全局下载队列 UI：`DownloadQueueScreen` /
+  `DownloadQueueViewModel` 直接观察全量队列，按运行/排队/暂停/失败取消/已完成分区，
+  列出所有来源任务及进度、排队位置与操作按钮；导入首页新增「下载队列」入口，Pixiv
+  下载页新增「查看全部下载队列」；底栏任务数和采集页队列计数改为统一队列活跃数；
+  Pixiv 下载页保留按路由隔离、URL 即时重算、后台运行任务说明与通知栏排队数。
+  新增队列 UI 映射、路由和底栏标签测试；待真机按“大任务运行中再下载另一个 post”
+  场景复测。

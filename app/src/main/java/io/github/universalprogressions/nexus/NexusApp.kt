@@ -50,6 +50,9 @@ import io.github.universalprogressions.nexus.importflow.NhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectViewModel
 import io.github.universalprogressions.nexus.importflow.PixivDirectScreen
 import io.github.universalprogressions.nexus.importflow.PixivDirectViewModel
+import io.github.universalprogressions.nexus.download.DownloadQueueBus
+import io.github.universalprogressions.nexus.download.DownloadQueueScreen
+import io.github.universalprogressions.nexus.download.DownloadQueueViewModel
 import io.github.universalprogressions.nexus.importflow.SourceAttachService
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectViewModel
@@ -203,6 +206,12 @@ fun NexusAppRoot(
         )
     }
     val importQueue by danbooruVm.queue.collectAsStateWithLifecycle()
+    val unifiedQueue by DownloadQueueBus.queue.collectAsStateWithLifecycle()
+    val unifiedActiveCount = unifiedQueue.tasks.count {
+        it.status == io.github.universalprogressions.nexus.queue.TaskStatus.Running ||
+            it.status == io.github.universalprogressions.nexus.queue.TaskStatus.Queued ||
+            it.status == io.github.universalprogressions.nexus.queue.TaskStatus.Paused
+    }
     // 排队中 + 正在跑的，都算「在做」—— 底栏和采集页按钮都用它
     val importRunning = importQueue.any { it.isActive }
 
@@ -232,11 +241,10 @@ fun NexusAppRoot(
             RouteStack(listOf(base, target))
         }
     }
-    val bottomStatus = remember(stack.current, importQueue) {
+    val bottomStatus = remember(stack.current, unifiedActiveCount) {
         val root = AppGraph.libraryRoot(context)
         statusOf(
-            // 排队中 + 正在跑的条数。服务层的做种/下载队列落地后在这里累加。
-            backgroundTasks = importQueue.count { it.isActive },
+            backgroundTasks = unifiedActiveCount,
             hasAllFilesPermission = Environment.isExternalStorageManager(),
             freeBytes = runCatching { root.usableSpace }.getOrDefault(0L),
         )
@@ -387,8 +395,18 @@ fun NexusAppRoot(
             onNhentaiDirect = { stack = stack.push(Route.NhentaiDirect()) },
             onEhentaiDirect = { stack = stack.push(Route.EhentaiDirect) },
             onPixivDirect = { stack = stack.push(Route.PixivDirect()) },
+            onDownloadQueue = { stack = stack.push(Route.DownloadQueue) },
             bottomBar = bottomBar,
         ) }
+
+        Route.DownloadQueue -> screenState.SaveableStateProvider(current.encode()) {
+            val queueVm: DownloadQueueViewModel = viewModel { DownloadQueueViewModel(context) }
+            DownloadQueueScreen(
+                vm = queueVm,
+                onBack = { stack.pop()?.let { stack = it } },
+                bottomBar = bottomBar,
+            )
+        }
 
         Route.Import -> screenState.SaveableStateProvider(current.encode()) {
             val importVm: ImportViewModel = viewModel {
@@ -467,6 +485,7 @@ fun NexusAppRoot(
                     libraryVm.reload()
                     stack = stack.resetToRoot()
                 },
+                onOpenQueue = { stack = stack.push(Route.DownloadQueue) },
                 bottomBar = bottomBar,
             )
         }
@@ -518,7 +537,7 @@ fun NexusAppRoot(
                     stack = stack.push(Route.NhentaiDirect(url))
                 }
             },
-            queuedCount = importQueue.count { it.isActive },
+            queuedCount = unifiedActiveCount,
             bottomBar = bottomBar,
         ) }
 
