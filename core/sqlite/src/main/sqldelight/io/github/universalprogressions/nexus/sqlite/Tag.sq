@@ -65,6 +65,30 @@ SELECT t.* FROM tag AS t
 JOIN tag_alias AS a ON a.tag_id = t.id
 WHERE a.alias = :input AND a.status = 'active';
 
+/** 按稳定的 Danbooru tag id 查本地词表。 */
+selectTagByDanbooruId:
+SELECT * FROM tag WHERE danbooru_tag_id = ? LIMIT 1;
+
+/** 同步成功后回写外部身份。 */
+updateTagDanbooruId:
+UPDATE tag SET danbooru_tag_id = ? WHERE id = ?;
+
+/**
+ * 写入/替换一条别名及其状态。
+ *
+ * 别名本身不被其他表引用，REPLACE 可安全使用；inactive/retired 记录保留作历史，
+ * 但 resolve 只使用 active。
+ */
+insertOrReplaceAliasWithStatus:
+INSERT OR REPLACE INTO tag_alias(alias, tag_id, status, updated_at)
+VALUES (?, ?, ?, ?);
+
+updateAliasStatus:
+UPDATE tag_alias SET status = ?, updated_at = ? WHERE alias = ?;
+
+selectAliasStatus:
+SELECT status FROM tag_alias WHERE alias = ?;
+
 selectAliasesForTag:
 SELECT alias FROM tag_alias WHERE tag_id = ? ORDER BY alias;
 

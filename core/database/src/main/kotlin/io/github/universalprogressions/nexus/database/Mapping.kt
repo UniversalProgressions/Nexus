@@ -34,6 +34,7 @@ internal fun TagRow.toModel(): Tag = Tag(
     category = TagCategory.fromWireName(category),
     postCount = post_count,
     isDeprecated = is_deprecated != 0L,
+    danbooruTagId = danbooru_tag_id,
 )
 
 /** 插入 tag 时需要的列值，避免每次调用都记一遍顺序。 */

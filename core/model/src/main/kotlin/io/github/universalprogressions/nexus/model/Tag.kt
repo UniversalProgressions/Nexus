@@ -14,6 +14,7 @@ import io.github.universalprogressions.nexus.common.tag.TagCategory
  * @param category 分类。
  * @param postCount 引用数，来自内置 CSV。用于补全建议排序。
  * @param isDeprecated 已被标记废弃。仍可解析（历史断言存在），但不再建议使用。
+ * @param danbooruTagId Danbooru 的稳定 tag id；来源标签和旧数据可为空。
  */
 data class Tag(
     val id: Id,
@@ -21,6 +22,7 @@ data class Tag(
     val category: TagCategory = TagCategory.General,
     val postCount: Long = 0L,
     val isDeprecated: Boolean = false,
+    val danbooruTagId: Long? = null,
 )
 
 /**

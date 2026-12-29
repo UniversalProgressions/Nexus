@@ -506,5 +506,7 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - 2026-12-29：Phase 1A 追加作者资料/URL/Work-artist 数据层和
   `TaggingRepository` origin 读写；作者资料刷新不会级联删除 work_artist，active
   alias 的解析行为已有测试。
+- 2026-12-29：Tag 模型/仓库支持 Danbooru tag id 查询与回写、alias 状态写入/更新；
+  inactive alias 被保留但不参与自动解析。
 - 2026-12-29：随机词表库已重新生成到 schema v5；Phase 1B 的旧数据迁移、运行时切换
   和破坏性 DB 重设尚未开始。Pixiv 客户端尚未开始。

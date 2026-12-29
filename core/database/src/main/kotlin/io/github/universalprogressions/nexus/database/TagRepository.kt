@@ -26,6 +26,9 @@ class TagRepository(private val db: NexusDb) {
     fun findByName(name: String): Tag? =
         queries.selectTagByName(name).executeAsOneOrNull()?.toModel()
 
+    fun findByDanbooruId(danbooruTagId: Long): Tag? =
+        queries.selectTagByDanbooruId(danbooruTagId).executeAsOneOrNull()?.toModel()
+
     /**
      * 前缀补全。
      *
@@ -120,7 +123,25 @@ class TagRepository(private val db: NexusDb) {
     }
 
     /** 写一条别名。别名没有东西引用它，可以直接 REPLACE。 */
-    fun putAlias(alias: String, tagId: Id) {
-        queries.insertOrReplaceAlias(alias, tagId.toBytes())
+    fun putAlias(
+        alias: String,
+        tagId: Id,
+        status: String = "active",
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        queries.insertOrReplaceAliasWithStatus(alias, tagId.toBytes(), status, updatedAt)
     }
+
+    /** 同步标签时更新外部稳定身份。 */
+    fun setDanbooruTagId(tagId: Id, danbooruTagId: Long?) {
+        queries.updateTagDanbooruId(danbooruTagId, tagId.toBytes())
+    }
+
+    /** 更新 alias 状态；retired/deleted 仍保留，只是不再参与自动解析。 */
+    fun setAliasStatus(alias: String, status: String, updatedAt: Long = System.currentTimeMillis()) {
+        queries.updateAliasStatus(status, updatedAt, alias)
+    }
+
+    fun aliasStatus(alias: String): String? =
+        queries.selectAliasStatus(alias).executeAsOneOrNull()
 }
