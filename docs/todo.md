@@ -11,7 +11,26 @@
   设计基线见 [spec/artist-supplement.md](spec/artist-supplement.md) 与
   ADR-AND-039（2026-12-29）。覆盖单帖 Pixiv 下载、作者实体/匹配、Pixiv→Danbooru
   标签映射、gallery 两层分桶、sidecar v3、破坏性数据库重建、统一下载队列和训练
-  数据方向。Pixiv 客户端、作者页、迁移都尚未写；实现前先读该规格。
+  数据方向。Pixiv 客户端、作者页、迁移都尚未写；实现前先读该规格，严格按 §10
+  的顺序执行，每个 Phase 的完成门槛在 §10。
+  - [ ] **Phase 0 — 冻结 schema 级决定**：关闭主来源/标签 provenance/手工标签
+    持久化/队列状态/作者名单等未定项，冻结 DB、sidecar v3、source payload 和
+    一次性迁移设计。
+  - [ ] **Phase 1 — 新数据层与迁移**：新 SQLDelight schema、sidecar v3、来源
+    payload 统一、旧数据导出、两层 gallery 迁移、破坏性重建、适配扫描/恢复/导入/
+    删除/搜索/Phone API；在库副本上 dry-run 并通过重建验证。
+  - [ ] **Phase 2 — 统一下载队列**：统一任务/前台服务，迁移收藏同步、Danbooru
+    导入、nhentai/e-hentai 直下载；暂停/继续/取消、杀进程恢复、staging 语义、
+    通知；不做多作品并发。
+  - [ ] **Phase 3 — 标签/作者服务**：Wiki `other_names` 映射、tag 外部 id 与 alias
+    状态、改名/合并、映射缓存、Danbooru artist/urls 拉取和按 Pixiv userId 匹配。
+    可与 Phase 2 并行。
+  - [ ] **Phase 4 — Pixiv 单帖下载/更新**：`core:pixiv`、WebView Cookie、Ajax、
+    original 下载、统一队列接入、唯一内容集合、更新锚点、失败/重复/ugoira 门槛。
+  - [ ] **Phase 5 — 作者中心**：本地关注名单、作者页/筛选、已有 Danbooru 回填、
+    作者重新匹配 UI、组合/多 artist 边界。
+  - [ ] **Phase 6 — 训练数据导出（以后）**：格式、caption、AI 生成判定、哈希去重、
+    作者切分和训练前视觉近似重复检查。
 
 - [ ] **多来源画廊数据模型（e-hentai / nhentai）**
   设计已冻结（2026-12-28）：来源中立的 `/Nexus/gallery/<workId>/`、`work_source` 多来源

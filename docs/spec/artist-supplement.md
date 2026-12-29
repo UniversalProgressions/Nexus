@@ -3,6 +3,9 @@
 > 状态：**设计定稿，尚未实现**（2026-12-29）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
+>
+> 实现前必须读完本页。第 9 节的未定项不能在实现时临时猜；第 10 节是施工顺序；
+> 若实现中发现某条已定项必须改变，先更新本页和 ADR，再改代码。
 
 本文修订以下旧约定（仅限本文覆盖的范围）：
 
@@ -14,6 +17,28 @@
   使用共享 gallery；
 - `tag-vocabulary.md` 的纯静态词表更新模式：新增按需联网解析标签和别名；
 - 旧单来源 `work.source_*`、`external_ref` 等兼容结构：数据库重建时不再保留。
+
+## 实现不变量
+
+以下边界不能为了局部实现方便而改变：
+
+- Pixiv Work 与 Danbooru post 不自动匹配、不自动合并；作者关联也不是标签；
+- 文件内容的来源与元数据的来源是两个独立维度：
+  `file_source_site` 是实际字节来源，`sources[].site` 是 metadata 来源；
+- 同一来源内 Asset 身份是 `(file_source_site, sha256)`；**MD5 保留**，用于
+  Danbooru 下载前查重；
+- 一个 Work 的文件来自同一文件来源；可以有多条 metadata 来源，但不要因此改写
+  文件来源身份；
+- 页序权威是 `work_asset.position` 和 sidecar `files[]` 的数组顺序；文件名只供人读；
+- 一个 Work 只保留不同内容哈希的图片；更新只追加新哈希，**不引入版本/历史元数据，
+  不删除旧图片**；
+- 文件和 sidecar 是权威，DB 是缓存；手工标签、作者关联和内部 Work UUID 必须在
+  sidecar 中可恢复；
+- 标签只在来源标签列表里保存一份；canonical 映射是派生的，不写进 sidecar；
+- 所有下载入口必须共用一套任务队列/前台服务；第一版不做多作品并发；
+- 训练 caption 只用 Danbooru canonical 标签；未映射原始标签、标题和描述不进入；
+- 不把 Pixiv 的完整原始 Ajax 响应、文件字节大小、每页像素尺寸写进 sidecar；
+  不把 Danbooru 的 SHA 分桶布局强套到 gallery 上。
 
 ## 0. 目标
 
@@ -268,6 +293,60 @@ work_artist
 - `tagging` 仍用于作品/资产上的 canonical 标签断言，区分手工、导入和 AI；
   标签具体来自哪条 `work_source` 的 provenance 仍需设计（见待定）。
 
+### 6.1 目标表轮廓（最终 DDL 在 Phase 0 冻结）
+
+以下是给实施者对照的轮廓，不是最终 SQL：
+
+```text
+work
+  id, title, kind, layout, folder_path, sidecar_path, created_at
+  [primary_source_id 待定]
+
+work_source
+  work_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
+
+work_source_tag
+  work_source_id, raw_name, raw_category, translated_name,
+  source_tag_id（可选）, mapped_tag_id（可空），以及其他最终确定的键
+
+asset
+  id, file_source_site, content_hash, md5（保留）, byte_size, media_kind, indexed_at
+
+asset_location
+  id, asset_id, path, kind, is_primary, is_missing, mtime_sec, last_seen_run
+
+work_asset
+  work_id, asset_id, role, position
+
+tag
+  id, danbooru_tag_id, name, category, post_count, is_deprecated
+
+tag_alias
+  alias, tag_id, status, updated_at
+
+tagging
+  target_kind, target_id, tag_id, source, review, created_at
+  [标签的 work_source 来源 provenance 待定]
+
+source_tag_mapping（缓存）
+  raw tag/key -> canonical tag id, 解析时间、来源等
+
+danbooru_artist
+  id, name, other_names, group_name, is_deleted, is_banned, fetched_at
+
+danbooru_artist_url
+  id, artist_id, url, platform, normalized account key, is_active
+
+work_artist
+  work_id, artist_id, origin, confirmed, created_at
+
+meta
+  数据库/同步元信息
+```
+
+`work.primary_source_id`、标签 provenance、`work_source_tag` 的最终主键、
+`source_tag_mapping` 字段在 Phase 0 决定；本轮文档不对这些未定项做实现承诺。
+
 ## 7. 下载队列
 
 - 当前实现中，收藏同步、Danbooru 导入、nhentai/e-hentai 直下载是分开的；
@@ -304,7 +383,90 @@ work_artist
 - 多个操作同时修改同一 Work 的串行化实现；
 - 训练导出全部细节，以及 AI 生成判定字段来源。
 
-## 10. 验证与实践记录
+## 10. 实施顺序
+
+建议的依赖顺序：
+
+```text
+Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 6
+```
+
+不要把 Phase 1 的破坏性数据迁移和 Phase 2 的下载队列重构塞进同一个改动；
+每个阶段单独验证，出问题才能定位和回退。
+
+### Phase 0 — 冻结 schema 级决定
+
+- 关闭第 9 节中影响主键/关系的未定项，尤其是：主来源与展示字段、标签的
+  `work_source` provenance、手工标签在 sidecar 中的表示、标签 alias 保留策略、
+  下载队列的持久化/状态模型、作者关注名单的最小数据模型；
+- 冻结目标数据库表/主键/唯一键、source payload 的 schema 名与字段、
+  sidecar v3 JSON、旧数据→新结构的转换规则；
+- 产出：更新本规格和 ADR；不写业务代码。
+
+### Phase 1 — 新数据层、sidecar v3 与一次性迁移
+
+- 实现新的 SQLDelight schema：删冗余表/列，保留 MD5，加入 artist、tag 外部 id、
+  alias 状态、来源标签映射等新表；整改 `work_source_tag`；
+- 实现 sidecar v3 读写、旧 v2 读取，以及每个来源 payload 的版本/归属；
+- 把 nhentai/e-hentai/Danbooru 的来源结构和 tags 统一到 source 外层；
+- 实现一次性迁移：从旧 DB 补出内部 UUID、手工标签和其他不可重建数据，生成完整
+  v3 sidecar；把 gallery 目录迁到两层 UUID 桶；
+- 按“新库可直接重建”的方式破坏性重置 DB，适配扫描、恢复、导入、删除、搜索和
+  Phone API；
+- **完成门槛**：在库副本上 dry-run；手工标签和 Work UUID 不丢；现有 nhentai/
+  e-hentai/Danbooru 数据能迁移并重建；目录路径正确；DB 丢失后能从 sidecar 重建。
+
+### Phase 2 — 统一下载任务队列
+
+- 定义统一任务类型、状态、持久化结构和单个前台服务；复用现有通知；
+- 收藏同步、Danbooru 导入、nhentai/e-hentai 直下载全部改走同一队列，各来源保留
+  自己的解析、下载、导入执行器；
+- 支持暂停/继续/取消、失败/暂停保留 staging、杀进程恢复；旧队列数据迁移或明确
+  清理；
+- 第一版不做多作品并发，批量并发入口不做；
+- **完成门槛**：同一个服务能执行所有现有来源；App 被杀/重启后可恢复；取消与失败
+  的 staging 行为分开；不出现重复 Work；通知进度正常。
+
+### Phase 3 — Danbooru 标签、alias 与作者资料服务（可与 Phase 2 并行）
+
+- 在 Phase 1 的表上实现 Wiki `other_names` 解析、标签外部 id、alias 状态、
+  标签改名/合并、映射缓存和按需刷新；
+- 支持已保存收藏查询的 alias 解析和标签分类缓存刷新；
+- 实现 Danbooru artist/artist_urls 拉取、按 Pixiv userId 反查作者、手动重新匹配
+  的后端；作者资料同步只取资料，不扫描作品；
+- **完成门槛**：能区分唯一匹配/多候选/无匹配；标签改名不丢 tagging，合并能迁移
+  tagging 与来源映射；已知作者 URL 修改后能重新匹配；手工标签不受在线刷新影响。
+
+### Phase 4 — Pixiv 单帖下载、入库与更新
+
+- 新增 `core:pixiv`：URL 解析、网页 Ajax 客户端、`/pages` 页序、original URL、
+  Referer、WebView Cookie、规范化 payload 和原始标签；
+- 接入统一队列：all-or-nothing 下载、staging 续用、重试 3 次、失败不建 Work、
+  成功后才写 sidecar/DB；
+- 接入采集页的 Pixiv 入口和 WebView；不加用户作品列表/收藏/搜索/小说/ugoira；
+- 实现唯一内容集合、内部 UUID、两层 gallery、sidecar v3 和更新检查：
+  `uploadDate`/`reuploadDate`/`pageCount` 快锚点，变化/不确定时全量下载哈希比较，
+  支持强制完整核对；
+- 用 Phase 3 的服务做 Pixiv userId → 作者关联和标签 canonical 映射；
+- **完成门槛**：公开与 R-18（登录后）作品可下载；107 页作品能完成；单页失败保留
+  staging 且无 Work；重试不会重复；插入/替换图片后能补新图；重复页面折叠后不因
+  `page_count` 反复判定更新；ugoira/小说明确拒绝。
+
+### Phase 5 — 作者中心
+
+- 本地关注作者名单、作者页/作者筛选、Danbooru 作品与 Pixiv 补充分开标记来源；
+- 用 artist 标签回填已有 Danbooru 作品的 `work_artist`；处理多 artist/组合账号；
+- 提供选中 Pixiv 作品“重新匹配作者”的 UI；保留手工确认的关联；
+- **完成门槛**：作者页能同时列出 Danbooru 作品和本地 Pixiv 补充；Danbooru 网站补
+  作者 URL 后可重新匹配；没有作者关联的作品仍可正常显示和导出。
+
+### Phase 6 — 训练数据导出（以后）
+
+- 确定导出格式、caption 组织、AI 生成判定来源、哈希去重、按作者切分和训练前视觉
+  近似重复检查；
+- 不阻塞 Phase 1–5 的采集、作者和标签工作。
+
+## 11. 验证与实践记录
 
 - 2026-12-29：确认 Danbooru Wiki 的 `other_names` 可查询 Pixiv 日文标签到
   Danbooru 标签的候选映射（如 `狐耳 → fox_ears`、`八重神子 → yae_miko`）；

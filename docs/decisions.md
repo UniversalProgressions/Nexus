@@ -554,4 +554,4 @@ SQLDelight 2.4.1 的解析器不接受带长度的 BLOB 类型声明，会直接
   需要一次性把旧 DB 的用户数据（手工标签、内部 UUID 等）补进 sidecar 再重建。
   多来源主来源/标签 provenance、作者页、队列细节、迁移恢复仍有未定项。
 - 状态：**设计定稿，未实现**（2026-12-29）。完整决策与待定清单见
-  [spec/artist-supplement.md](spec/artist-supplement.md)。
+  [spec/artist-supplement.md](spec/artist-supplement.md)；实施顺序与各阶段完成门槛见其中 §10。

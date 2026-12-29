@@ -9,7 +9,7 @@
 |---|---|---|
 | [data-model.md](data-model.md) | 实体、关系、身份、生命周期、删除、排序、边界 | ✅ |
 | [multi-source-gallery.md](multi-source-gallery.md) | **多来源画廊目标设计**：e-hentai/nhentai 共用 `/Nexus/gallery/<workId>/`、`work_source` 多来源元数据、来源内资产身份/去重、显式页序、迁移与施工清单 | 📐 设计定稿，未实现 |
-| [artist-supplement.md](artist-supplement.md) | **Danbooru 作者中心与 Pixiv 补充采集**：作者实体/匹配、单帖 Pixiv、更新与哈希、两层 gallery、sidecar v3、来源 schema 统一、破坏性 DB 重设、统一下载队列和训练数据方向 | 📐 设计定稿，未实现 |
+| [artist-supplement.md](artist-supplement.md) | **Danbooru 作者中心与 Pixiv 补充采集**：作者实体/匹配、单帖 Pixiv、更新与哈希、两层 gallery、sidecar v3、来源 schema 统一、破坏性 DB 重设、统一下载队列、训练数据方向，以及分阶段实施顺序/验收门槛 | 📐 设计定稿，未实现 |
 | [tagging.md](tagging.md) | 打标、词表、审核、别名/合并 | ✅ |
 | [auto-tagging.md](auto-tagging.md) | 自动打标：场景、PixAI Tagger v1.0 实测、词表重合、PC/手机分工、P0–P3 | 🚧 实验完成，未实现 |
 | [favorites.md](favorites.md) | 收藏查询、Danbooru 账号、增量同步/失败重试、全量核对、收藏备份 | ✅ |
