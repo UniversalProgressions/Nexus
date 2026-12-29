@@ -5,9 +5,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * managed work 的**权威 sidecar**。
+ * managed work 的**旧 v2 sidecar**（兼容读取与迁移用）。
  *
  * ## 为什么它比 DB 重要
+ *
+ * 新写入使用 [GallerySidecarV3]；本类只负责迁移和读取旧文件。
  *
  * `docs/spec/storage-layout.md` §0：**路径 + sidecar 是权威，DB 是缓存**。
  * DB 损坏、App 重装、用户用别的工具挪了文件 —— 只要 sidecar 还在，库就能重建。

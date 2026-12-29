@@ -49,7 +49,7 @@ class WorkRepository(private val db: NexusDb) {
 
     fun findById(id: Id): Work? =
         queries.selectWorkById(id.toBytes()).executeAsOneOrNull()?.let { row ->
-            Work(
+            val work = Work(
                 id = row.id.toId(),
                 title = row.title,
                 kind = WorkKind.fromWireName(row.work_kind),
@@ -58,6 +58,11 @@ class WorkRepository(private val db: NexusDb) {
                 layout = WorkLayout.fromWireName(row.layout),
                 folderPath = row.folder_path,
                 sidecarPath = row.sidecar_path,
+            )
+            // 元数据的展示来源按最早的 work_source 计算；不存 primary_source_id。
+            work.copy(
+                source = work.source ?: sources(work.id).firstOrNull()
+                    ?.let { WorkSource(it.site, it.sourceId) },
             )
         }
 
@@ -392,7 +397,13 @@ class WorkRepository(private val db: NexusDb) {
                 )
             }
         return works.map { work ->
-            work.copy(sources = sourcesByWork[work.id].orEmpty())
+            val sources = sourcesByWork[work.id].orEmpty()
+            work.copy(
+                sources = sources,
+                source = work.source ?: sources.firstOrNull()?.let {
+                    WorkSource(it.site, it.sourceId)
+                },
+            )
         }
     }
 

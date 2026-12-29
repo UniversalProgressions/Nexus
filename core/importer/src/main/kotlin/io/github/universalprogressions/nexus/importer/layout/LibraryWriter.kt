@@ -48,7 +48,7 @@ class LibraryWriter(
     data class Request(
         val target: LibraryPath,
         val files: List<SourceFile>,
-        val sidecar: LibrarySidecar,
+        val sidecar: GallerySidecarV3,
         val deleteSource: Boolean = true,
         val onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     )
@@ -80,11 +80,13 @@ class LibraryWriter(
         val sidecarFile: File,
         val written: List<WrittenFile>,
         val reused: List<WrittenFile>,
+        /** 按请求（即页序）排列的本次成功文件，不受 written/reused 分组影响。 */
+        val ordered: List<WrittenFile>,
         val sourceRemoved: Boolean,
         val failures: List<Failure>,
     ) {
         val ok: Boolean get() = failures.isEmpty()
-        val all: List<WrittenFile> get() = written + reused
+        val all: List<WrittenFile> get() = ordered
     }
 
     /** 一个已就位的成员文件。 */
@@ -133,6 +135,7 @@ class LibraryWriter(
 
         val written = mutableListOf<WrittenFile>()
         val reused = mutableListOf<WrittenFile>()
+        val ordered = arrayOfNulls<WrittenFile>(request.files.size)
         val failures = mutableListOf<Failure>()
         val total = request.files.size
 
@@ -142,6 +145,7 @@ class LibraryWriter(
             when (outcome) {
                 is OneOutcome.Ok -> {
                     // 目标已存在且内容相同 —— 幂等，不计入「本次写入」
+                    ordered[index] = outcome.file
                     if (outcome.reused) reused += outcome.file else written += outcome.file
                 }
 
@@ -156,12 +160,11 @@ class LibraryWriter(
         // 它出现 = 文件已经完整落盘。外部工具可以以此为信号。
         val sidecarFile = target.sidecarFile
         val sidecar = request.sidecar.copy(
-            files = (written + reused).map { f ->
-                request.files.firstOrNull { it.name == f.name }?.page?.let { page ->
-                    LibrarySidecar.FileRef(name = f.name, size = f.size, sha256 = f.sha256, page = page)
-                } ?: LibrarySidecar.FileRef(name = f.name, size = f.size, sha256 = f.sha256)
+            // v3 只保留 name + sha256；数组顺序就是页序，必须沿用请求顺序，
+            // 不能按 written/reused 分组拼接（复用旧文件的页会被排到后面）。
+            files = ordered.filterNotNull().map { f ->
+                GallerySidecarV3.FileRef(name = f.name, sha256 = f.sha256)
             },
-            fetchedAt = request.sidecar.fetchedAt,
         )
 
         val sidecarOk = writeSidecarAtomic(sidecarFile, sidecar)
@@ -191,6 +194,7 @@ class LibraryWriter(
             sidecarFile = sidecarFile,
             written = written,
             reused = reused,
+            ordered = ordered.filterNotNull(),
             sourceRemoved = sourceRemoved,
             failures = failures,
         )
@@ -354,10 +358,10 @@ class LibraryWriter(
      * 不用 `storage.move`，因为那条路径要求「目标不存在」，
      * 而 sidecar 重写时目标通常已存在。
      */
-    private fun writeSidecarAtomic(file: File, sidecar: LibrarySidecar): Boolean = runCatching {
+    private fun writeSidecarAtomic(file: File, sidecar: GallerySidecarV3): Boolean = runCatching {
         file.parentFile?.mkdirs()
         val part = File(file.parentFile, "${file.name}.part")
-        part.writeText(LibrarySidecar.encode(sidecar))
+        part.writeText(GallerySidecarV3.encode(sidecar))
         java.nio.file.Files.move(
             part.toPath(),
             file.toPath(),

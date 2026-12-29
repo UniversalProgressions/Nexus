@@ -60,7 +60,7 @@ object GallerySidecarV3Migration {
             }
             GallerySidecarV3.Source(
                 site = source.site,
-                sourceKind = source.sourceKind,
+                sourceKind = normalizedSourceKind(source.site, source.sourceKind),
                 sourceId = source.sourceId,
                 url = source.url,
                 fetchedAt = source.fetchedAt,
@@ -74,7 +74,7 @@ object GallerySidecarV3Migration {
                 listOf(
                     GallerySidecarV3.Source(
                         site = sidecar.site,
-                        sourceKind = sidecar.kind,
+                        sourceKind = normalizedSourceKind(sidecar.site, sidecar.kind),
                         sourceId = sidecar.workId,
                         url = sidecar.url,
                         fetchedAt = sidecar.fetchedAt,
@@ -98,6 +98,39 @@ object GallerySidecarV3Migration {
             sources = sourceSnapshots,
             artists = context.artists.distinctBy { it.artistId to it.origin },
             userTags = context.userTags.distinctBy { it.name to it.category },
+        )
+    }
+
+    /**
+     * 没有旧 DB 可读时的恢复兜底：生成/复用调用方给的 Work UUID。
+     *
+     * v2 只有一份全局 tags，没有来源归属；这里把它挂在第一条来源上，等于保留
+     * 旧恢复“标签属于整个 Work”的语义，不把标签复制到所有来源。
+     * 有旧 DB 时应走 [GallerySidecarV3MigrationService]，优先使用 DB 中的来源标签。
+     */
+    fun fromV2WithoutDatabase(sidecar: LibrarySidecar, workId: Id): GallerySidecarV3 {
+        val legacyTags = sidecar.tags
+            .map { GallerySidecarV3.SourceTag(rawName = it.name, rawCategory = it.category) }
+            .distinctBy { it.rawName }
+        return fromV2(
+            sidecar = sidecar,
+            context = Context(
+                workId = workId,
+                title = sidecar.title.ifBlank { sidecar.workId },
+                kind = WorkKind.Sequence,
+                fileSourceSite = sidecar.fileSourceSite ?: sidecar.site,
+                sources = sidecar.sources.mapIndexed { index, source ->
+                    SourceSnapshot(
+                        site = source.site,
+                        sourceKind = normalizedSourceKind(source.site, source.sourceKind),
+                        sourceId = source.sourceId,
+                        url = source.url,
+                        fetchedAt = source.fetchedAt ?: 0L,
+                        metadataJson = source.metadataJson,
+                        tags = if (index == 0) legacyTags else emptyList(),
+                    )
+                },
+            ),
         )
     }
 
@@ -129,4 +162,8 @@ object GallerySidecarV3Migration {
         "pixiv" -> "pixiv.illust.v1"
         else -> "${site.ifBlank { "unknown" }}.source.v1"
     }
+
+    /** 旧 gallery v2 的 Danbooru `artist_post` 与 work_source 的 `post` 是同一身份。 */
+    private fun normalizedSourceKind(site: String, kind: String): String =
+        if (site == "danbooru" && (kind == "artist_post" || kind == "artist")) "post" else kind
 }

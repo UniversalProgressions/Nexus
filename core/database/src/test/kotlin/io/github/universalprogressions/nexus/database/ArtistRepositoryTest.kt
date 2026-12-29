@@ -6,6 +6,7 @@ import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.Work
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ArtistRepositoryTest {
@@ -69,5 +70,19 @@ class ArtistRepositoryTest {
 
         db.artists.unbindWorkArtist(workId, 148975)
         assertEquals(emptyList<Long>(), db.artists.workArtists(workId).map { it.artistId })
+    }
+
+    @Test
+    fun `work artist relations survive deletion of the cached artist profile`() {
+        val db = newTestDatabase()
+        val workId = IdFactory.random()
+        db.works.insert(Work(id = workId, title = "work", createdAt = 1L))
+        db.artists.save(DanbooruArtist(id = 148975, name = "kanachirou"))
+        db.artists.bindWorkArtist(workId, 148975, origin = "pixiv_user_id", createdAt = 5L)
+
+        db.driver.execute(null, "DELETE FROM danbooru_artist WHERE id = 148975", 0)
+
+        assertNull(db.artists.find(148975))
+        assertEquals(listOf(148975L), db.artists.workArtists(workId).map { it.artistId })
     }
 }

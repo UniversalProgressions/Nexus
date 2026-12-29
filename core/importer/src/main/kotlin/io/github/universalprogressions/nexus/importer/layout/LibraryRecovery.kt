@@ -10,10 +10,12 @@ import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.MediaKind
+import io.github.universalprogressions.nexus.model.Tag
 import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.model.Tagging
+import io.github.universalprogressions.nexus.model.TaggingOrigin
 import io.github.universalprogressions.nexus.model.Work
 import io.github.universalprogressions.nexus.model.WorkAssetRole
 import io.github.universalprogressions.nexus.model.WorkKind
@@ -33,13 +35,14 @@ import java.io.File
  * ```
  * 库根 → 遍历 → 识别 sidecar（*.json / .nexus.json）
  *   ↓
- * 按 sidecar 校验 files[] 的 size / sha256
+ * 按 v3 sidecar 校验 files[] 的 sha256（旧 v2 仍可读）
  *   ↓
  * asset（sha256 去重）+ location（managed）
  *   ↓
- * work（site + work_id）+ 成员 + external_ref
+ * work（内部 UUID）+ 成员 + work_source / work_source_tag
  *   ↓
- * tags → tagging
+ * 来源标签 → canonical tagging + tagging_origin；手工标签 → manual tagging；
+ * artists[] → work_artist
  * ```
  *
  * ## 它不做什么
@@ -47,8 +50,8 @@ import java.io.File
  * - **不删任何东西**。磁盘是权威，恢复只往 DB 里补。
  * - **不猜 sidecar**。解析不了的文件当普通媒体处理，不中断整次恢复
  *   （遍历陌生目录会遇到各种 json）。
- * - **不恢复用户数据**。手动打的标签、collection、自定义排序不在 sidecar 里，
- *   DB 丢了就是丢了（ADR-AND-017）。
+ * - 手工标签按 v3 `user_tags[]` 恢复；collection/自定义排序不在 sidecar 里，
+ *   不属于当前数据模型。
  */
 class LibraryRecovery(
     private val database: NexusDatabase,
@@ -91,7 +94,7 @@ class LibraryRecovery(
 
         // ① 先收集所有 sidecar，并记住它们覆盖了哪些文件。
         //    这样后面才知道哪些媒体文件是「没被任何 sidecar 列出的散装文件」。
-        val sidecars = mutableListOf<Pair<File, LibrarySidecar>>()
+        val sidecars = mutableListOf<Pair<File, GallerySidecarV3>>()
         val danbooruPosts = mutableListOf<Pair<File, DanbooruPostSidecar>>()
         val claimed = mutableSetOf<String>()
 
@@ -116,13 +119,27 @@ class LibraryRecovery(
                         return@forEach
                     }
 
-                    val parsed = LibrarySidecar.decodeOrNull(text)
-                    if (parsed == null) {
+                    val current = GallerySidecarV3.decodeOrNull(text)
+                    if (current != null) {
+                        sidecars += file to current
+                        current.files.forEach { ref ->
+                            claimed += File(file.parentFile, ref.name).absolutePath
+                        }
+                        return@forEach
+                    }
+
+                    // 旧 v2 仍可读；它是迁移前/手工放置的兜底。有旧 DB 时优先复用
+                    // 相同来源已有 Work 的 UUID，避免重复恢复出另一个 Work。
+                    val legacy = LibrarySidecar.decodeOrNull(text)
+                    if (legacy == null) {
                         problems.add(RecoveryProblem.UnreadableSidecar(file.absolutePath))
                         return@forEach
                     }
-                    sidecars += file to parsed
-                    parsed.files.forEach { ref ->
+                    val workId = database.works.findBySource(legacy.site, legacy.workId)?.id
+                        ?: IdFactory.random()
+                    val converted = GallerySidecarV3Migration.fromV2WithoutDatabase(legacy, workId)
+                    sidecars += file to converted
+                    converted.files.forEach { ref ->
                         claimed += File(file.parentFile, ref.name).absolutePath
                     }
                 }
@@ -378,11 +395,15 @@ class LibraryRecovery(
 
     private suspend fun recoverWork(
         sidecarFile: File,
-        sidecar: LibrarySidecar,
+        sidecar: GallerySidecarV3,
         verifyContent: Boolean,
     ): WorkOutcome {
         val dir = sidecarFile.parentFile
             ?: return WorkOutcome.Skipped(RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath))
+        val workId = Id.fromUuidString(sidecar.work.id)
+            ?: return WorkOutcome.Skipped(
+                RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath),
+            )
 
         val problems = mutableListOf<RecoveryProblem>()
 
@@ -402,12 +423,13 @@ class LibraryRecovery(
             )
         }
 
-        // 校验：sha256 对不上说明文件被替换过，不能算作同一个 asset
+        // 校验：sha256 对不上说明文件被替换过，不能算作同一个 asset。
+        // v3 不再存 size，因此 verifyContent=false 时只能相信 sidecar 的清单。
         val verified = present.filter { (file, ref) ->
-            val ok = if (verifyContent && ref.sha256.isNotBlank()) {
+            val ok = if (verifyContent) {
                 runCatching { hasher.hash(file).toHex() }.getOrNull() == ref.sha256
             } else {
-                ref.size == 0L || file.length() == ref.size
+                true
             }
             if (!ok) problems.add(RecoveryProblem.ContentMismatch(file.absolutePath, ref.sha256))
             ok
@@ -437,27 +459,37 @@ class LibraryRecovery(
             )
         }
 
+        // 同一远程来源身份只能属于一个 Work。sidecar 的 Work UUID 与库中已有的
+        // 另一条来源归属冲突时拒绝恢复，避免 addSource 抛异常打断整次恢复。
+        sidecar.sources.firstOrNull()?.let { source ->
+            val owner = database.works.findSource(source.site, source.sourceKind, source.sourceId)
+            if (owner != null && owner.workId != workId) {
+                return WorkOutcome.Skipped(
+                    RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath),
+                    problems.toList(),
+                )
+            }
+        }
+
         var linked = 0
 
         database.inTransaction {
             val assetIds = hashedFiles.map { (file, hash) ->
-                linkOrCreate(file, hash, now, sidecar.site).also { linked++ }
+                linkOrCreate(file, hash, now, sidecar.fileSourceSite).also { linked++ }
             }
 
             if (assetIds.isEmpty()) return@inTransaction
 
-            // 同一来源已存在就复用 —— 重跑幂等
-            val existingWork = database.works.findBySource(sidecar.site, sidecar.workId)
-            val workId: Id = existingWork?.id ?: IdFactory.random()
-
-            if (existingWork == null) {
+            // 内部 UUID 是 v3 的身份。重跑时按它复用，不再按站内 id 生成新 Work。
+            if (database.works.findById(workId) == null) {
                 database.works.insert(
                     Work(
                         id = workId,
-                        title = sidecar.title.ifBlank { sidecar.workId },
-                        kind = WorkKind.Sequence,
-                        createdAt = sidecar.fetchedAt.takeIf { it > 0 } ?: now,
-                        source = WorkSource(site = sidecar.site, post = sidecar.workId),
+                        title = sidecar.work.title.ifBlank { sidecar.work.id },
+                        kind = WorkKind.fromWireName(sidecar.work.kind),
+                        createdAt = sidecar.sources.firstOrNull()?.fetchedAt
+                            ?.takeIf { it > 0 } ?: now,
+                        source = null,
                         // 形态看 sidecar 文件名：`.nexus.json` 只在多文件 work 的目录里
                         layout = if (sidecarFile.name == LibraryPath.SIDECAR_FOLDER_NAME) {
                             WorkLayout.Folder
@@ -470,14 +502,13 @@ class LibraryRecovery(
                 )
             }
 
-            // files[] 的数组顺序就是页序；恢复时同时回写 position。
+            // v3 files[] 的数组顺序就是页序；恢复时同时回写 position。
             assetIds.forEachIndexed { index, assetId ->
                 database.works.addAsset(workId, assetId, WorkAssetRole.Page, position = index)
                 database.works.setAssetPosition(workId, assetId, WorkAssetRole.Page, index)
             }
 
-            // sidecar 2 的多来源快照恢复为 work_source；旧 sidecar 没有 sources[] 时
-            // 上面的 insert 已通过 legacy source 字段生成第一条。
+            // 来源元数据、原始标签、导入投影和 provenance 一起恢复。
             sidecar.sources.forEach { source ->
                 if (source.site.isBlank() || source.sourceKind.isBlank() || source.sourceId.isBlank()) {
                     return@forEach
@@ -488,47 +519,113 @@ class LibraryRecovery(
                     sourceKind = source.sourceKind,
                     sourceId = source.sourceId,
                     url = source.url.ifBlank { null },
-                    metadataJson = source.metadataJson,
-                    fetchedAt = source.fetchedAt,
+                    metadataJson = source.metadata?.toString(),
+                    fetchedAt = source.fetchedAt.takeIf { it > 0 },
                 )
-                database.works.updateSourceMetadata(
-                    record.id,
-                    source.url.ifBlank { null },
-                    source.metadataJson,
-                    source.fetchedAt,
-                )
+                if (source.url.isNotBlank() || source.metadata != null || source.fetchedAt > 0) {
+                    database.works.updateSourceMetadata(
+                        record.id,
+                        source.url.ifBlank { record.url },
+                        source.metadata?.toString() ?: record.metadataJson,
+                        source.fetchedAt.takeIf { it > 0 } ?: record.fetchedAt,
+                    )
+                }
+
+                source.tags.forEach { tag ->
+                    val entity = canonicalTagFor(source.site, tag.rawName, tag.rawCategory)
+                    database.works.addSourceTag(
+                        workSourceId = record.id,
+                        tagId = entity?.id,
+                        rawName = tag.rawName,
+                        rawCategory = tag.rawCategory,
+                        translatedName = tag.translatedName,
+                        sourceTagId = tag.sourceTagId,
+                    )
+                    if (entity != null) {
+                        database.taggings.upsert(
+                            Tagging(
+                                targetKind = TagTargetKind.Work,
+                                targetId = workId,
+                                tagId = entity.id,
+                                source = TagSource.Import,
+                                review = TagReview.Accepted,
+                                createdAt = now,
+                            ),
+                        )
+                        database.taggings.addOrigin(
+                            TaggingOrigin(
+                                targetKind = TagTargetKind.Work,
+                                targetId = workId,
+                                tagId = entity.id,
+                                source = TagSource.Import,
+                                workSourceId = record.id,
+                            ),
+                        )
+                    }
+                }
             }
 
-            // external_ref：挂在第一张图上，page = 0 表示 work 级
-            database.externalRefs.upsert(
-                ExternalRef(
-                    site = sidecar.site,
-                    post = sidecar.workId,
-                    page = 0,
-                    assetId = assetIds.first(),
-                    url = sidecar.url,
-                    payload = LibrarySidecar.encode(sidecar),
-                    createdAt = now,
-                ),
-            )
-
-            // tags：词表里没有的也会新建为来源标签（importer.md §2.2）
-            sidecar.tags.forEach { tag ->
-                val entity = database.tags.resolveOrCreate(tag.name, tag.category) ?: return@forEach
+            // 手工标签是用户数据，v3 按 canonical 名称/分类保存。
+            sidecar.userTags.forEach { userTag ->
+                val entity = database.tags.resolveOrCreate(userTag.name, userTag.category)
+                    ?: return@forEach
                 database.taggings.upsert(
                     Tagging(
                         targetKind = TagTargetKind.Work,
                         targetId = workId,
                         tagId = entity.id,
-                        source = TagSource.Import,
+                        source = TagSource.Manual,
                         review = TagReview.Accepted,
                         createdAt = now,
                     ),
                 )
             }
+
+            // artist 资料可重新联网获取；关系本身按稳定 artist_id 恢复。
+            sidecar.artists.forEach { artist ->
+                database.artists.bindWorkArtist(
+                    workId = workId,
+                    artistId = artist.artistId,
+                    origin = artist.origin,
+                    confirmed = true,
+                    createdAt = now,
+                )
+            }
         }
 
         return WorkOutcome.Recovered(assets = linked, problems = problems)
+    }
+
+    /**
+     * 从来源原始标签恢复 canonical 投影。
+     *
+     * 旧运行时对 nhentai/e-hentai 会把任意来源标签建成统一词表标签，重建时保留
+     * 这一行为；Pixiv 只接受已经由词表/alias/映射服务解析出来的 canonical 标签，
+     * 不能把日文原始标签直接当作 Danbooru canonical。
+     */
+    private fun canonicalTagFor(site: String, rawName: String, rawCategory: String?): Tag? =
+        if (site.equals("pixiv", ignoreCase = true)) {
+            database.tags.resolve(rawName)
+        } else {
+            database.tags.resolveOrCreate(
+                rawName,
+                canonicalCategoryFor(site, rawCategory),
+            )
+        }
+
+    private fun canonicalCategoryFor(site: String, rawCategory: String?): String {
+        val raw = rawCategory?.lowercase()
+        return when (site.lowercase()) {
+            "nhentai", "e-hentai", "exhentai" -> when (raw) {
+                "artist" -> "artist"
+                "parody", "series" -> "copyright"
+                "character" -> "character"
+                else -> "general"
+            }
+            else -> raw?.takeIf {
+                it in setOf("general", "artist", "copyright", "character", "meta")
+            } ?: "general"
+        }
     }
 
     // ------------------------------------------------------------ asset

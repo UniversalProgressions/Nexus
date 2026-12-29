@@ -76,7 +76,8 @@ class GalleryDirectoryMigrationTest {
 
         assertEquals(1, result.migrated)
         assertTrue(result.problems.isEmpty())
-        val newDir = File(root, "gallery/${workId.asUuidString()}")
+        val uuid = workId.asUuidString()
+        val newDir = File(root, "gallery/${uuid.take(2)}/${uuid.drop(2).take(2)}/$uuid")
         assertTrue(newDir.isDirectory)
         assertEquals("aaa", File(newDir, "1.jpg").readText())
         assertFalse(oldDir.exists())
@@ -111,7 +112,9 @@ class GalleryDirectoryMigrationTest {
                 sidecarPath = File(oldDir, ".nexus.json").absolutePath,
             ),
         )
-        val target = File(root, "gallery/${workId.asUuidString()}").apply { mkdirs() }
+        val uuid = workId.asUuidString()
+        val target = File(root, "gallery/${uuid.take(2)}/${uuid.drop(2).take(2)}/$uuid")
+            .apply { mkdirs() }
 
         val result = GalleryDirectoryMigration(database).migrateLegacyNhentaiDirectories(root)
 
@@ -119,5 +122,66 @@ class GalleryDirectoryMigrationTest {
         assertEquals(1, result.problems.size)
         assertTrue(oldDir.isDirectory)
         assertTrue(target.isDirectory)
+    }
+
+    @Test
+    fun `one level gallery folders move under uuid buckets`() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
+        driver.execute(null, "PRAGMA foreign_keys = ON", 0)
+        val database = NexusDatabase(driver)
+        val root = tmp.newFolder("Nexus")
+        val workId = IdFactory.random()
+        val uuid = workId.asUuidString()
+        val oldDir = File(root, "gallery/$uuid").apply { mkdirs() }
+        File(oldDir, "1.jpg").writeText("aaa")
+        File(oldDir, ".nexus.json").writeText("{}")
+        database.works.insert(
+            Work(
+                id = workId,
+                title = "one level",
+                createdAt = 1L,
+                source = WorkSource("nhentai", "691431"),
+                layout = WorkLayout.Folder,
+                folderPath = oldDir.absolutePath,
+                sidecarPath = File(oldDir, ".nexus.json").absolutePath,
+            ),
+        )
+        val assetId = IdFactory.random()
+        database.assets.insert(
+            Asset(
+                id = assetId,
+                contentHash = ContentHash(ByteArray(32) { 2 }),
+                indexedAt = 1L,
+                fileSourceSite = "nhentai",
+            ),
+        )
+        database.assets.insertLocation(
+            AssetLocation(
+                id = IdFactory.random(),
+                assetId = assetId,
+                deviceId = "local",
+                path = File(oldDir, "1.jpg").absolutePath,
+                rootId = "shared",
+                size = 3L,
+                mtimeSeconds = 1L,
+                kind = LocationKind.Managed,
+                isPrimary = true,
+            ),
+        )
+        database.works.addAsset(workId, assetId, position = 0)
+
+        val result = GalleryDirectoryMigration(database).migrateOneLevelGalleries(root)
+
+        assertEquals(1, result.migrated)
+        val newDir = LibraryPath.Gallery(root, uuid).workDir
+        assertTrue(newDir.isDirectory)
+        assertEquals("aaa", File(newDir, "1.jpg").readText())
+        assertFalse(oldDir.exists())
+        assertEquals(newDir.absolutePath, database.works.findById(workId)!!.folderPath)
+        assertEquals(
+            File(newDir, "1.jpg").absolutePath,
+            database.assets.locationsOf(assetId).single().path,
+        )
+        assertEquals(0, GalleryDirectoryMigration(database).migrateOneLevelGalleries(root).migrated)
     }
 }

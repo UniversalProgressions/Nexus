@@ -119,6 +119,10 @@ object AppGraph {
                     runCatching {
                         GalleryDirectoryMigration(db).migrateLegacyNhentaiDirectories(libraryRoot(app))
                     }.onFailure { Log.w("NexusMigration", "gallery directory migration failed", it) }
+                    // 已处于 gallery/<uuid>/ 的一层目录迁到两级 UUID 桶。
+                    runCatching {
+                        GalleryDirectoryMigration(db).migrateOneLevelGalleries(libraryRoot(app))
+                    }.onFailure { Log.w("NexusMigration", "gallery bucket migration failed", it) }
                     // 旧多成员 work：按自然序把 position 固化，并启用 work_asset_order 唯一索引。
                     runCatching { WorkMemberPositionBackfill.run(db) }
                         .onFailure { Log.w("NexusMigration", "member position backfill failed", it) }

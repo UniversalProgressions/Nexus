@@ -2,6 +2,7 @@ package io.github.universalprogressions.nexus.importer
 
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.importer.layout.DanbooruPostSidecar
+import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3
 import io.github.universalprogressions.nexus.importer.layout.LibraryPath
 import io.github.universalprogressions.nexus.importer.layout.LibrarySidecar
 import io.github.universalprogressions.nexus.model.Id
@@ -181,6 +182,7 @@ class WorkDeleter(
     private fun isOurSidecar(file: File): Boolean {
         val text = runCatching { file.readText() }.getOrNull() ?: return false
         return LibrarySidecar.decodeOrNull(text) != null ||
+            GallerySidecarV3.decodeOrNull(text) != null ||
             DanbooruPostSidecar.decodeOrNull(text) != null
     }
 

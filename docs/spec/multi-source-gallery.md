@@ -1,10 +1,11 @@
 # 多来源画廊与来源内资产身份（e-hentai / nhentai）
 
-> 状态：v1 · 2026-12-28 · **设计定稿；尚未施工**。本页是施工前冻结的基线。
+> 状态：v1 · 2026-12-28 · **主体已实现；Phase 1B 正在升级布局与 sidecar v3**。
 > **2026-12-29 后续：** 作为后续作者补充采集的基础，新的
 > [artist-supplement.md](artist-supplement.md) 将 gallery 升级为两层 UUID 分桶，并统一
 > 来源 schema、sidecar v3 和数据库重设。本页记录已实现的一层布局与多来源基础；
-> 迁移开始前当前实现不变，涉及未来布局/模型的冲突以新页为准。
+> 运行时已切到两层 gallery 与 sidecar v3；旧 schema 清理和 DB 重建尚未完成，
+> 涉及未来布局/模型的冲突以新页为准。
 > 施工进展（2026-12-28）：**第 1–5、7 步已完成；第 6 步暂缓**。3.sqm 已落地并真机迁移成功——
 > `asset.file_source_site` + `(file_source_site, content_hash)` 唯一、
 > `work_source`/`work_source_tag` 建表并回填、`work_asset.position` 及唯一索引、

@@ -41,8 +41,11 @@ class LibraryPathTest {
         )
 
         assertTrue(path is LibraryPath.Gallery)
-        assertEquals(File(root, "gallery/internal-work-uuid"), path.workDir)
-        assertEquals(File(root, "gallery/internal-work-uuid/.nexus.json"), path.sidecarFile)
+        assertEquals(File(root, "gallery/in/te/internal-work-uuid"), path.workDir)
+        assertEquals(
+            File(root, "gallery/in/te/internal-work-uuid/.nexus.json"),
+            path.sidecarFile,
+        )
     }
 
     @Test

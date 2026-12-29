@@ -106,34 +106,15 @@ class LibraryOrganizer(
             return@withContext Result.Failed(Reason.TargetExists)
         }
 
-        val workSources = database.works.sources(workId)
-        val fileSourceSite = database.works.members(workId)
-            .asSequence()
-            .mapNotNull { database.assets.findById(it.assetId)?.fileSourceSite }
-            .firstOrNull()
-            ?: style.site
-        val sidecar = LibrarySidecar(
-            site = style.site,
-            workId = style.workId,
-            kind = style.kind,
-            title = work.title,
-            url = style.url.orEmpty(),
-            fetchedAt = System.currentTimeMillis(),
-            artist = style.artist,
-            tags = style.tags,
-            fileSourceSite = fileSourceSite,
-            sources = workSources.map { source ->
-                LibrarySidecar.Source(
-                    id = source.id.asUuidString(),
-                    site = source.site,
-                    sourceKind = source.sourceKind,
-                    sourceId = source.sourceId,
-                    url = source.url.orEmpty(),
-                    metadataJson = source.metadataJson,
-                    fetchedAt = source.fetchedAt,
-                )
+        val sidecar = GallerySidecarV3Builder.build(
+            database = database,
+            workId = workId,
+            fallbackFileSourceSite = style.site,
+            fallbackUrl = style.url,
+            fallbackSourceTags = style.tags.map {
+                GallerySidecarV3.SourceTag(rawName = it.name, rawCategory = it.category)
             },
-        )
+        ) ?: return@withContext Result.Failed(Reason.WorkNotFound)
 
         // ── copy-first：先落盘，再动 DB ────────────────────────────
         //

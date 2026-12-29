@@ -8,8 +8,8 @@ import kotlinx.serialization.json.JsonObject
 /**
  * 来源中立 gallery Work 的 **sidecar v3 目标格式**。
  *
- * 这是 Phase 1 的冻结结构，但还没有接入运行时写入/恢复路径：当前代码仍读写
- * [LibrarySidecar]（v2）。等一次性迁移和破坏性 DB 重设完成后，再切换到本格式。
+ * 这是 gallery Work 的当前运行时格式。旧的 [LibrarySidecar]（v2）只在一次性
+ * 迁移和恢复兜底时读取，不再由运行时写入。
  *
  * ## 与 v2 的关键区别
  *

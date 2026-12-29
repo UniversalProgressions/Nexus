@@ -9,6 +9,7 @@ import io.github.universalprogressions.nexus.importer.StaleRecordCleaner
 import io.github.universalprogressions.nexus.importflow.DanbooruPostDownloader
 import io.github.universalprogressions.nexus.importer.DanbooruMetadataBackfill
 import io.github.universalprogressions.nexus.importer.layout.GalleryDirectoryMigration
+import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryPath
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
@@ -460,18 +461,28 @@ class StorageViewModel(
         val site = work.source?.site ?: LibraryPath.SITE_NHENTAI
         val post = work.source?.post ?: work.id.asUuidString()
 
-        val sidecar = work.sidecarPath
+        val text = work.sidecarPath
             ?.let { path -> runCatching { File(path).readText() }.getOrNull() }
-            ?.let(LibrarySidecar::decodeOrNull)
+        val sidecar = text?.let(LibrarySidecar::decodeOrNull)
+        val current = text?.let(GallerySidecarV3::decodeOrNull)
+        val firstSource = current?.sources?.firstOrNull()
 
         return LibraryOrganizer.Style(
             site = site,
             workId = post,
-            kind = sidecar?.kind
+            kind = firstSource?.sourceKind
+                ?: sidecar?.kind
                 ?: if (site == LibraryPath.SITE_NHENTAI) "gallery" else "artist_post",
             artist = sidecar?.artist,
-            tags = sidecar?.tags.orEmpty(),
-            url = sidecar?.url,
+            tags = current?.sources?.flatMap { source ->
+                source.tags.map {
+                    LibrarySidecar.Tag(
+                        name = it.rawName,
+                        category = it.rawCategory ?: "general",
+                    )
+                }
+            } ?: sidecar?.tags.orEmpty(),
+            url = firstSource?.url?.takeIf { it.isNotBlank() } ?: sidecar?.url,
         )
     }
 

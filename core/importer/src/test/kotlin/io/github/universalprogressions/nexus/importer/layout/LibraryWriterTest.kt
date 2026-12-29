@@ -47,12 +47,7 @@ class LibraryWriterTest {
                     LibraryWriter.SourceFile(a, page = 1),
                     LibraryWriter.SourceFile(b, page = 2),
                 ),
-                sidecar = LibrarySidecar(
-                    site = "nhentai",
-                    workId = "691431",
-                    kind = "gallery",
-                    title = "Some Title",
-                ),
+                sidecar = sidecar("nhentai", "691431", "gallery", "Some Title"),
             ),
         )
 
@@ -70,7 +65,7 @@ class LibraryWriterTest {
         // sidecar 在，且记录了成员
         val sidecarFile = File(root, "nhentai/691/691431/.nexus.json")
         assertTrue(sidecarFile.isFile)
-        val sidecar = LibrarySidecar.decodeOrNull(sidecarFile.readText())
+        val sidecar = GallerySidecarV3.decodeOrNull(sidecarFile.readText())
         assertNotNull(sidecar)
         assertEquals(setOf("1.jpg", "2.jpg"), sidecar!!.files.map { it.name }.toSet())
 
@@ -81,7 +76,7 @@ class LibraryWriterTest {
     }
 
     @Test
-    fun `sidecar records page numbers and sha256`() = runTest {
+    fun `sidecar records sha256 and file order`() = runTest {
         val src = tmp.newFolder("src")
         val a = file(src, "1.jpg", "aaa")
         val root = tmp.newFolder("Nexus")
@@ -90,17 +85,15 @@ class LibraryWriterTest {
             LibraryWriter.Request(
                 target = LibraryPath.Nhentai(root, "1"),
                 files = listOf(LibraryWriter.SourceFile(a, page = 7)),
-                sidecar = LibrarySidecar(site = "nhentai", workId = "1", kind = "gallery"),
+                sidecar = sidecar("nhentai", "1", "gallery"),
             ),
         )
 
-        val sidecar = LibrarySidecar.decodeOrNull(
+        val sidecar = GallerySidecarV3.decodeOrNull(
             File(root, "nhentai/000/1/.nexus.json").readText(),
         )!!
         val ref = sidecar.files.single()
         assertEquals("1.jpg", ref.name)
-        assertEquals(7, ref.page)
-        assertEquals(3L, ref.size)
         // sha256 存的是十六进制，可以直接与 sidecar 的字段对比
         assertEquals(hasher.hash(File(root, "nhentai/000/1/1.jpg")).toHex(), ref.sha256)
     }
@@ -117,7 +110,7 @@ class LibraryWriterTest {
             LibraryWriter.Request(
                 target = LibraryPath.Nhentai(root, "1"),
                 files = listOf(LibraryWriter.SourceFile(a)),
-                sidecar = LibrarySidecar(site = "nhentai", workId = "1", kind = "gallery"),
+                sidecar = sidecar("nhentai", "1", "gallery"),
                 deleteSource = false,
             ),
         )
@@ -142,7 +135,7 @@ class LibraryWriterTest {
                     LibraryWriter.SourceFile(a),
                     LibraryWriter.SourceFile(missing),
                 ),
-                sidecar = LibrarySidecar(site = "nhentai", workId = "1", kind = "gallery"),
+                sidecar = sidecar("nhentai", "1", "gallery"),
             ),
         )
 
@@ -169,7 +162,7 @@ class LibraryWriterTest {
             LibraryWriter.Request(
                 target = target,
                 files = listOf(LibraryWriter.SourceFile(a1)),
-                sidecar = LibrarySidecar(site = "nhentai", workId = "1", kind = "gallery"),
+                sidecar = sidecar("nhentai", "1", "gallery"),
             ),
         )
 
@@ -180,7 +173,7 @@ class LibraryWriterTest {
             LibraryWriter.Request(
                 target = target,
                 files = listOf(LibraryWriter.SourceFile(a2)),
-                sidecar = LibrarySidecar(site = "nhentai", workId = "1", kind = "gallery"),
+                sidecar = sidecar("nhentai", "1", "gallery"),
             ),
         )
 
@@ -203,7 +196,7 @@ class LibraryWriterTest {
             LibraryWriter.Request(
                 target = target,
                 files = listOf(LibraryWriter.SourceFile(file(src1, "1.jpg", "aaa"))),
-                sidecar = LibrarySidecar(site = "nhentai", workId = "1", kind = "gallery"),
+                sidecar = sidecar("nhentai", "1", "gallery"),
             ),
         )
 
@@ -212,7 +205,7 @@ class LibraryWriterTest {
             LibraryWriter.Request(
                 target = target,
                 files = listOf(LibraryWriter.SourceFile(file(src2, "1.jpg", "zzz"))),
-                sidecar = LibrarySidecar(site = "nhentai", workId = "1", kind = "gallery"),
+                sidecar = sidecar("nhentai", "1", "gallery"),
             ),
         )
 
@@ -239,11 +232,7 @@ class LibraryWriterTest {
                     LibraryWriter.SourceFile(a, name = "0001_123_${a.name}", page = 1),
                     LibraryWriter.SourceFile(b, name = "0002_456_${b.name}", page = 2),
                 ),
-                sidecar = LibrarySidecar(
-                    site = "danbooru",
-                    workId = "12345",
-                    kind = "pool",
-                ),
+                sidecar = sidecar("danbooru", "12345", "pool"),
             ),
         )
 
@@ -275,22 +264,17 @@ class LibraryWriterTest {
             LibraryWriter.Request(
                 target = LibraryPath.Pixiv(root, "111", "222", multiFile = false),
                 files = listOf(LibraryWriter.SourceFile(a)),
-                sidecar = LibrarySidecar(
-                    site = "pixiv",
-                    workId = "222",
-                    kind = "illust",
-                    title = "Title",
-                    artist = LibrarySidecar.Artist(id = "111", name = "someone"),
-                ),
+                sidecar = sidecar("pixiv", "222", "illust", "Title"),
             ),
         )
 
-        val sidecar = LibrarySidecar.decodeOrNull(
+        val sidecar = GallerySidecarV3.decodeOrNull(
             File(root, "pixiv/111/222.json").readText(),
         )!!
-        assertEquals("pixiv", sidecar.site)
-        assertEquals("222", sidecar.workId)
-        assertEquals("111", sidecar.artist!!.id)
+        assertEquals("pixiv", sidecar.fileSourceSite)
+        assertEquals("pixiv", sidecar.sources.single().site)
+        assertEquals("222", sidecar.work.id)
+        assertEquals("Title", sidecar.work.title)
         assertEquals("1.jpg", sidecar.files.single().name)
     }
 
@@ -316,6 +300,19 @@ class LibraryWriterTest {
 
     private fun file(dir: File, name: String, content: String): File =
         File(dir, name).apply { writeText(content) }
+
+    private fun sidecar(
+        site: String,
+        workId: String,
+        kind: String,
+        title: String = "",
+    ): GallerySidecarV3 = GallerySidecarV3(
+        work = GallerySidecarV3.WorkRef(id = workId, title = title),
+        fileSourceSite = site,
+        sources = listOf(
+            GallerySidecarV3.Source(site = site, sourceKind = kind, sourceId = workId),
+        ),
+    )
 
     /** 内容就是字符串本身，够测试用，且确定性强。 */
     private class TestHasher : Hasher {

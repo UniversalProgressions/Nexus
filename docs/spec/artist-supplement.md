@@ -428,8 +428,8 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 
 - **1A（2026-12-29 已完成）**：追加新表/列、sidecar v3 的独立读写类与测试；
   当前运行时仍使用旧的 `work`/`tagging` 和 v2 sidecar，不能把新表当作运行状态；
-- **1B（进行中，2026-12-29 已开始）**：一次性迁移旧数据、两层 gallery 搬迁、删除旧 schema 并重建 DB，
-  然后才切换运行时读写。
+- **1B（进行中，2026-12-29 已开始）**：运行时已切到 sidecar v3 和两级 gallery 路径，
+  恢复仍可读 v2；剩余工作是一次性导出接入、旧 schema 清理和破坏性 DB 重建。
 
 - 实现新的 SQLDelight schema：删冗余表/列，保留 MD5，加入 artist、tag 外部 id、
   alias 状态、来源标签映射等新表；整改 `work_source_tag`；
@@ -515,5 +515,11 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
   tag id；旧数据映射不丢。导入和服务路径同时写入 `tagging_origin`。
 - 2026-12-29：实现纯函数 v2→v3 sidecar 转换器与基于旧 DB 的一次性导出服务；
   导出内部 Work UUID、来源标签、手工标签和 artist 关联，补算缺失 sha256，
-  并把旧来源 payload 的 `tags` 移出来源级、补 `payload_schema`。服务尚未接入启动流程，
-  运行时也尚未切换到 v3。
+  并把旧来源 payload 的 `tags` 移出来源级、补 `payload_schema`。服务本身尚未接入
+  启动流程。
+- 2026-12-29：运行时切换第一阶段：gallery 写入、整理、下载与恢复改为 v3；恢复仍能
+  直接读取旧 v2（无 DB 时生成新 UUID，有 DB 时复用来源对应 Work）；整理/下载写入的
+  v3 组合来源标签、手工标签、来源标签和 artist 关系。`LibraryWriter` 修复了复用
+  文件排在页尾的顺序问题。gallery 目录改为两级 UUID 桶，并增加一层目录迁移。
+- 2026-12-29：`work_artist` 不再依赖 `danbooru_artist` 资料缓存，数据库清空后可按
+  sidecar 的 `artist_id + origin` 重建关系。

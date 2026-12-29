@@ -5,7 +5,7 @@ import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryPath
-import io.github.universalprogressions.nexus.importer.layout.LibrarySidecar
+import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
 import io.github.universalprogressions.nexus.nhentai.NhentaiGallery
 import io.github.universalprogressions.nexus.nhentai.NhentaiImage
@@ -51,14 +51,15 @@ class NhentaiDirectDownloaderTest {
 
         assertTrue(result.toString(), result is NhentaiDirectResult.Success)
         result as NhentaiDirectResult.Success
-        val workDir = File(root, "gallery/${result.workId.asUuidString()}")
+        val uuid = result.workId.asUuidString()
+        val workDir = File(root, "gallery/${uuid.take(2)}/${uuid.drop(2).take(2)}/$uuid")
         assertEquals(workDir.absolutePath, result.target.workDir.absolutePath)
         assertEquals("page-one", File(workDir, "0001.jpg").readText())
         assertEquals("page-two", File(workDir, "0002.jpg").readText())
         assertTrue(File(workDir, ".nexus.json").isFile)
 
-        val sidecar = LibrarySidecar.decodeOrNull(File(workDir, ".nexus.json").readText())!!
-        assertEquals(2, sidecar.schema)
+        val sidecar = GallerySidecarV3.decodeOrNull(File(workDir, ".nexus.json").readText())!!
+        assertEquals(3, sidecar.schema)
         assertEquals("nhentai", sidecar.fileSourceSite)
         assertEquals("nhentai", sidecar.sources.single().site)
         assertEquals(workDir.absolutePath, db.works.findById(result.workId)!!.folderPath)

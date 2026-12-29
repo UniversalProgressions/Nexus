@@ -84,18 +84,18 @@ class LibraryOrganizerTest {
         result as LibraryOrganizer.Result.Success
 
         // e-hentai/nhentai 共用来源中立的 gallery/<内部 workId>/（不再用 gallery_id）
-        val workDir = File(root, "gallery/${workId.asUuidString()}")
+        val workDir = galleryDir(root, workId)
         assertEquals("aaa", File(workDir, "1.jpg").readText())
         assertEquals("bbb", File(workDir, "2.jpg").readText())
 
         // sidecar 在，且记录了成员
         val sidecarFile = File(workDir, ".nexus.json")
         assertTrue(sidecarFile.isFile)
-        val sidecar = LibrarySidecar.decodeOrNull(sidecarFile.readText())!!
-        assertEquals(2, sidecar.schema)
+        val sidecar = GallerySidecarV3.decodeOrNull(sidecarFile.readText())!!
+        assertEquals(3, sidecar.schema)
         assertEquals("nhentai", sidecar.fileSourceSite)
-        assertEquals("nhentai", sidecar.site)
-        assertEquals("691431", sidecar.workId)
+        assertEquals("nhentai", sidecar.sources.single().site)
+        assertEquals(workId.asUuidString(), sidecar.work.id)
         assertEquals(setOf("1.jpg", "2.jpg"), sidecar.files.map { it.name }.toSet())
         val sourceRef = sidecar.sources.single()
         assertEquals("nhentai", sourceRef.site)
@@ -133,7 +133,7 @@ class LibraryOrganizerTest {
         )
         assertEquals(WorkLayout.Folder, work.layout)
         assertEquals(
-            File(root, "gallery/${workId.asUuidString()}").absolutePath,
+            galleryDir(root, workId).absolutePath,
             work.folderPath,
         )
         assertTrue(work.sidecarPath!!.endsWith(".nexus.json"))
@@ -168,7 +168,7 @@ class LibraryOrganizerTest {
         assertTrue(
             "路径应指向 Nexus 布局：${locations.map { it.path }}",
             locations.any {
-                it.path.contains("${File.separator}gallery${File.separator}${workId.asUuidString()}")
+                it.path.startsWith(galleryDir(root, workId).absolutePath + File.separator)
             },
         )
     }
@@ -194,7 +194,7 @@ class LibraryOrganizerTest {
 
         assertTrue(result is LibraryOrganizer.Result.AlreadyManaged)
         // 什么都没写
-        assertFalse(File(root, "gallery/${workId.asUuidString()}").exists())
+        assertFalse(galleryDir(root, workId).exists())
     }
 
     @Test
@@ -209,7 +209,7 @@ class LibraryOrganizerTest {
 
         val root = tmp.newFolder("Nexus")
         // 目标目录已经存在（比如之前整理过、或用户自己建的）
-        File(root, "gallery/${workId.asUuidString()}").mkdirs()
+        galleryDir(root, workId).mkdirs()
 
         val result = organizer.organize(
             workId = workId,
@@ -343,6 +343,11 @@ class LibraryOrganizerTest {
 
     private fun file(dir: File, name: String, content: String): File =
         File(dir, name).apply { writeText(content) }
+
+    private fun galleryDir(root: File, workId: Id): File {
+        val uuid = workId.asUuidString()
+        return File(root, "gallery/${uuid.take(2)}/${uuid.drop(2).take(2)}/$uuid")
+    }
 
     private fun insertWork(
         layout: WorkLayout,

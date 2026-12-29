@@ -57,16 +57,22 @@ sealed interface LibraryPath {
         }
 
     /**
-     * e-hentai / nhentai 共用的来源中立画廊目录：`{root}/gallery/{workId}/`。
+     * e-hentai / nhentai / Pixiv 共用的来源中立画廊目录：
+     * `{root}/gallery/{uuid[0:2]}/{uuid[2:4]}/{workId}/`。
      *
      * 目录名用内部 Work UUID，而不是任一来源的 gallery id：同一 Work 以后可能同时
-     * 拥有 e-hentai 和 nhentai 两条来源元数据，目录不能跟着来源变。
+     * 拥有 e-hentai 和 nhentai 两条来源元数据，目录不能跟着来源变。UUID 前四个
+     * 十六进制字符做两级桶；完整目录名仍保留标准带连字符形式。
      */
     data class Gallery(
         val root: File,
         override val workId: String,
     ) : LibraryPath {
-        override val parentDir: File get() = File(root, DIR_GALLERY)
+        override val parentDir: File
+            get() = File(
+                File(File(root, DIR_GALLERY), bucket(workId, 0)),
+                bucket(workId, 2),
+            )
         override val isFolder: Boolean get() = true
     }
 
@@ -184,6 +190,10 @@ sealed interface LibraryPath {
             val id = galleryId.toLongOrNull() ?: 0L
             return ((id / 1000L).coerceAtLeast(0L)).toString().padStart(3, '0')
         }
+
+        /** 从 UUID 字符串的指定位置取两位桶名；异常短值用 0 补齐，不让路径计算崩掉。 */
+        private fun bucket(id: String, start: Int): String =
+            id.drop(start).take(2).padEnd(2, '0')
 
         /** 多文件 work 的 sidecar 文件名（隐藏文件，免得在文件管理器里很吵）。 */
         const val SIDECAR_FOLDER_NAME = ".nexus.json"
