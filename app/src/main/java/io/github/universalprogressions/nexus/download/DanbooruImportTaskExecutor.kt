@@ -15,6 +15,7 @@ import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.DanbooruPostImporter
 import io.github.universalprogressions.nexus.importer.DanbooruTreeImporter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.DanbooruPoolRecorder
 import io.github.universalprogressions.nexus.importflow.DanbooruPostDownloader
 import io.github.universalprogressions.nexus.queue.DownloadTask
 import io.github.universalprogressions.nexus.queue.TaskProgress
@@ -112,6 +113,30 @@ class DanbooruImportTaskExecutor(private val context: Context) : DownloadTaskExe
                 message = "正在下载 ${index + 1}/${targets.size}",
             )
             onProgress(progress)
+        }
+
+        // Danbooru pool 是独立的来源 Pool：只有全部可下载 post 都成功后，才把
+        // pool 顺序写成新 Pool 与 v4 sidecar，避免留下一个不完整成员的 Pool。
+        if (failures.isEmpty() && ref is DanbooruPoolRef) {
+            progress = progress.copy(message = "正在记录 Danbooru 画集…")
+            onProgress(progress)
+            try {
+                val pool = fetched.pool ?: client.fetchPool(ref.poolId, ref.siteRoot)
+                withContext(Dispatchers.IO) {
+                    DanbooruPoolRecorder(database).record(
+                        pool = pool,
+                        orderedPosts = fetched.nodes,
+                        libraryRoot = root,
+                        siteRoot = ref.siteRoot,
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                return TaskExecutionOutcome.Failed(
+                    "图片已下载，但写 Danbooru Pool 失败：${e.message ?: e.javaClass.simpleName}",
+                )
+            }
         }
 
         return if (failures.isEmpty()) {

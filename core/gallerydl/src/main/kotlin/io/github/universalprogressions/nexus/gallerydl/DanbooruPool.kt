@@ -17,6 +17,11 @@ data class DanbooruPoolDto(
     @SerialName("post_count") val postCount: Int = 0,
     @SerialName("post_ids") val postIds: List<Long> = emptyList(),
     @SerialName("is_deleted") val isDeleted: Boolean = false,
+    val category: String = "",
+    val description: String = "",
+    @SerialName("tag_string") val tagString: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
 ) {
     /** 给 UI 的短标签：`pool 32863（name）`。 */
     fun label(): String = if (name.isBlank()) "pool $id" else "pool $id（$name）"

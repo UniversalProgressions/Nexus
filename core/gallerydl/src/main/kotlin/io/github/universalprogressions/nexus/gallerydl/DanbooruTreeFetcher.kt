@@ -148,7 +148,7 @@ class DanbooruTreeFetcher(
         val contents = client.fetchPoolContents(poolId, siteRoot, limit = pageSize)
         val nodes = contents.posts
         onProgress(TraversalProgress(TraversalProgress.Phase.Collection, nodes.size, nodes.size))
-        DanbooruTree(rootId = nodes.first().id, nodes = nodes)
+        DanbooruTree(rootId = nodes.first().id, nodes = nodes, pool = contents.pool)
     }
 
     /**
@@ -192,6 +192,8 @@ class DanbooruTreeFetcher(
 data class DanbooruTree(
     val rootId: Long,
     val nodes: List<DanbooruPostDto>,
+    /** 仅 pool 拉取时有值；search/tree 没有 Pool 归属。 */
+    val pool: DanbooruPoolDto? = null,
 ) {
     init {
         require(nodes.isNotEmpty()) { "tree must have at least one node" }

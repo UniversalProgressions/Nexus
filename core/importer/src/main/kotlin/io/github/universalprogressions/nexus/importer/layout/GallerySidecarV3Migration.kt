@@ -141,13 +141,17 @@ object GallerySidecarV3Migration {
      * payload 只保留来源自己的规范化字段，标签由 `sources[].tags[]` 表达。
      * 无法解析的 JSON 不猜，返回 null；调用方应保留原文字段以便排错。
      */
-    fun normalizeMetadata(site: String, metadataJson: String?): JsonObject? {
+    fun normalizeMetadata(
+        site: String,
+        metadataJson: String?,
+        sourceKind: String? = null,
+    ): JsonObject? {
         if (metadataJson.isNullOrBlank()) return null
         val parsed = runCatching { Json.parseToJsonElement(metadataJson) }.getOrNull() ?: return null
         val objectValue = parsed as? JsonObject ?: buildJsonObject { put("value", parsed) }
         return buildJsonObject {
             if ("payload_schema" !in objectValue) {
-                put("payload_schema", payloadSchemaFor(site))
+                put("payload_schema", payloadSchemaFor(site, sourceKind))
             }
             objectValue.forEach { (key, value) ->
                 if (key != "tags") put(key, value)
@@ -155,11 +159,12 @@ object GallerySidecarV3Migration {
         }
     }
 
-    fun payloadSchemaFor(site: String): String = when (site) {
-        "nhentai" -> "nhentai.gallery.v1"
-        "e-hentai" -> "ehentai.gallery.v1"
-        "danbooru" -> "danbooru.post.v1"
-        "pixiv" -> "pixiv.illust.v1"
+    fun payloadSchemaFor(site: String, sourceKind: String? = null): String = when {
+        site == "danbooru" && sourceKind == "pool" -> "danbooru.pool.v1"
+        site == "nhentai" -> "nhentai.gallery.v1"
+        site == "e-hentai" -> "ehentai.gallery.v1"
+        site == "danbooru" -> "danbooru.post.v1"
+        site == "pixiv" -> "pixiv.illust.v1"
         else -> "${site.ifBlank { "unknown" }}.source.v1"
     }
 

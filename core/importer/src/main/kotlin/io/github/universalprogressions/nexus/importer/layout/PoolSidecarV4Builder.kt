@@ -25,6 +25,7 @@ object PoolSidecarV4Builder {
                 metadata = GallerySidecarV3Migration.normalizeMetadata(
                     source.site,
                     source.metadataJson,
+                    source.sourceKind,
                 ),
                 tags = database.pools.tagsOfSource(source.id).map { tag ->
                     SidecarSourceTagV4(

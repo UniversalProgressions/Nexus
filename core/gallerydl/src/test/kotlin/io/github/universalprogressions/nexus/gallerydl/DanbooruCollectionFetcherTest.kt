@@ -99,6 +99,8 @@ class DanbooruCollectionFetcherTest {
         val tree = fetcher.fetchPool(32863, siteRoot())
 
         assertEquals(listOf(2L, 1L), tree.nodes.map { it.id })
+        assertEquals(32863L, tree.pool?.id)
+        assertEquals("Test Pool", tree.pool?.name)
         assertTrue(
             "pool 应该用 ordpool 搜索，实际：$requestedPaths",
             requestedPaths.any { it.contains("ordpool") },

@@ -24,6 +24,7 @@ object WorkSidecarV4Builder {
                 metadata = GallerySidecarV3Migration.normalizeMetadata(
                     source.site,
                     source.metadataJson,
+                    source.sourceKind,
                 ),
                 tags = database.works.sourceTags(source.id).map { tag ->
                     SidecarSourceTagV4(

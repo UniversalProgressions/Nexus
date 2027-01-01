@@ -89,7 +89,9 @@
   sidecar 错误下次启动可重试，不删除旧数据）。已新增单 Work 影子同步入口，并接入
   LibraryOrganizer 与 GalleryWorkCommitter：Pixiv、nhentai、e-hentai 等导入/更新在整理
   完成后会创建或刷新来源 Pool 并写出 v4 sidecar；Danbooru post 导入仍直接写 Work v4。
-  删除 Asset、Asset 页的移出入口仍待实现。
+  Danbooru pool 导入成功后按 ordpool 顺序写来源 Pool、来源 metadata/tags 与
+  `.nexus-pool.json`；重复导入会刷新成员与来源层，保留用户层。删除 Asset、Asset 页的
+  移出入口仍待实现。
   以下保留实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：

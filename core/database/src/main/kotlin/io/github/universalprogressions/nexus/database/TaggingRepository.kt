@@ -83,6 +83,20 @@ class TaggingRepository(private val db: NexusDb) {
         queries.deleteTaggingsForTarget(kind.wireName, targetId.toBytes())
     }
 
+    /** 只删除某个来源的断言，保留用户手动标签。 */
+    fun deleteBySource(kind: TagTargetKind, targetId: Id, source: TagSource) {
+        forTarget(kind, targetId)
+            .filter { it.source == source }
+            .forEach { tagging ->
+                queries.deleteTaggingRow(
+                    kind.wireName,
+                    targetId.toBytes(),
+                    tagging.tagId.toBytes(),
+                    source.wireName,
+                )
+            }
+    }
+
     // ------------------------------------------------------------ provenance
 
     /**
