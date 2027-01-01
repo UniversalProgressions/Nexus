@@ -65,6 +65,7 @@ import io.github.universalprogressions.nexus.phoneapi.PHONE_API_PORT
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalContext
+import java.io.File
 
 /**
  * 存储管理：库根、整理、恢复。
@@ -80,6 +81,7 @@ fun StorageScreen(
     bottomBar: @Composable () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    var userBackupFiles by remember { mutableStateOf<List<File>?>(null) }
 
     // 从系统设置授予「所有文件访问」后回到这里时，重新检查库根。
     // 否则会继续显示进入本页时的旧状态，恢复按钮仍是禁用/旧的错误。
@@ -114,6 +116,52 @@ fun StorageScreen(
         BackfillReportDialog(report = report, onDismiss = vm::dismissBackfillReport)
     }
 
+    state.userBackupMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = vm::dismissUserBackupMessage,
+            title = { Text("用户数据备份") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = vm::dismissUserBackupMessage) { Text("知道了") }
+            },
+        )
+    }
+    state.userBackupError?.let { message ->
+        AlertDialog(
+            onDismissRequest = vm::dismissUserBackupMessage,
+            title = { Text("用户数据备份失败") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = vm::dismissUserBackupMessage) { Text("知道了") }
+            },
+        )
+    }
+    userBackupFiles?.let { files ->
+        AlertDialog(
+            onDismissRequest = { userBackupFiles = null },
+            title = { Text("从用户数据备份恢复") },
+            text = {
+                if (files.isEmpty()) {
+                    Text("Nexus/backups 里没有找到 user-data-*.json 备份")
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                        items(files) { file ->
+                            TextButton(onClick = {
+                                userBackupFiles = null
+                                vm.restoreUserBackup(file)
+                            }) {
+                                Text(file.name)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { userBackupFiles = null }) { Text("关闭") }
+            },
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -145,6 +193,14 @@ fun StorageScreen(
                 item { PhoneApiCard() }
 
                 item { RecoverCard(state = state, onRecover = vm::recover) }
+
+                item {
+                    UserBackupCard(
+                        state = state,
+                        onExport = vm::exportUserBackup,
+                        onPickRestore = { userBackupFiles = vm.listUserBackups() },
+                    )
+                }
 
                 item {
                     BackfillCard(
@@ -369,6 +425,43 @@ private fun RootCard(state: StorageUiState) {
 }
 
 // ---------------------------------------------------------------- 恢复
+
+@Composable
+private fun UserBackupCard(
+    state: StorageUiState,
+    onExport: () -> Unit,
+    onPickRestore: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("用户数据备份", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "导出用户标签、注释、用户 artists、用户 Pool 和用户 Work 边到 " +
+                    "Nexus/backups/user-data-*.json；不包含媒体、来源元数据或账号。" +
+                    "恢复前会自动备份当前用户数据。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onExport,
+                    enabled = !state.userBackupBusy,
+                ) {
+                    Text(if (state.userBackupBusy) "处理中…" else "导出用户数据")
+                }
+                OutlinedButton(
+                    onClick = onPickRestore,
+                    enabled = !state.userBackupBusy,
+                ) {
+                    Text("从备份恢复")
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun RecoverCard(state: StorageUiState, onRecover: () -> Unit) {

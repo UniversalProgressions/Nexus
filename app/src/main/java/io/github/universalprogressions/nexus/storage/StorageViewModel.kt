@@ -16,6 +16,7 @@ import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
 import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
 import io.github.universalprogressions.nexus.importer.layout.LibrarySidecar
 import io.github.universalprogressions.nexus.importer.layout.RecoveryProblem
+import io.github.universalprogressions.nexus.importer.layout.UserDataBackupFiles
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.permission.StoragePermission
@@ -101,6 +102,11 @@ data class StorageUiState(
     val staleReport: StaleRecordCleaner.Report? = null,
     /** 清理结果文案，展示后清空。 */
     val staleMessage: String? = null,
+
+    // ── 用户数据备份 ──────────────────────────────────────
+    val userBackupBusy: Boolean = false,
+    val userBackupMessage: String? = null,
+    val userBackupError: String? = null,
 )
 
 /**
@@ -716,5 +722,109 @@ class StorageViewModel(
 
     fun clearDoctorReport() {
         _state.update { it.copy(doctorReport = null) }
+    }
+
+    fun listUserBackups(): List<File> =
+        UserDataBackupFiles(database, root).list()
+
+    fun exportUserBackup() {
+        if (_state.value.userBackupBusy) return
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    userBackupBusy = true,
+                    userBackupMessage = null,
+                    userBackupError = null,
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    UserDataBackupFiles(database, root).export()
+                }
+            }
+            result.fold(
+                onSuccess = { exported ->
+                    _state.update {
+                        it.copy(
+                            userBackupBusy = false,
+                            userBackupMessage = "已导出用户数据备份到：\n${exported.file.absolutePath}\n" +
+                                "包含用户标签、注释、用户 artists、用户 Pool 与用户 Work 边；不包含媒体和来源元数据。",
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(
+                            userBackupBusy = false,
+                            userBackupError = "导出用户备份失败：${error.message ?: error.javaClass.simpleName}",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun restoreUserBackup(file: File) {
+        if (_state.value.userBackupBusy) return
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    userBackupBusy = true,
+                    userBackupMessage = null,
+                    userBackupError = null,
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val files = UserDataBackupFiles(database, root)
+                    files.read(file)
+                    // 覆盖/合并用户层前先保存当前状态，恢复后仍可回退。
+                    val safety = files.export()
+                    val report = files.restore(file)
+                    safety.file to report
+                }
+            }
+            result.fold(
+                onSuccess = { (safetyFile, report) ->
+                    _state.update {
+                        it.copy(
+                            userBackupBusy = false,
+                            userBackupMessage = buildString {
+                                append("已从 ${file.name} 恢复用户数据。")
+                                append("\n恢复前当前用户数据已自动备份到：\n")
+                                append(safetyFile.absolutePath)
+                                append(
+                                    "\n恢复 Work ${report.restoredWorks} 条、来源 Pool " +
+                                        "${report.restoredSourcePools} 条、用户 Pool " +
+                                        "${report.restoredUserPools} 条。",
+                                )
+                                val missing = report.unresolvedWorkIds.size +
+                                    report.unresolvedSourcePoolIds.size +
+                                    report.unresolvedAssets.size +
+                                    report.unresolvedWorkEdgeEndpoints.size
+                                if (missing > 0) {
+                                    append("\n有 $missing 条引用未解析，媒体/来源对象不存在，未创建新对象。")
+                                }
+                                if (report.skippedUserPoolIds.isNotEmpty()) {
+                                    append("\n跳过用户 Pool ${report.skippedUserPoolIds.size} 个。")
+                                }
+                            },
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(
+                            userBackupBusy = false,
+                            userBackupError = "恢复用户备份失败：${error.message ?: error.javaClass.simpleName}",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun dismissUserBackupMessage() {
+        _state.update { it.copy(userBackupMessage = null, userBackupError = null) }
     }
 }
