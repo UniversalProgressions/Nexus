@@ -5,6 +5,12 @@ import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.AssetLibraryStats
 import io.github.universalprogressions.nexus.database.AssetLibrarySummary
 import io.github.universalprogressions.nexus.database.NexusDatabase
+import io.github.universalprogressions.nexus.importer.layout.UserPoolService
+import io.github.universalprogressions.nexus.importer.layout.WorkPromotionService
+import io.github.universalprogressions.nexus.model.Id
+import io.github.universalprogressions.nexus.model.Pool
+import io.github.universalprogressions.nexus.model.PoolAuthority
+import io.github.universalprogressions.nexus.model.PoolKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +28,7 @@ enum class AssetLibraryFilter(val label: String) {
 data class AssetLibraryUiState(
     val assets: List<AssetLibrarySummary> = emptyList(),
     val stats: AssetLibraryStats = AssetLibraryStats(0, 0, 0),
+    val customPools: List<Pool> = emptyList(),
     val filter: AssetLibraryFilter = AssetLibraryFilter.All,
     val loading: Boolean = true,
     val error: String? = null,
@@ -41,6 +48,34 @@ class AssetLibraryViewModel(
     fun setFilter(filter: AssetLibraryFilter) {
         _state.update { it.copy(filter = filter) }
         reload()
+    }
+
+    fun createWork(assetId: Id) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    WorkPromotionService(database).promote(assetId)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "创建 Work 失败") }
+            }
+        }
+    }
+
+    fun addAssetToPool(assetId: Id, poolId: Id) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    UserPoolService(database).addAsset(poolId, assetId)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "加入 Pool 失败") }
+            }
+        }
     }
 
     fun reload() {
@@ -63,6 +98,8 @@ class AssetLibraryViewModel(
                             withoutWork = all.count { !it.hasWork }.toLong(),
                             unassigned = all.count { it.isUnassigned }.toLong(),
                         ),
+                        customPools = database.pools.byAuthority(PoolAuthority.User)
+                            .filter { it.kind == PoolKind.CustomCollection },
                         filter = filter,
                         loading = false,
                     )
