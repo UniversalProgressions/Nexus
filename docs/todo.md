@@ -147,6 +147,9 @@
   - 从 Pool 移出成员只删除成员引用/Pool 元数据，不删除底层 Asset/Work 文件与
     Work sidecar；删除 Pool 本身是另一个明确动作；文件夹式 Pool 若含被其他 Pool
     共享的成员，删除前必须处理引用（拒绝或先解除引用），不能误删共享图片；
+  - 用户 Pool 可增删成员 Asset；移出后 Asset/Work/文件均保留；没有 Work 且不再属于
+    任何 Pool 的 Asset 成为未归属 Asset，可在 Asset 管理页查看和管理，不会被自动
+    重新加入原 Pool（2027-01-01 确认）；
   - Danbooru 目录遵循 Danbooru 逻辑：post 图片在 hash 分桶、旁边是 Work sidecar；
     Danbooru Pool 使用独立 pool 目录只放 Pool sidecar，不放图片，删除 Pool 不影响
     图片；自定义 Pool 只存数据库和备份。
@@ -192,8 +195,6 @@
     文件进入其独立目录；删除成员仍只删除引用，不删除文件；
   - Asset 管理页的布局、筛选维度与操作（无 Work / 未归属 Asset 的数量口径、提升为
     Work、加入/移出用户 Pool、删除 Asset 等）；
-  - 裸 Asset 被移出 Pool 且没有 Work 时的去留（已倾向保留为未归属 Asset，文件不删，
-    不自动重新加入原 Pool）；
   - 文件夹式 Pool 被其他 Pool 共享引用时的删除/移出规则（不能误删仍被别的 Pool
     引用的图片/Work；考虑拒绝删除或先解除引用）；
   - Danbooru 旧 pool 的“本地已知 pool 证据”具体来源（旧 pool sidecar/目录、旧导入
