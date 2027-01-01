@@ -68,20 +68,20 @@
 
 - 手机端「桌面打标」入口（M1）与 `ai_tagging` 表设计：2026-12-20 用户改主意，暂停、不排期；
   手机不再上传图片给 PC 计算。旧 M0 服务仅作历史/备用保留。
-## Work / Pool（实施中）
+## Work / Pool（已完成）
 
-- [ ] **Work / Pool / Asset 重构（实施中，2027-01-01 启动）**
+- [x] **Work / Pool / Asset 重构（已完成，真机验证 2027-01-01）**
   规格见 [spec/work-pool.md](spec/work-pool.md)。当前进度：Phase 0 规格与迁移夹具
   已建立；sidecar v4、用户数据备份 v1、local hash store，以及旧 v3 / Danbooru post
   → v4 的纯转换器已实现并通过 `:core:importer:test`；schema v10/11 已增加 Pool/用户层/
   Pool 来源 artists 表与仓库，用户数据备份导出/恢复服务已实现。旧库只读迁移规划器已能
   分类 Work/Pool、生成用户层备份条目并报告 page_count、Asset 多 Work 等阻塞项；
   影子迁移写入器已能把旧多 Asset Work 写成新 Pool（保留旧 Work），并验证可重试。
-  Pool 搜索只读查询与 Asset 管理统计查询也已实现；下一步是收紧 Work↔Asset 约束、
-  清理旧影子数据，以及接入导入路径。Library 已接入 Work / Pool / Assets 三个模式入口；
+  Pool 搜索只读查询与 Asset 管理统计查询也已实现；Work↔Asset 约束、影子数据最终化
+  以及导入路径切换均已完成。Library 已接入 Work / Pool / Assets 三个模式入口；
   Pool 搜索页和 Asset 展示/筛选页首版已实现并通过 app 单测与 debug APK 构建；用户 Pool
-  后端已支持创建、改名、引用式增删成员和删除，UI 已接入创建、添加/移出成员与删除确认，
-  改名界面仍待补。Asset 页已接入“创建 Work”（同步写 Work sidecar）和“加入用户自定义
+  后端已支持创建、改名、引用式增删成员和删除，UI 已接入创建、改名、添加/移出成员与
+  删除确认。Asset 页已接入“创建 Work”（同步写 Work sidecar）和“加入用户自定义
   Pool”；本地多图 Pool 已支持按 local-only 去重复制来源 Asset 到 local hash store
   （来源 Asset/Work 不动，本地副本从裸 Asset 开始）。来源 Pool v4 sidecar 写入器和
   单图 Work v4 sidecar 写入器已实现；“规划→影子 Pool/Work→写 Pool 与 Work sidecar”
@@ -121,6 +121,9 @@
   Work 子表孤儿的数量均为 0，并通过生产门入口安装最终两个唯一索引。彩排发现并修复了
   SQLite 级联删除未生效时旧 Work 子表残留的问题，记录见
   [work-pool-migration-rehearsal.md](work-pool-migration-rehearsal.md)。
+  真机（3e30bd93）已覆盖安装并完成启动迁移：v9→v11，最终化标记与两个唯一索引就位，
+  Work 仍为 5313、Asset 仍为 6000、Pool 13；Pool 搜索/详情、Assets 列表与用户数据
+  备份导出均已验证；重启后不再重复迁移。
   以下保留实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：
