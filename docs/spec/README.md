@@ -8,6 +8,7 @@
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | [data-model.md](data-model.md) | 实体、关系、身份、生命周期、删除、排序、边界 | ✅ |
+| [work-pool.md](work-pool.md) | **Work / Pool / Asset 目标模型**：来源域 Asset 身份、有序 Pool、来源/用户层、sidecar v4、用户数据备份、迁移映射与验收夹具 | 🚧 实施起点（2027-01-01） |
 | [multi-source-gallery.md](multi-source-gallery.md) | **多来源画廊目标设计**：e-hentai/nhentai 共用 `/Nexus/gallery/<workId>/`、`work_source` 多来源元数据、来源内资产身份/去重、显式页序、迁移与施工清单 | 📐 设计定稿，未实现 |
 | [artist-supplement.md](artist-supplement.md) | **Danbooru 作者中心与 Pixiv 补充采集**：作者实体/匹配、单帖 Pixiv、更新与哈希、两层 gallery、sidecar v3、来源 schema 统一、干净 schema、统一下载队列、训练数据方向，以及分阶段实施顺序/验收门槛 | ✅ Phase 5 完成，Phase 6 待开始 |
 | [tagging.md](tagging.md) | 打标、词表、审核、别名/合并 | ✅ |
