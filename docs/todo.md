@@ -105,6 +105,11 @@
   Pool 详情；旧 Work 行仍暂时保留给更新写入与 WorkAssetFinalizer。
   用户数据备份已接入存储页：导出到 `Nexus/backups/user-data-*.json`；恢复前自动备份当前
   用户层，损坏或 schema 不符的文件在写库前拒绝，恢复结果会列出未解析引用。
+  已用真机只读副本完成 v9→v11 迁移彩排：13 个旧多图 Work 转成 Pool、5313 个单图 Work
+  保留，生成 13 份 Pool sidecar 与 5313 份 Work sidecar，无阻塞/错误；最终化后约束违规与
+  Work 子表孤儿的数量均为 0，并在副本上成功试建 v12 两个唯一索引。彩排发现并修复了
+  SQLite 级联删除未生效时旧 Work 子表残留的问题，记录见
+  [work-pool-migration-rehearsal.md](work-pool-migration-rehearsal.md)。
   以下保留实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：

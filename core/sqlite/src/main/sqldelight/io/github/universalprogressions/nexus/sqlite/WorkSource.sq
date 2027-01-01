@@ -49,3 +49,18 @@ WHERE mapped_tag_id = ?;
 
 selectWorkSourceTagsForMappedTag:
 SELECT * FROM work_source_tag WHERE mapped_tag_id = ?;
+
+deleteWorkSourceTagsForWork:
+DELETE FROM work_source_tag
+WHERE work_source_id IN (SELECT id FROM work_source WHERE work_id = ?);
+
+deleteWorkSourceTaggingOriginsForWork:
+DELETE FROM tagging_origin
+WHERE work_source_id IN (SELECT id FROM work_source WHERE work_id = ?);
+
+deleteWorkSourcesForWork:
+DELETE FROM work_source WHERE work_id = ?;
+
+selectOrphanWorkSourceCount:
+SELECT COUNT(*) FROM work_source AS ws
+WHERE NOT EXISTS (SELECT 1 FROM work AS w WHERE w.id = ws.work_id);

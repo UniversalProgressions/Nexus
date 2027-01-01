@@ -140,7 +140,7 @@ class WorkAssetFinalizer(private val database: NexusDatabase) {
                 // tagging 没有 target FK，必须显式删；work_asset/work_source/work_artist
                 // 由 work 外键级联清理。
                 database.taggings.deleteForTarget(TagTargetKind.Work, workId)
-                database.works.delete(workId)
+                database.works.deleteFinalized(workId)
                 removed++
             }
         }
@@ -163,6 +163,14 @@ class WorkAssetFinalizer(private val database: NexusDatabase) {
 
     private fun violations(workIds: Set<Id>): List<String> {
         val violations = mutableListOf<String>()
+        if (database.works.orphanWorkAssetCount() > 0L) {
+            violations += "存在不属于任何 Work 的 work_asset 行：" +
+                database.works.orphanWorkAssetCount()
+        }
+        if (database.works.orphanWorkSourceCount() > 0L) {
+            violations += "存在不属于任何 Work 的 work_source 行：" +
+                database.works.orphanWorkSourceCount()
+        }
         val byAsset = mutableMapOf<Id, MutableList<Id>>()
         workIds.forEach { workId ->
             val rows = database.works.members(workId)

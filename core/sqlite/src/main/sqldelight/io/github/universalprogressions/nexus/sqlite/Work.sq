@@ -71,6 +71,18 @@ WHERE work_id = ? AND asset_id = ? AND role = ?;
 deleteWorkAsset:
 DELETE FROM work_asset WHERE work_id = ? AND asset_id = ?;
 
+deleteWorkAssetsForWork:
+DELETE FROM work_asset WHERE work_id = ?;
+
+deleteWorkArtistsForWork:
+DELETE FROM work_artist WHERE work_id = ?;
+
+deleteWorkUserForWork:
+DELETE FROM work_user WHERE work_id = ?;
+
+deleteWorkUserEdgesForWork:
+DELETE FROM work_user_edge WHERE parent_id = ? OR child_id = ?;
+
 -- ---------------------------------------------------------------- DAG 边
 
 /**
@@ -123,6 +135,10 @@ SELECT * FROM work_asset WHERE work_id = ? ORDER BY role;
 /** asset 属于哪些 work —— 搜索结果归并成 work 卡片时用。 */
 selectWorksForAsset:
 SELECT DISTINCT work_id FROM work_asset WHERE asset_id = ?;
+
+selectOrphanWorkAssetCount:
+SELECT COUNT(*) FROM work_asset AS wa
+WHERE NOT EXISTS (SELECT 1 FROM work AS w WHERE w.id = wa.work_id);
 
 -- ---------------------------------------------------------------- 库列表
 

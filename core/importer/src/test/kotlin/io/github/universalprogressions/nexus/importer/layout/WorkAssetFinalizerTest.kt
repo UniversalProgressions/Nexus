@@ -139,6 +139,56 @@ class WorkAssetFinalizerTest {
             assertTrue(
                 WorkAssetFinalizer(db).constraintViolations().isEmpty(),
             )
+            assertEquals(0L, db.works.orphanWorkAssetCount())
+            assertEquals(0L, db.works.orphanWorkSourceCount())
+            assertTrue(db.works.members(poolWorkId).isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `finalize explicitly clears child rows when foreign keys are disabled`() {
+        val root = Files.createTempDirectory("nexus-finalize-no-fk-").toFile()
+        try {
+            val db = newDatabase(foreignKeys = false)
+            val workId = IdFactory.random()
+            val workDir = File(root, "gallery/ab/cd/$workId")
+            db.works.insert(
+                Work(id = workId, title = "illust", kind = WorkKind.Sequence, createdAt = 1L),
+            )
+            val p0 = insertAsset(db, workDir, "p0.jpg", 1)
+            val p1 = insertAsset(db, workDir, "p1.jpg", 2)
+            db.works.addAsset(workId, p0, position = 0)
+            db.works.addAsset(workId, p1, position = 1)
+            db.works.addSource(
+                workId,
+                site = "pixiv",
+                sourceKind = "illust",
+                sourceId = "100",
+                metadataJson = """{"page_count":2}""",
+            )
+            assertTrue(WorkPoolShadowSync(db).sync(workId, root, now = 10L).ok)
+
+            val report = WorkAssetFinalizer(db).finalize(now = 100L)
+
+            assertTrue(report.blockers.toString(), report.verified)
+            assertNull(db.works.findById(workId))
+            assertEquals(0L, db.works.orphanWorkAssetCount())
+            assertEquals(0L, db.works.orphanWorkSourceCount())
+            assertTrue(db.works.members(workId).isEmpty())
+            assertTrue(WorkAssetFinalizer(db).constraintViolations().isEmpty())
+            // 与 rehearsal 一样在清理后的副本上验证 v12 唯一索引可建立。
+            db.driver.execute(
+                null,
+                "CREATE UNIQUE INDEX test_work_asset_one_work ON work_asset(work_id)",
+                0,
+            )
+            db.driver.execute(
+                null,
+                "CREATE UNIQUE INDEX test_work_asset_one_asset ON work_asset(asset_id)",
+                0,
+            )
         } finally {
             root.deleteRecursively()
         }
@@ -295,9 +345,9 @@ class WorkAssetFinalizerTest {
         return id
     }
 
-    private fun newDatabase(): NexusDatabase {
+    private fun newDatabase(foreignKeys: Boolean = true): NexusDatabase {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties(), NexusDb.Schema)
-        driver.execute(null, "PRAGMA foreign_keys = ON", 0)
+        driver.execute(null, "PRAGMA foreign_keys = ${if (foreignKeys) "ON" else "OFF"}", 0)
         return NexusDatabase(driver)
     }
 }

@@ -354,6 +354,28 @@ class WorkRepository(private val db: NexusDb) {
         db.workQueries.deleteWork(id.toBytes())
     }
 
+    /**
+     * 最终化删除：显式删除 Work 的所有子表，不依赖 SQLite foreign_keys 开关。
+     * tagging（target_kind=work）由调用方在合并用户层后先清理。
+     */
+    fun deleteFinalized(id: Id) {
+        queries.deleteWorkAssetsForWork(id.toBytes())
+        queries.deleteWorkArtistsForWork(id.toBytes())
+        queries.deleteWorkUserForWork(id.toBytes())
+        queries.deleteWorkUserEdgesForWork(id.toBytes(), id.toBytes())
+        queries.deleteEdgesOf(id.toBytes(), id.toBytes())
+        db.workSourceQueries.deleteWorkSourceTagsForWork(id.toBytes())
+        db.workSourceQueries.deleteWorkSourceTaggingOriginsForWork(id.toBytes())
+        db.workSourceQueries.deleteWorkSourcesForWork(id.toBytes())
+        queries.deleteWork(id.toBytes())
+    }
+
+    fun orphanWorkAssetCount(): Long =
+        queries.selectOrphanWorkAssetCount().executeAsOne()
+
+    fun orphanWorkSourceCount(): Long =
+        db.workSourceQueries.selectOrphanWorkSourceCount().executeAsOne()
+
     // ------------------------------------------------------------ 库列表
 
     /**
