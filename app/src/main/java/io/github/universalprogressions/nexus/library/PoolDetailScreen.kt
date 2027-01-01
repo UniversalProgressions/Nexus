@@ -25,11 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -117,6 +120,8 @@ fun PoolDetailScreen(
                         renameOpen = true
                     },
                     onDelete = { deleteConfirm = true },
+                    sort = state.sort,
+                    onSelectSort = vm::setSort,
                 )
             }
         },
@@ -474,7 +479,10 @@ private fun PoolActionToolbar(
     onAddAsset: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    sort: PoolMemberSort,
+    onSelectSort: (PoolMemberSort) -> Unit,
 ) {
+    var sortExpanded by remember { mutableStateOf(false) }
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         // 右利手：工具栏整体靠右，拇指从右下角最容易够到；按钮多时仍可横向滚动。
         Box(
@@ -495,6 +503,31 @@ private fun PoolActionToolbar(
                 if (isUserPool) {
                     ToolbarAction("改名", onRename)
                     ToolbarAction("删除 Pool", onDelete, error = true)
+                }
+                Box {
+                    ToolbarAction("排序", onClick = { sortExpanded = true })
+                    DropdownMenu(
+                        expanded = sortExpanded,
+                        onDismissRequest = { sortExpanded = false },
+                    ) {
+                        PoolMemberSort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                onClick = {
+                                    onSelectSort(option)
+                                    sortExpanded = false
+                                },
+                                leadingIcon = {
+                                    if (option == sort) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "当前排序",
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

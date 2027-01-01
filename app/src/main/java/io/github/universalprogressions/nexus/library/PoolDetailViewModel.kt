@@ -28,6 +28,8 @@ data class PoolDetailUiState(
     val members: List<AssetLibrarySummary> = emptyList(),
     /** 成员 Asset 对应的单图 Work（若有）；Pool 详情卡片复用库页 Work 卡片。 */
     val memberWorks: Map<Id, WorkSummary> = emptyMap(),
+    /** 当前显示排序；默认保持 Pool 自身的有序成员。 */
+    val sort: PoolMemberSort = PoolMemberSort.POOL_ORDER,
     val allAssets: List<AssetLibrarySummary> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
@@ -49,6 +51,9 @@ class PoolDetailViewModel(
 
     private val _state = MutableStateFlow(PoolDetailUiState())
     val state: StateFlow<PoolDetailUiState> = _state.asStateFlow()
+
+    private var poolOrderedMembers: List<AssetLibrarySummary> = emptyList()
+    private var memberWorksById: Map<Id, WorkSummary> = emptyMap()
 
     init {
         reload()
@@ -89,13 +94,35 @@ class PoolDetailViewModel(
                 }
             }
             result.fold(
-                onSuccess = { _state.value = it },
+                onSuccess = { loaded ->
+                    poolOrderedMembers = loaded.members
+                    memberWorksById = loaded.memberWorks
+                    val sort = _state.value.sort
+                    _state.value = loaded.copy(
+                        sort = sort,
+                        members = sortPoolMembers(loaded.members, loaded.memberWorks, sort),
+                    )
+                },
                 onFailure = {
                     _state.update { state ->
                         state.copy(loading = false, error = it.message ?: "读取 Pool 失败")
                     }
                 },
             )
+        }
+    }
+
+    /** 只改变显示排序；不写数据库，也不改变 Pool 成员持久化顺序。 */
+    fun setSort(sort: PoolMemberSort) {
+        _state.update { state ->
+            if (state.sort == sort) {
+                state
+            } else {
+                state.copy(
+                    sort = sort,
+                    members = sortPoolMembers(poolOrderedMembers, memberWorksById, sort),
+                )
+            }
         }
     }
 
