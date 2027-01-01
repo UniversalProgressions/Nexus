@@ -418,21 +418,39 @@ fun NexusAppRoot(
                     database = AppGraph.database(context),
                     poolIdText = current.poolId,
                     libraryRoot = AppGraph.libraryRoot(context),
+                    auditEngine = AppGraph.danbooruPoolAuditEngine(context),
                 )
             }
             val poolState by poolDetailVm.state.collectAsStateWithLifecycle()
+            val detail by libraryVm.detail.collectAsStateWithLifecycle()
+            var pageIndex by remember(current.poolId) { mutableStateOf(current.index) }
+            val currentWork = poolState.members.getOrNull(pageIndex)
+                ?.let { asset -> poolState.memberWorks[asset.id] }
+            // 当前 Pool 成员若有对应 Work，复用库页查看器同一套 Work 详情加载，
+            // 这样底部「元数据」里的来源、标签等信息与从库页打开完全一致。
+            LaunchedEffect(pageIndex, poolState.pool?.id, currentWork?.id) {
+                if (currentWork != null) libraryVm.openWork(currentWork.id)
+            }
             if (poolState.pool == null) {
                 Text(poolState.error ?: "正在打开…")
             } else {
+                val metadata = currentWork?.let { work ->
+                    if (detail.summary?.id == work.id) detail.toMetadataUi() else null
+                }
                 PageViewerScreen(
                     paths = poolState.members.map { it.path },
                     pageAssetIds = poolState.members.map { it.id },
                     initialIndex = current.index,
                     onBack = { stack.pop()?.let { stack = it } },
+                    onPageChanged = { pageIndex = it },
                     workKey = "pool:${current.poolId}",
                     contentReady = true,
-                    metadata = null,
-                    showMetadataButton = false,
+                    metadata = metadata,
+                    showMetadataButton = currentWork != null,
+                    onOpenTag = { tag ->
+                        libraryVm.prepareRoute(listOf(tag), emptySet())
+                        stack = stack.push(Route.Library(tagFilters = listOf(tag)))
+                    },
                 )
             }
         }

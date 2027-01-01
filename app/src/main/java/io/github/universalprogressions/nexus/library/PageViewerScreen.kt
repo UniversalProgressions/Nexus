@@ -128,6 +128,8 @@ fun PageViewerScreen(
     pageAssetIds: List<Id> = emptyList(),
     initialIndex: Int,
     onBack: () -> Unit,
+    /** 当前大图页变化时回调（0-based）；Pool 查看器靠它加载当前成员对应的 Work 元数据。 */
+    onPageChanged: (Int) -> Unit = {},
     /**
      * 翻到当前序列末尾继续向后 → 跳到序列里的下一个 work。
      *
@@ -225,6 +227,10 @@ fun PageViewerScreen(
             // 首帧就位不要动画，否则会看到从第 1 页滑过去的错觉。
             pagerState.scrollToPage(target)
         }
+    }
+
+    LaunchedEffect(pagerState.currentPage) {
+        onPageChanged(pagerState.currentPage)
     }
 
     // ── 越界滑动切到相邻 work ────────────────────────────────────
