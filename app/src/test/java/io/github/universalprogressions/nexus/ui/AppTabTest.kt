@@ -54,6 +54,7 @@ class AppTabTest {
         )
         assertEquals(AppTab.Library, tabOf(Route.Pools))
         assertEquals(AppTab.Library, tabOf(Route.Assets))
+        assertNull(tabOf(Route.PoolDetail("abc")))
     }
 
     @Test

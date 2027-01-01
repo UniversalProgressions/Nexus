@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -15,14 +16,23 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,21 +40,32 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.universalprogressions.nexus.model.PoolAuthority
 import io.github.universalprogressions.nexus.model.PoolKind
+import io.github.universalprogressions.nexus.model.Id
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PoolLibraryScreen(
     vm: PoolLibraryViewModel,
     onSelectMode: (LibraryMode) -> Unit,
+    onOpenPool: (Id) -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    var createOpen by remember { mutableStateOf(false) }
+    var newTitle by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { vm.reload() }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             Column {
-                TopAppBar(title = { Text("Pool 搜索 · ${state.allPoolCount}") })
+                TopAppBar(
+                    title = { Text("Pool 搜索 · ${state.allPoolCount}") },
+                    actions = {
+                        IconButton(onClick = { createOpen = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "新建用户 Pool")
+                        }
+                    },
+                )
                 LibraryModeBar(
                     selected = LibraryMode.Pool,
                     onSelect = onSelectMode,
@@ -109,19 +130,48 @@ fun PoolLibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(state.cards, key = { it.summary.id.asUuidString() }) { card ->
-                            PoolCard(card)
+                            PoolCard(card, onClick = { onOpenPool(card.summary.id) })
                         }
                     }
                 }
             }
         }
     }
+    if (createOpen) {
+        AlertDialog(
+            onDismissRequest = { createOpen = false },
+            title = { Text("新建用户 Pool") },
+            text = {
+                OutlinedTextField(
+                    value = newTitle,
+                    onValueChange = { newTitle = it },
+                    singleLine = true,
+                    label = { Text("Pool 标题") },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.createPool(newTitle)
+                        newTitle = ""
+                        createOpen = false
+                    },
+                    enabled = newTitle.isNotBlank(),
+                ) {
+                    Text("创建")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { createOpen = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun PoolCard(card: PoolCardUi) {
+private fun PoolCard(card: PoolCardUi, onClick: () -> Unit) {
     val pool = card.summary
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column {
             CoverImage(
                 path = card.coverPath,

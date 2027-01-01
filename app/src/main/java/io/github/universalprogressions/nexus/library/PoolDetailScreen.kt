@@ -1,0 +1,255 @@
+package io.github.universalprogressions.nexus.library
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.universalprogressions.nexus.model.PoolAuthority
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PoolDetailScreen(
+    vm: PoolDetailViewModel,
+    onBack: () -> Unit,
+    onDeleted: () -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var pickerOpen by remember { mutableStateOf(false) }
+    var deleteConfirm by remember { mutableStateOf(false) }
+    LaunchedEffect(state.deleted) {
+        if (state.deleted) onDeleted()
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        state.displayTitle.ifBlank { "Pool" },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        when {
+            state.loading && state.pool == null -> {
+                Column(
+                    modifier = Modifier.padding(innerPadding).fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            state.error != null && state.pool == null -> {
+                Column(
+                    modifier = Modifier.padding(innerPadding).fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("读取 Pool 失败", style = MaterialTheme.typography.titleMedium)
+                    Text(state.error ?: "", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            else -> {
+                val pool = state.pool ?: return@Scaffold
+                Column(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = pool.kind.wireName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = if (pool.authority == PoolAuthority.Source) "来源 Pool · 只读" else "用户 Pool",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    if (state.note.isNotBlank()) {
+                        Text(
+                            text = state.note,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${state.members.size} 项", style = MaterialTheme.typography.titleSmall)
+                        if (state.canAddReference) {
+                            TextButton(onClick = { pickerOpen = true }) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Text("添加 Asset")
+                            }
+                        }
+                        if (state.isUserPool) {
+                            TextButton(onClick = { deleteConfirm = true }) {
+                                Text("删除 Pool", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                    if (state.members.isEmpty()) {
+                        Text(
+                            "这个 Pool 还没有成员",
+                            modifier = Modifier.padding(24.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        LazyVerticalGrid(
+                            modifier = Modifier.fillMaxSize(),
+                            columns = GridCells.Adaptive(minSize = 140.dp),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            gridItems(state.members, key = { it.id.asUuidString() }) { asset ->
+                                PoolMemberCard(
+                                    asset = asset,
+                                    canRemove = state.isUserPool,
+                                    onRemove = { vm.removeAsset(asset.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (pickerOpen) {
+        val memberIds = state.members.map { it.id }.toSet()
+        val candidates = state.allAssets.filterNot { it.id in memberIds }
+        AlertDialog(
+            onDismissRequest = { pickerOpen = false },
+            title = { Text("添加 Asset") },
+            text = {
+                if (candidates.isEmpty()) {
+                    Text("没有可添加的 Asset")
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                        items(candidates, key = { it.id.asUuidString() }) { asset ->
+                            Text(
+                                text = asset.path?.substringAfterLast('/') ?: asset.contentHashHex.take(12),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    vm.addAsset(asset.id)
+                                    pickerOpen = false
+                                }.padding(vertical = 12.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pickerOpen = false }) { Text("关闭") }
+            },
+        )
+    }
+    if (deleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { deleteConfirm = false },
+            title = { Text("删除这个用户 Pool？") },
+            text = { Text("只删除 Pool 及其成员引用和用户标签，不会删除 Asset、Work 或文件。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteConfirm = false
+                        vm.deletePool()
+                    },
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirm = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PoolMemberCard(
+    asset: io.github.universalprogressions.nexus.database.AssetLibrarySummary,
+    canRemove: Boolean,
+    onRemove: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            CoverImage(
+                path = asset.path,
+                contentDescription = asset.path,
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = asset.path?.substringAfterLast('/') ?: asset.contentHashHex.take(12),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (canRemove) {
+                    IconButton(onClick = onRemove) {
+                        Icon(Icons.Default.Close, contentDescription = "移出 Pool")
+                    }
+                }
+            }
+        }
+    }
+}

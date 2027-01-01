@@ -146,3 +146,6 @@ WHERE target_kind = ? AND target_id = ? AND tag_id = ? AND source = ?;
 deleteTaggingRow:
 DELETE FROM tagging
 WHERE target_kind = ? AND target_id = ? AND tag_id = ? AND source = ?;
+
+deleteTaggingsForTarget:
+DELETE FROM tagging WHERE target_kind = ? AND target_id = ?;

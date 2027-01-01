@@ -93,7 +93,7 @@ fun tabOf(route: Route): AppTab? = when (route) {
     is Route.DanbooruImport -> AppTab.Import
     Route.Authors, is Route.Author -> AppTab.Library
     Route.Storage -> AppTab.Storage
-    is Route.Detail, is Route.Series, is Route.Viewer,
+    is Route.Detail, is Route.Series, is Route.Viewer, is Route.PoolDetail,
     Route.Favorites, is Route.FavoriteEdit, is Route.AuthorMatch -> null
 }
 

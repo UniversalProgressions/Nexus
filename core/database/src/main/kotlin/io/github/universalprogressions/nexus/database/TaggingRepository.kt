@@ -78,6 +78,11 @@ class TaggingRepository(private val db: NexusDb) {
             .executeAsList()
             .map { it.toId() }
 
+    /** 删除目标上的全部断言（例如删除一个用户 Pool 时清理它的标签）。 */
+    fun deleteForTarget(kind: TagTargetKind, targetId: Id) {
+        queries.deleteTaggingsForTarget(kind.wireName, targetId.toBytes())
+    }
+
     // ------------------------------------------------------------ provenance
 
     /**

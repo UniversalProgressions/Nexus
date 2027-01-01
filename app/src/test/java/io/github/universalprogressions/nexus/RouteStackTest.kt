@@ -19,6 +19,8 @@ class RouteStackTest {
         listOf(Route.Pools, Route.Assets).forEach { route ->
             assertEquals(route, Route.decode(route.encode()))
         }
+        val detail = Route.PoolDetail("0a65f8f3-3000-4201-8994-dd48a19b6f46")
+        assertEquals(detail, Route.decode(detail.encode()))
     }
 
     // ---------------------------------------------------------------- Viewer 路由

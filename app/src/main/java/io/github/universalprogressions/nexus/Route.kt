@@ -40,6 +40,9 @@ sealed interface Route {
     /** 库的 Asset 展示/管理子页。 */
     data object Assets : Route
 
+    /** 单个 Pool 详情。 */
+    data class PoolDetail(val poolId: String) : Route
+
     data class Detail(val workId: String) : Route
 
     /**
@@ -151,6 +154,7 @@ sealed interface Route {
             }
         Pools -> "pools"
         Assets -> "assets"
+        is PoolDetail -> "pool-detail:$poolId"
         is Detail -> "detail:$workId"
         is Series -> "series:$rootWorkId"
         is Viewer -> "viewer:$workId:$page"
@@ -203,6 +207,10 @@ sealed interface Route {
         fun decode(text: String): Route? = when {
             text == "pools" -> Pools
             text == "assets" -> Assets
+            text.startsWith("pool-detail:") ->
+                text.removePrefix("pool-detail:")
+                    .takeIf { it.isNotBlank() }
+                    ?.let(::PoolDetail)
             text == "import" -> Import
             text == "nhentai-download" -> NhentaiDirect()
             text.startsWith("nhentai-download:") ->

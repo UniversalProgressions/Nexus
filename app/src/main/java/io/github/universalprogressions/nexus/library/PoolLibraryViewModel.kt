@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.PoolSummary
+import io.github.universalprogressions.nexus.importer.layout.UserPoolService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +46,21 @@ class PoolLibraryViewModel(
     fun setTagQuery(value: String) {
         _state.update { it.copy(tagQuery = value) }
         reload()
+    }
+
+    fun createPool(title: String) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    UserPoolService(database).create(title)
+                }
+            }.onFailure {
+                _state.update { state ->
+                    state.copy(error = it.message ?: "创建 Pool 失败")
+                }
+            }
+            reload()
+        }
     }
 
     fun reload() {

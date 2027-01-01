@@ -63,6 +63,8 @@ import io.github.universalprogressions.nexus.library.AssetLibraryViewModel
 import io.github.universalprogressions.nexus.library.LibraryMode
 import io.github.universalprogressions.nexus.library.PoolLibraryScreen
 import io.github.universalprogressions.nexus.library.PoolLibraryViewModel
+import io.github.universalprogressions.nexus.library.PoolDetailScreen
+import io.github.universalprogressions.nexus.library.PoolDetailViewModel
 import io.github.universalprogressions.nexus.library.PageViewerScreen
 import io.github.universalprogressions.nexus.library.SeriesDetailScreen
 import io.github.universalprogressions.nexus.library.ViewerNavigation
@@ -337,6 +339,9 @@ fun NexusAppRoot(
             PoolLibraryScreen(
                 vm = poolLibraryVm,
                 onSelectMode = openLibraryMode,
+                onOpenPool = { poolId ->
+                    stack = stack.push(Route.PoolDetail(poolId.asUuidString()))
+                },
                 bottomBar = bottomBar,
             )
         }
@@ -347,6 +352,19 @@ fun NexusAppRoot(
                 onSelectMode = openLibraryMode,
                 bottomBar = bottomBar,
             )
+        }
+
+        is Route.PoolDetail -> {
+            val poolDetailVm: PoolDetailViewModel = viewModel(key = "pool-detail:${current.poolId}") {
+                PoolDetailViewModel(AppGraph.database(context), current.poolId)
+            }
+            screenState.SaveableStateProvider(current.encode()) {
+                PoolDetailScreen(
+                    vm = poolDetailVm,
+                    onBack = { stack.pop()?.let { stack = it } },
+                    onDeleted = { stack.pop()?.let { stack = it } },
+                )
+            }
         }
 
         Route.Favorites -> screenState.SaveableStateProvider(current.encode()) { FavoritesScreen(
