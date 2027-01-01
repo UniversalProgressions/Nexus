@@ -86,7 +86,7 @@ fun AppTab.route(): Route? = when (this) {
  * 那两个屏幕是「从库里钻进去」的，留着导航栏只会让人误以为还能横向切换。
  */
 fun tabOf(route: Route): AppTab? = when (route) {
-    is Route.Library -> AppTab.Library
+    is Route.Library, Route.Pools, Route.Assets -> AppTab.Library
     is Route.Collect -> AppTab.Collect
     Route.ImportHome, Route.Import, is Route.NhentaiDirect, Route.EhentaiDirect,
     is Route.PixivDirect, Route.DownloadQueue,

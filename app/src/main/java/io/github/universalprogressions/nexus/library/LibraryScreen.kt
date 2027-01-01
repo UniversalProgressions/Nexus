@@ -96,6 +96,8 @@ fun LibraryScreen(
     onOpenFavorites: () -> Unit = {},
     /** 打开作者中心。 */
     onOpenAuthors: () -> Unit = {},
+    onOpenPools: () -> Unit = {},
+    onOpenAssets: () -> Unit = {},
     /** 把当前标签筛选作为一个新收藏的 Danbooru 查询预填到编辑页。 */
     onSaveFavoriteQuery: (String) -> Unit = {},
 ) {
@@ -111,6 +113,7 @@ fun LibraryScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
+            Column {
             // 多选模式下的工具栏与普通模式完全不同：
             // 标题变成选中数，动作变成全选 / 删除 / 退出。
             if (state.selecting) {
@@ -186,6 +189,17 @@ fun LibraryScreen(
                         }
                     },
                 )
+            }
+            LibraryModeBar(
+                selected = LibraryMode.Work,
+                onSelect = { mode ->
+                    when (mode) {
+                        LibraryMode.Work -> Unit
+                        LibraryMode.Pool -> onOpenPools()
+                        LibraryMode.Assets -> onOpenAssets()
+                    }
+                },
+            )
             }
         },
         bottomBar = bottomBar,

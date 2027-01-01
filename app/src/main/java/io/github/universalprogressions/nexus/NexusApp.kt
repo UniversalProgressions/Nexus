@@ -58,6 +58,11 @@ import io.github.universalprogressions.nexus.importflow.EhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectViewModel
 import io.github.universalprogressions.nexus.library.LibraryScreen
 import io.github.universalprogressions.nexus.library.LibraryViewModel
+import io.github.universalprogressions.nexus.library.AssetLibraryScreen
+import io.github.universalprogressions.nexus.library.AssetLibraryViewModel
+import io.github.universalprogressions.nexus.library.LibraryMode
+import io.github.universalprogressions.nexus.library.PoolLibraryScreen
+import io.github.universalprogressions.nexus.library.PoolLibraryViewModel
 import io.github.universalprogressions.nexus.library.PageViewerScreen
 import io.github.universalprogressions.nexus.library.SeriesDetailScreen
 import io.github.universalprogressions.nexus.library.ViewerNavigation
@@ -169,6 +174,13 @@ fun NexusAppRoot(
         )
     }
 
+    val poolLibraryVm: PoolLibraryViewModel = viewModel {
+        PoolLibraryViewModel(AppGraph.database(context))
+    }
+    val assetLibraryVm: AssetLibraryViewModel = viewModel {
+        AssetLibraryViewModel(AppGraph.database(context))
+    }
+
     val favoritesVm: FavoritesViewModel = viewModel {
         val favoriteStore = FavoriteStore(AppGraph.libraryRoot(context))
         val favoritesClient = AppGraph.danbooruClient()
@@ -232,6 +244,14 @@ fun NexusAppRoot(
     // 标签页是**横向**的：切过去不叠栈，而是重置成「库 + 目标页」。
     // 这样从任何标签页返回都回到库，而不是退回到上一个标签。
     val currentTab = tabOf(stack.current)
+    val libraryBase = stack.entries.firstOrNull() as? Route.Library ?: Route.Library()
+    val openLibraryMode: (LibraryMode) -> Unit = { mode ->
+        stack = when (mode) {
+            LibraryMode.Work -> RouteStack(listOf(libraryBase))
+            LibraryMode.Pool -> RouteStack(listOf(libraryBase, Route.Pools))
+            LibraryMode.Assets -> RouteStack(listOf(libraryBase, Route.Assets))
+        }
+    }
     val onSelectTab: (AppTab) -> Unit = { tab ->
         val base = stack.entries.firstOrNull() as? Route.Library ?: Route.Library()
         val target = tab.route()
@@ -279,6 +299,8 @@ fun NexusAppRoot(
                 onImport = { stack = stack.push(Route.Import) },
                 onOpenFavorites = { stack = stack.push(Route.Favorites) },
                 onOpenAuthors = { stack = stack.push(Route.Authors) },
+                onOpenPools = { openLibraryMode(LibraryMode.Pool) },
+                onOpenAssets = { openLibraryMode(LibraryMode.Assets) },
                 onSaveFavoriteQuery = { query ->
                     stack = stack.push(Route.FavoriteEdit(id = null, presetQuery = query))
                 },
@@ -309,6 +331,22 @@ fun NexusAppRoot(
         },
         gridState = gridState,
       )
+        }
+
+        Route.Pools -> screenState.SaveableStateProvider(current.encode()) {
+            PoolLibraryScreen(
+                vm = poolLibraryVm,
+                onSelectMode = openLibraryMode,
+                bottomBar = bottomBar,
+            )
+        }
+
+        Route.Assets -> screenState.SaveableStateProvider(current.encode()) {
+            AssetLibraryScreen(
+                vm = assetLibraryVm,
+                onSelectMode = openLibraryMode,
+                bottomBar = bottomBar,
+            )
         }
 
         Route.Favorites -> screenState.SaveableStateProvider(current.encode()) { FavoritesScreen(
@@ -740,6 +778,8 @@ private fun LibraryRoute(
     onImport: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenAuthors: () -> Unit,
+    onOpenPools: () -> Unit,
+    onOpenAssets: () -> Unit,
     onSaveFavoriteQuery: (String) -> Unit,
     bottomBar: @Composable () -> Unit,
     onFiltersChanged: (List<String>, Set<String>) -> Unit,
@@ -766,6 +806,8 @@ private fun LibraryRoute(
     onImport = onImport,
     onOpenFavorites = onOpenFavorites,
     onOpenAuthors = onOpenAuthors,
+    onOpenPools = onOpenPools,
+    onOpenAssets = onOpenAssets,
     onSaveFavoriteQuery = onSaveFavoriteQuery,
         bottomBar = bottomBar,
         onFiltersChanged = onFiltersChanged,

@@ -52,6 +52,8 @@ class AppTabTest {
             AppTab.Library,
             tabOf(Route.Library(tagFilters = listOf("1girl"))),
         )
+        assertEquals(AppTab.Library, tabOf(Route.Pools))
+        assertEquals(AppTab.Library, tabOf(Route.Assets))
     }
 
     @Test

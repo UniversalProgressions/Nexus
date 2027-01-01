@@ -34,6 +34,12 @@ sealed interface Route {
         val sourceFilters: List<String> = emptyList(),
     ) : Route
 
+    /** 库的 Pool 搜索子页。 */
+    data object Pools : Route
+
+    /** 库的 Asset 展示/管理子页。 */
+    data object Assets : Route
+
     data class Detail(val workId: String) : Route
 
     /**
@@ -143,6 +149,8 @@ sealed interface Route {
                     LIBRARY_SOURCE_SEPARATOR +
                     tagFilters.joinToString(TAG_SEPARATOR)
             }
+        Pools -> "pools"
+        Assets -> "assets"
         is Detail -> "detail:$workId"
         is Series -> "series:$rootWorkId"
         is Viewer -> "viewer:$workId:$page"
@@ -193,6 +201,8 @@ sealed interface Route {
 
         /** 从字符串还原。无法识别时返回 null，调用方决定回退到哪。 */
         fun decode(text: String): Route? = when {
+            text == "pools" -> Pools
+            text == "assets" -> Assets
             text == "import" -> Import
             text == "nhentai-download" -> NhentaiDirect()
             text.startsWith("nhentai-download:") ->

@@ -14,6 +14,13 @@ import org.junit.Test
  */
 class RouteStackTest {
 
+    @Test
+    fun `pool and asset library subpages round trip`() {
+        listOf(Route.Pools, Route.Assets).forEach { route ->
+            assertEquals(route, Route.decode(route.encode()))
+        }
+    }
+
     // ---------------------------------------------------------------- Viewer 路由
 
     @Test
