@@ -26,6 +26,7 @@ import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryRecovery
 import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.WorkPoolShadowMigrationGate
 import io.github.universalprogressions.nexus.library.WorkRefresher
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import io.github.universalprogressions.nexus.storage.DoctorChecker
@@ -252,6 +253,50 @@ object AppGraph {
      */
     fun libraryRoot(@Suppress("UNUSED_PARAMETER") context: Context): File =
         LibraryRoot.defaultRoot(Environment.getExternalStorageDirectory())
+
+    /**
+     * 后台启动时最多运行一次的 Work/Pool 影子迁移。
+     *
+     * 只写新 Pool/Work 记录和 v4 sidecar，不删除旧 Work、旧 DB 行或旧 sidecar。
+     * 阻塞或 sidecar 写入错误不会写完成标记，下次启动可重试。
+     */
+    fun runWorkPoolShadowMigrationIfNeeded(context: Context): String {
+        val db = database(context)
+        if (WorkPoolShadowMigrationGate.isDone(db)) return "skipped"
+        return runCatching {
+            WorkPoolShadowMigrationGate.runIfNeeded(db, libraryRoot(context))
+        }.fold(
+            onSuccess = { outcome ->
+                when {
+                    outcome == null -> "skipped"
+                    !outcome.plan.applicable -> {
+                        Log.w(
+                            "NexusMigration",
+                            "work/pool shadow migration blocked: " +
+                                outcome.plan.blockers.take(12).joinToString("; ") {
+                                    "${it.workId?.asUuidString() ?: "-"}: ${it.message}"
+                                },
+                        )
+                        "blocked"
+                    }
+                    outcome.sidecarErrors.isNotEmpty() || outcome.workSidecarErrors.isNotEmpty() -> {
+                        Log.w(
+                            "NexusMigration",
+                            "work/pool shadow sidecar errors: " +
+                                (outcome.sidecarErrors + outcome.workSidecarErrors)
+                                    .take(12).joinToString("; "),
+                        )
+                        "partial"
+                    }
+                    else -> "done"
+                }
+            },
+            onFailure = {
+                Log.w("NexusMigration", "work/pool shadow migration failed", it)
+                "failed"
+            },
+        )
+    }
 
     @Volatile
     private var recovery: LibraryRecovery? = null

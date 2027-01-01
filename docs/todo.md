@@ -85,8 +85,9 @@
   Pool”；本地多图 Pool 已支持按 local-only 去重复制来源 Asset 到 local hash store
   （来源 Asset/Work 不动，本地副本从裸 Asset 开始）。来源 Pool v4 sidecar 写入器和
   单图 Work v4 sidecar 写入器已实现；“规划→影子 Pool/Work→写 Pool 与 Work sidecar”
-  的迁移编排已通过测试。删除 Asset、Asset 页的移出入口仍待实现。以下保留实施前冻结的
-  设计背景，施工细节以规格为准。
+  的迁移编排已通过测试，并已接入应用启动后的后台一次性执行（成功才写完成标记；阻塞或
+  sidecar 错误下次启动可重试，不删除旧数据）。删除 Asset、Asset 页的移出入口仍待实现。
+  以下保留实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：
   - `Work`：独立单图作品，拥有自己的元数据和标签；可以直接存在，也可以属于一个或

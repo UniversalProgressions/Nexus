@@ -77,6 +77,8 @@ import io.github.universalprogressions.nexus.selfcheck.AndroidSelfCheckDriver
 import io.github.universalprogressions.nexus.selfcheck.FirstLaunchStore
 import io.github.universalprogressions.nexus.selfcheck.SelfCheckScreen
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.universalprogressions.nexus.selfcheck.SelfCheckViewModel
 import io.github.universalprogressions.nexus.storage.StorageScreen
 import io.github.universalprogressions.nexus.storage.StorageViewModel
@@ -234,6 +236,16 @@ fun NexusAppRoot(
     val finishedCount by danbooruVm.finishedCount.collectAsStateWithLifecycle()
     LaunchedEffect(finishedCount) {
         if (finishedCount > 0) libraryVm.reload()
+    }
+
+    // 启动后台影子迁移：旧 Work 保留，新 Pool/Work v4 sidecar 补齐；阻塞或失败可重试。
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            AppGraph.runWorkPoolShadowMigrationIfNeeded(context)
+        }
+        libraryVm.reload()
+        poolLibraryVm.reload()
+        assetLibraryVm.reload()
     }
 
     // 统一的返回处理：先看栈能不能退，退不了才交还给系统。
