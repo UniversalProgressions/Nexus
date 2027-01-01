@@ -2,6 +2,7 @@ package io.github.universalprogressions.nexus
 
 import android.os.Environment
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -676,24 +677,56 @@ fun NexusAppRoot(
         }
 
         is Route.Detail -> screenState.SaveableStateProvider(current.encode()) {
-            WorkDetailScreen(
-                vm = libraryVm,
-                onBack = { stack.pop()?.let { stack = it } },
-                onOpenPage = { index ->
-                    viewerEnterDirection = 0
-                    stack = stack.push(
-                        Route.Viewer(current.workId, index),
+            var targetPoolId by remember(current.workId) { mutableStateOf<Id?>(null) }
+            var checked by remember(current.workId) { mutableStateOf(false) }
+            LaunchedEffect(current.workId) {
+                targetPoolId = withContext(Dispatchers.IO) {
+                    Id.fromUuidString(current.workId)?.let { workId ->
+                        AppGraph.database(context).pools.findById(workId)?.id
+                    }
+                }
+                checked = true
+            }
+            val poolId = targetPoolId
+            if (!checked) {
+                Text("正在打开…")
+            } else if (poolId != null) {
+                // 旧收藏/作者/下载结果仍可能带着旧 Work ID 进来；已被 Pool 投影的
+                // 对象直接打开 Pool 详情，避免把多成员旧 Work 当成新模型 Work。
+                val poolDetailVm: PoolDetailViewModel = viewModel(
+                    key = "pool-detail-work:${current.workId}",
+                ) {
+                    PoolDetailViewModel(
+                        database = AppGraph.database(context),
+                        poolIdText = poolId.asUuidString(),
+                        libraryRoot = AppGraph.libraryRoot(context),
                     )
-                },
-                onFilterByTags = { tags ->
-                    // 入栈：返回时回到这个作品，而不是退出
-                    stack = stack.push(Route.Library(tagFilters = tags))
-                },
-                onOpenAuthorMatch = {
-                    stack = stack.push(Route.AuthorMatch(current.workId))
-                },
-                // 删除不在详情页做了 —— 改到库列表多选（见 LibraryScreen）
-            )
+                }
+                PoolDetailScreen(
+                    vm = poolDetailVm,
+                    onBack = { stack.pop()?.let { stack = it } },
+                    onDeleted = { stack.pop()?.let { stack = it } },
+                )
+            } else {
+                WorkDetailScreen(
+                    vm = libraryVm,
+                    onBack = { stack.pop()?.let { stack = it } },
+                    onOpenPage = { index ->
+                        viewerEnterDirection = 0
+                        stack = stack.push(
+                            Route.Viewer(current.workId, index),
+                        )
+                    },
+                    onFilterByTags = { tags ->
+                        // 入栈：返回时回到这个作品，而不是退出
+                        stack = stack.push(Route.Library(tagFilters = tags))
+                    },
+                    onOpenAuthorMatch = {
+                        stack = stack.push(Route.AuthorMatch(current.workId))
+                    },
+                    // 删除不在详情页做了 —— 改到库列表多选（见 LibraryScreen）
+                )
+            }
         }
 
         is Route.Series -> screenState.SaveableStateProvider(current.encode()) {

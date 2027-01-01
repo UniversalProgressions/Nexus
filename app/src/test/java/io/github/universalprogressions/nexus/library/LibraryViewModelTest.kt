@@ -8,6 +8,9 @@ import io.github.universalprogressions.nexus.importer.WorkDeleter
 import io.github.universalprogressions.nexus.importer.WorkMemberDeleter
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
+import io.github.universalprogressions.nexus.model.Pool
+import io.github.universalprogressions.nexus.model.PoolAuthority
+import io.github.universalprogressions.nexus.model.PoolKind
 import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
 import io.github.universalprogressions.nexus.model.TagTargetKind
@@ -66,6 +69,27 @@ class LibraryViewModelTest {
         assertEquals(1, state.cards.size)
         assertTrue(state.cards.single().isSeries)
         assertEquals(listOf(root, child), state.cards.single().members.map { it.id })
+    }
+
+    @Test
+    fun `pool-backed projection work is hidden from Work library`() = runBlocking {
+        val env = env()
+        env.insertWork(postId = 1, title = "single work")
+        val projected = env.insertWork(postId = 2, title = "pool projection")
+        env.db.pools.insert(
+            Pool(
+                id = projected,
+                title = "pool",
+                kind = PoolKind.Gallery,
+                authority = PoolAuthority.Source,
+                createdAt = 1L,
+            ),
+        )
+
+        val state = env.vm().awaitLoaded()
+
+        assertEquals(listOf("single work"), state.cards.map { it.root.title })
+        assertEquals(1, state.allWorks.size)
     }
 
     @Test

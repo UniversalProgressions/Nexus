@@ -14,6 +14,9 @@ LIMIT 1;
 selectPoolsByAuthority:
 SELECT * FROM pool WHERE authority = ? ORDER BY created_at DESC, id;
 
+selectAllPoolIds:
+SELECT id FROM pool;
+
 selectPoolSummaries:
 SELECT
     p.id,

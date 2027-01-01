@@ -214,8 +214,16 @@ class LibraryViewModel(
                 runCatching {
                     // 一次读齐：作品列表 + 全部父子边 + 标签种类数（顶栏要显示）。
                     // 卡片分组（虚拟系列）完全从 work + work_edge 推导，不落库。
+                    // 新模型里已经有 Pool 的旧 Work 只是迁移投影：Work 搜索不再展示它们，
+                    // 它们由 Pool 搜索/详情承载。旧 Work 行仍保留给写入和更新路径。
+                    val poolIds = database.pools.allIds()
                     val works = database.works.summaries()
-                    val allCards = LibraryCards.build(works, database.works.allEdges())
+                        .filterNot { it.id in poolIds }
+                    val workIds = works.mapTo(hashSetOf()) { it.id }
+                    val edges = database.works.allEdges().filter {
+                        it.parentId in workIds && it.childId in workIds
+                    }
+                    val allCards = LibraryCards.build(works, edges)
                     val tagCount = database.db.searchQueries.countUsedTags().executeAsOne()
                     val options = librarySourceOptions(works)
                     val updated = snapshot.copy(

@@ -31,6 +31,9 @@ class PoolRepository(private val db: NexusDb) {
     fun byAuthority(authority: PoolAuthority): List<Pool> =
         queries.selectPoolsByAuthority(authority.wireName).executeAsList().map { it.toModel() }
 
+    fun allIds(): Set<Id> =
+        queries.selectAllPoolIds().executeAsList().mapTo(linkedSetOf()) { it.toId() }
+
     fun insert(pool: Pool) {
         queries.insertPool(
             pool.id.toBytes(),
