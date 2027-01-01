@@ -68,13 +68,24 @@
 
 - 手机端「桌面打标」入口（M1）与 `ai_tagging` 表设计：2026-12-20 用户改主意，暂停、不排期；
   手机不再上传图片给 PC 计算。旧 M0 服务仅作历史/备用保留。
-- [ ] **非 Danbooru 来源的手工自定义标签/元数据（需求待明确，暂停）**
-  目标是给没有 Danbooru 原始标签的 Pixiv、nhentai、本地导入作品补用户自己的标签与
-  元数据以支持搜索。需要先明确 Work 级还是单图/Asset 级（Pixiv 多页 Work、手动导入
-  多图目录、Danbooru 单图的关系不同）；数据库重建与自定义数据持久化位置；如何复用
-  现有 `tagging(source=manual)` 与 gallery sidecar v3 `user_tags[]` 而不污染来源原始
-  JSON；以及 Danbooru post sidecar 没有 `user_tags` 时的保存/恢复方案。
-  这与暂停的「桌面打标 M1 / AI 自动打标」是不同需求，等需求明确后再设计实现。
+- [ ] **非 Danbooru 来源的统一用户标注层抽象（需求设计中，暂停实现）**
+  用户提出把问题从“给 Pixiv 的每个 Asset 打标签”提升为通用抽象：所有非 Danbooru
+  来源（Pixiv、nhentai、e-hentai、本地相册导入等），以及没有外部来源的本地作品，
+  都应能用同一套用户自定义标签/元数据来管理，并由用户按作品或图片决定是否使用、
+  使用 Work 级还是 Asset 级、是否自定义字段；而不是绑定到某个站点。
+  现有基础：`Work` 已是内部 UUID 容器，`work_source` 只为有外部来源的 Work 记录
+  来源元数据；标签断言在 `tagging`，其中 `source=manual` 已与来源原始标签分离；
+  gallery sidecar v3 已有 Work 级 `user_tags[]`，Danbooru post sidecar 尚无
+  `user_tags`，Asset 级用户标签也没有统一持久化位置。
+  需要继续明确：
+  - 用户标签复用 canonical `tag` / `tagging(source=manual)`，还是支持完全自由文本
+    的独立用户标签/分类体系；
+  - Work 级与 Asset 级标签的搜索语义（例如任一页命中、还是同一页同时命中多个标签），
+    以及搜索索引/物化投影方案；
+  - 用户元数据的持久化：嵌入各来源 sidecar、独立的 Work 级用户 sidecar，还是统一
+    用户数据目录；需覆盖文件夹型 gallery、扁平 Danbooru post、本地单图/多图；
+  - 数据库重建时如何恢复用户数据，以及来源元数据保持不可被用户编辑污染。
+  这与暂停的「桌面打标 M1 / AI 自动打标」是不同需求；等抽象和需求确认后再设计实现。
 - [ ] **第二轮 LoRA 的后续验证（暂缓，2027-01-01）**
   用户目前未发现明显问题，至少人物形象正确；多个 seed、姿势、场景下的角色稳定性，
   以及发色/发型标签可控性验证暂缓，后续有需要再继续。
