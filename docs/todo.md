@@ -171,9 +171,10 @@
     任何 Pool 的 Asset 成为未归属 Asset，可在 Asset 管理页查看和管理，不会被自动
     重新加入原 Pool（2027-01-01 确认）；
   - 用户 Pool 添加成员时，local hash store 内已有同内容时直接复用、不复制；
-    local 没有时是否要把来源型 Asset 复制进 local（成为 local 域的新 Asset），
-    还是只引用来源型 Asset，因取消全库检查而需要重新确认；移除成员仍只删除引用，
-    不删除文件；
+    **本地多图 Pool** 加入来源型目录中的图片且 local 无同哈希时，复制文件到
+    local hash store，成为新的 local 域 Asset；来源 Asset 及其 Work 保留不动，
+    本地副本从裸 Asset 开始，不自动继承来源 Work；自定义 Pool 仍只引用已有
+    Asset、不复制文件。移除成员仍只删除引用，不删除文件（2027-01-01 确认）；
   - Danbooru 目录遵循 Danbooru 逻辑：post 图片在 hash 分桶、旁边是 Work sidecar；
     Danbooru Pool 使用独立 pool 目录只放 Pool sidecar，不放图片，删除 Pool 不影响
     图片；自定义 Pool 只存数据库和备份。
@@ -226,9 +227,6 @@
   - 历史重复迁移：回退全库哈希后，跨来源同内容继续按来源域保留为不同 Asset，
     不再要求合并；仍需处理已有同一 Asset 的多个物理位置，以及旧 `work_asset`
     允许多个 Work 引用同一 Asset 与新模型每 Asset 最多一个 Work 的迁移；
-  - 本地多图 Pool 加入一张已在来源型目录中的图片时，是只引用来源 Asset，还是复制
-    到 local hash store 成为新的 local Asset；若复制，来源 Work 是否保留在来源
-    Asset、本地副本是否从裸 Asset 开始；
   - “导入时创建本地用户 Pool”的默认标题（建议文件夹名/本地合集）、成员顺序（建议
     自然文件名排序）、重复哈希成员是否纳入，以及失败语义（建议先全量预检，文件
     导入成功后再建 Pool；中途失败保留已导入 Asset、不自动回滚已移动文件）；
