@@ -102,7 +102,10 @@
   页已接入用户 Pool 改名、用户备注编辑、用户标签与用户 artists 编辑（来源 artists 只读
   展示）。来源 Work 的用户层仍走旧 Work 详情/作者匹配路径。Work 库列表现已排除存在同 id
   Pool 的旧 Work 投影，旧 Work 详情入口会改开
-  Pool 详情；旧 Work 行仍暂时保留给更新写入与 WorkAssetFinalizer。
+  Pool 详情；旧 Work 行仍暂时保留给更新写入与 WorkAssetFinalizer。多页 Pixiv 的新导入
+  与检查更新已切换为 Pool 原生管线（PixivPoolImporter / PixivPoolGalleryDownloader /
+  PixivPoolWorkUpdater / PoolGalleryOrganizer），只写来源 Pool 与 `.nexus-pool.json`；
+  单页 Pixiv 仍走单图 Work 管线。nhentai/e-hentai 的新导入尚未切换到 Pool 原生管线。
   用户数据备份已接入存储页：导出到 `Nexus/backups/user-data-*.json`；恢复前自动备份当前
   用户层，损坏或 schema 不符的文件在写库前拒绝，恢复结果会列出未解析引用。
   已用真机只读副本完成 v9→v11 迁移彩排：13 个旧多图 Work 转成 Pool、5313 个单图 Work

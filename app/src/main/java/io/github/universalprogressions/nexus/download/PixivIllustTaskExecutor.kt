@@ -8,12 +8,19 @@ import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.importer.PixivGalleryDownloader
 import io.github.universalprogressions.nexus.importer.PixivGalleryImporter
 import io.github.universalprogressions.nexus.importer.PixivGalleryResult
+import io.github.universalprogressions.nexus.importer.PixivPoolGalleryDownloader
+import io.github.universalprogressions.nexus.importer.PixivPoolImporter
+import io.github.universalprogressions.nexus.importer.PixivPoolWorkUpdater
 import io.github.universalprogressions.nexus.importer.PixivWorkUpdater
 import io.github.universalprogressions.nexus.importer.layout.GalleryWorkCommitter
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.PoolGalleryOrganizer
+import io.github.universalprogressions.nexus.importer.layout.WorkPoolShadowSync
+import io.github.universalprogressions.nexus.importer.layout.isGalleryPoolComplete
 import io.github.universalprogressions.nexus.importer.layout.isGalleryWorkComplete
 import io.github.universalprogressions.nexus.metadata.TagSyncService
 import io.github.universalprogressions.nexus.model.Tag
+import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.pixiv.PixivClientImageFetcher
 import io.github.universalprogressions.nexus.pixiv.PixivException
 import io.github.universalprogressions.nexus.pixiv.PixivPageDownloader
@@ -97,52 +104,108 @@ class PixivIllustTaskExecutor(private val context: Context) : DownloadTaskExecut
             onProgress(progress)
         }
 
-        val existing = database.works.findSource("pixiv", "illust", illust.id.toString())
-        // 已有 Work 可能是上次整理失败留下的不完整状态（sidecar 在、location 还
-        // 指向已删除的 staging）。这种状态不能走 metadata-only 更新，必须重新
-        // 下载当前页面并走 organizer 的续写恢复路径。
-        val needsRepair = existing != null &&
-            !isGalleryWorkComplete(database, existing.workId, root)
-        if (needsRepair && existing != null) {
-            // 旧 Work 的成员 location 仍指向旧 staging 目录；恢复时必须把页面
-            // 放回那个目录，否则 organizer 按 DB 成员路径找不到文件（NoMembers）。
-            stage = existingStagingDir(database, existing.workId, stagingRoot) ?: stage
-        }
-        val result = if (existing == null || needsRepair) {
-            PixivGalleryDownloader(
-                importer = importer,
-                organizer = AppGraph.libraryOrganizer(context),
-                pageDownloader = pageDownloader,
-                root = root,
-                stagingRoot = stagingRoot,
-            ).download(
-                illust = illust,
-                pages = fetched.pages,
-                mappedTags = mappedTags,
-                stagingDir = stage,
-                onProgress = onDownloadProgress,
-                onStage = onStage,
-            )
-        } else {
-            PixivWorkUpdater(
+        val result = if (illust.pageCount > 1) {
+            // 多页 Pixiv 在新模型里直接是来源 Pool，不再创建多成员 Work。
+            val poolImporter = PixivPoolImporter(
                 database = database,
-                importer = importer,
-                pageDownloader = pageDownloader,
-                committer = GalleryWorkCommitter(
-                    database = database,
-                    writer = LibraryWriter(hasher),
-                    root = root,
-                ),
-                stagingRoot = stagingRoot,
-            ).update(
-                illust = illust,
-                pages = fetched.pages,
-                mappedTags = mappedTags,
-                forceFullCheck = TaskPayloads.pixivForceFullCheck(task),
-                stagingDir = stage,
-                onProgress = onDownloadProgress,
-                onStage = onStage,
+                hasher = hasher,
+                deviceId = AppGraph.DEVICE_ID,
+                rootId = AppGraph.ROOT_ID,
             )
+            val poolOrganizer = PoolGalleryOrganizer(database)
+            var existingPool = database.pools.findBySource("pixiv", "illust", illust.id.toString())
+            if (existingPool == null) {
+                // 启动后台迁移与本任务可能并发；旧多页 Work 还没有 Pool 时先做单 Work 同步。
+                val legacyWork = database.works.findSource("pixiv", "illust", illust.id.toString())
+                if (legacyWork != null) {
+                    WorkPoolShadowSync(database).sync(legacyWork.workId, root)
+                    existingPool = database.pools.findBySource("pixiv", "illust", illust.id.toString())
+                }
+            }
+            val poolComplete = existingPool != null &&
+                isGalleryPoolComplete(database, existingPool.id, root)
+            if (existingPool != null && !poolComplete) {
+                stage = existingStagingDirForPool(database, existingPool.id, stagingRoot) ?: stage
+            }
+            if (existingPool == null || !poolComplete) {
+                PixivPoolGalleryDownloader(
+                    importer = poolImporter,
+                    organizer = poolOrganizer,
+                    pageDownloader = pageDownloader,
+                    root = root,
+                    stagingRoot = stagingRoot,
+                ).download(
+                    illust = illust,
+                    pages = fetched.pages,
+                    mappedTags = mappedTags,
+                    stagingDir = stage,
+                    onProgress = onDownloadProgress,
+                    onStage = onStage,
+                )
+            } else {
+                PixivPoolWorkUpdater(
+                    database = database,
+                    importer = poolImporter,
+                    pageDownloader = pageDownloader,
+                    organizer = poolOrganizer,
+                    root = root,
+                    stagingRoot = stagingRoot,
+                ).update(
+                    illust = illust,
+                    pages = fetched.pages,
+                    mappedTags = mappedTags,
+                    forceFullCheck = TaskPayloads.pixivForceFullCheck(task),
+                    stagingDir = stage,
+                    onProgress = onDownloadProgress,
+                    onStage = onStage,
+                )
+            }
+        } else {
+            val existing = database.works.findSource("pixiv", "illust", illust.id.toString())
+            // 已有 Work 可能是上次整理失败留下的不完整状态（sidecar 在、location 还
+            // 指向已删除的 staging）。这种状态不能走 metadata-only 更新，必须重新
+            // 下载当前页面并走 organizer 的续写恢复路径。
+            val needsRepair = existing != null &&
+                !isGalleryWorkComplete(database, existing.workId, root)
+            if (needsRepair && existing != null) {
+                stage = existingStagingDir(database, existing.workId, stagingRoot) ?: stage
+            }
+            if (existing == null || needsRepair) {
+                PixivGalleryDownloader(
+                    importer = importer,
+                    organizer = AppGraph.libraryOrganizer(context),
+                    pageDownloader = pageDownloader,
+                    root = root,
+                    stagingRoot = stagingRoot,
+                ).download(
+                    illust = illust,
+                    pages = fetched.pages,
+                    mappedTags = mappedTags,
+                    stagingDir = stage,
+                    onProgress = onDownloadProgress,
+                    onStage = onStage,
+                )
+            } else {
+                PixivWorkUpdater(
+                    database = database,
+                    importer = importer,
+                    pageDownloader = pageDownloader,
+                    committer = GalleryWorkCommitter(
+                        database = database,
+                        writer = LibraryWriter(hasher),
+                        root = root,
+                    ),
+                    stagingRoot = stagingRoot,
+                ).update(
+                    illust = illust,
+                    pages = fetched.pages,
+                    mappedTags = mappedTags,
+                    forceFullCheck = TaskPayloads.pixivForceFullCheck(task),
+                    stagingDir = stage,
+                    onProgress = onDownloadProgress,
+                    onStage = onStage,
+                )
+            }
         }
 
         return when (result) {
@@ -204,6 +267,25 @@ class PixivIllustTaskExecutor(private val context: Context) : DownloadTaskExecut
         val dirs = database.works.members(workId)
             .mapNotNull { member ->
                 member.path?.let(::File)?.parentFile?.let { parent ->
+                    runCatching { parent.canonicalFile }.getOrNull()
+                }
+            }
+            .distinct()
+        val candidate = dirs.singleOrNull() ?: return null
+        return candidate.takeIf { it.parentFile == rootCanonical }
+    }
+
+    private fun existingStagingDirForPool(
+        database: NexusDatabase,
+        poolId: io.github.universalprogressions.nexus.model.Id,
+        stagingRoot: File,
+    ): File? {
+        val rootCanonical = runCatching { stagingRoot.canonicalFile }.getOrNull() ?: return null
+        val dirs = database.pools.membersOf(poolId)
+            .flatMap { database.assets.locationsOf(it.assetId) }
+            .filter { it.kind == LocationKind.Original }
+            .mapNotNull { location ->
+                File(location.path).parentFile?.let { parent ->
                     runCatching { parent.canonicalFile }.getOrNull()
                 }
             }
