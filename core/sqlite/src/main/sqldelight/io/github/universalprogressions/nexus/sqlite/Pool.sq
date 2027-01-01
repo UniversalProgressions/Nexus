@@ -51,6 +51,9 @@ SELECT * FROM pool_member WHERE pool_id = ? ORDER BY position;
 selectPoolMemberRow:
 SELECT * FROM pool_member WHERE pool_id = ? AND asset_id = ?;
 
+selectPoolIdsByAsset:
+SELECT pool_id FROM pool_member WHERE asset_id = ? ORDER BY pool_id;
+
 insertPoolMember:
 INSERT INTO pool_member(pool_id, position, asset_id) VALUES (?, ?, ?);
 

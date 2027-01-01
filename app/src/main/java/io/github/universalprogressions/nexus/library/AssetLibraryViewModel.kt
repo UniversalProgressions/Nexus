@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.AssetLibraryStats
 import io.github.universalprogressions.nexus.database.AssetLibrarySummary
 import io.github.universalprogressions.nexus.database.NexusDatabase
+import io.github.universalprogressions.nexus.importer.layout.AssetDeleter
+import io.github.universalprogressions.nexus.importer.layout.LocalCollectionService
 import io.github.universalprogressions.nexus.importer.layout.UserPoolService
 import io.github.universalprogressions.nexus.importer.layout.WorkPromotionService
 import io.github.universalprogressions.nexus.model.Id
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 enum class AssetLibraryFilter(val label: String) {
     All("全部"),
@@ -28,7 +31,8 @@ enum class AssetLibraryFilter(val label: String) {
 data class AssetLibraryUiState(
     val assets: List<AssetLibrarySummary> = emptyList(),
     val stats: AssetLibraryStats = AssetLibraryStats(0, 0, 0),
-    val customPools: List<Pool> = emptyList(),
+    val userPools: List<Pool> = emptyList(),
+    val memberPoolIds: Map<Id, Set<Id>> = emptyMap(),
     val filter: AssetLibraryFilter = AssetLibraryFilter.All,
     val loading: Boolean = true,
     val error: String? = null,
@@ -36,6 +40,7 @@ data class AssetLibraryUiState(
 
 class AssetLibraryViewModel(
     private val database: NexusDatabase,
+    private val libraryRoot: File,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AssetLibraryUiState())
@@ -68,12 +73,56 @@ class AssetLibraryViewModel(
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    UserPoolService(database).addAsset(poolId, assetId)
+                    val pool = database.pools.findById(poolId)
+                        ?: error("Pool 不存在")
+                    if (pool.kind == PoolKind.LocalCollection) {
+                        LocalCollectionService(database).addSourceAsset(
+                            poolId = poolId,
+                            sourceAssetId = assetId,
+                            libraryRoot = libraryRoot,
+                        )
+                    } else {
+                        UserPoolService(database).addAsset(poolId, assetId)
+                    }
                 }
             }.onSuccess {
                 reload()
             }.onFailure { error ->
                 _state.update { it.copy(error = error.message ?: "加入 Pool 失败") }
+            }
+        }
+    }
+
+    fun removeAssetFromPool(assetId: Id, poolId: Id) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    UserPoolService(database).removeAsset(poolId, assetId)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "移出 Pool 失败") }
+            }
+        }
+    }
+
+    fun deleteAsset(assetId: Id) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val deleter = AssetDeleter(database)
+                    val plan = deleter.plan(assetId)
+                        ?: error("Asset 不存在")
+                    if (!plan.canDelete) {
+                        error(plan.blockers.joinToString("；"))
+                    }
+                    deleter.execute(plan)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "删除 Asset 失败") }
             }
         }
     }
@@ -91,6 +140,14 @@ class AssetLibraryViewModel(
                         AssetLibraryFilter.WithoutWork -> all.filter { !it.hasWork }
                         AssetLibraryFilter.Unassigned -> all.filter { it.isUnassigned }
                     }
+                    val userPools = database.pools.byAuthority(PoolAuthority.User)
+                    val memberPoolIds = mutableMapOf<Id, MutableSet<Id>>()
+                    userPools.forEach { pool ->
+                        database.pools.membersOf(pool.id).forEach { member ->
+                            memberPoolIds.getOrPut(member.assetId) { mutableSetOf() }
+                                .add(pool.id)
+                        }
+                    }
                     AssetLibraryUiState(
                         assets = assets,
                         stats = AssetLibraryStats(
@@ -98,8 +155,8 @@ class AssetLibraryViewModel(
                             withoutWork = all.count { !it.hasWork }.toLong(),
                             unassigned = all.count { it.isUnassigned }.toLong(),
                         ),
-                        customPools = database.pools.byAuthority(PoolAuthority.User)
-                            .filter { it.kind == PoolKind.CustomCollection },
+                        userPools = userPools,
+                        memberPoolIds = memberPoolIds,
                         filter = filter,
                         loading = false,
                     )

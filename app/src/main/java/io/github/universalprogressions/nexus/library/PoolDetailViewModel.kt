@@ -135,4 +135,37 @@ class PoolDetailViewModel(
             )
         }
     }
+
+    fun renamePool(title: String) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val pool = requireNotNull(_state.value.pool)
+                    UserPoolService(database).rename(pool.id, title)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "Pool 改名失败") }
+            }
+        }
+    }
+
+    /** 来源 Pool 和用户 Pool 都可以有用户备注；这里只改用户层。 */
+    fun setNote(note: String) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val poolId = Id.fromUuidString(poolIdText)
+                        ?: error("非法 Pool ID")
+                    val existing = database.pools.userNoteOf(poolId)
+                    database.pools.setUserNote(poolId, note.trim(), existing?.displayTitle)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "保存备注失败") }
+            }
+        }
+    }
 }

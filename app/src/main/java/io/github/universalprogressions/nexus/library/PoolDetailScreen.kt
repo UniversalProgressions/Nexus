@@ -26,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +54,10 @@ fun PoolDetailScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     var pickerOpen by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf("") }
+    var noteOpen by remember { mutableStateOf(false) }
+    var noteText by remember { mutableStateOf("") }
     LaunchedEffect(state.deleted) {
         if (state.deleted) onDeleted()
     }
@@ -132,17 +137,38 @@ fun PoolDetailScreen(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("${state.members.size} 项", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "${state.members.size} 项",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
                         if (state.canAddAsset) {
                             TextButton(onClick = { pickerOpen = true }) {
                                 Icon(Icons.Default.Add, contentDescription = null)
                                 Text("添加 Asset")
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = {
+                            noteText = state.note
+                            noteOpen = true
+                        }) {
+                            Text("编辑备注")
+                        }
                         if (state.isUserPool) {
+                            TextButton(onClick = {
+                                renameText = pool.title
+                                renameOpen = true
+                            }) {
+                                Text("改名")
+                            }
                             TextButton(onClick = { deleteConfirm = true }) {
                                 Text("删除 Pool", color = MaterialTheme.colorScheme.error)
                             }
@@ -223,6 +249,53 @@ fun PoolDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deleteConfirm = false }) { Text("取消") }
+            },
+        )
+    }
+    if (renameOpen) {
+        AlertDialog(
+            onDismissRequest = { renameOpen = false },
+            title = { Text("Pool 改名") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("标题") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.renamePool(renameText)
+                    renameOpen = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameOpen = false }) { Text("取消") }
+            },
+        )
+    }
+    if (noteOpen) {
+        AlertDialog(
+            onDismissRequest = { noteOpen = false },
+            title = { Text("编辑用户备注") },
+            text = {
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("备注") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.setNote(noteText)
+                    noteOpen = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { noteOpen = false }) { Text("取消") }
             },
         )
     }

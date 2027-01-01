@@ -70,6 +70,10 @@ class PoolRepository(private val db: NexusDb) {
     fun hasMember(poolId: Id, assetId: Id): Boolean =
         queries.selectPoolMemberRow(poolId.toBytes(), assetId.toBytes()).executeAsOneOrNull() != null
 
+    /** 包含该 Asset 的所有 Pool（只读引用检查）。 */
+    fun poolsContaining(assetId: Id): List<Id> =
+        queries.selectPoolIdsByAsset(assetId.toBytes()).executeAsList().map { it.toId() }
+
     /** 追加到末尾；同一 Asset 已在 Pool 中时直接返回已有 position。 */
     fun addMember(poolId: Id, assetId: Id): Int = db.transactionWithResult {
         val existing = membersOf(poolId).firstOrNull { it.assetId == assetId }

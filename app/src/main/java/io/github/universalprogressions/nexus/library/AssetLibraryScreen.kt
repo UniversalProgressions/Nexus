@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.universalprogressions.nexus.database.AssetLibraryStats
 import io.github.universalprogressions.nexus.database.AssetLibrarySummary
+import io.github.universalprogressions.nexus.model.PoolKind
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +50,7 @@ fun AssetLibraryScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var actionAsset by remember { mutableStateOf<AssetLibrarySummary?>(null) }
+    var deleteTarget by remember { mutableStateOf<AssetLibrarySummary?>(null) }
     LaunchedEffect(Unit) { vm.reload() }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -160,30 +162,79 @@ fun AssetLibraryScreen(
                         }
                     }
                     Text(
-                        "加入用户 Pool",
+                        "用户 Pool",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    if (state.customPools.isEmpty()) {
+                    if (state.userPools.isEmpty()) {
                         Text(
-                            "还没有用户自定义 Pool，可在 Pool 页新建。",
+                            "还没有用户 Pool，可在 Pool 页新建。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        state.customPools.forEach { pool ->
+                        state.userPools.forEach { pool ->
+                            val isMember = asset.id in state.memberPoolIds[asset.id].orEmpty()
                             TextButton(onClick = {
-                                vm.addAssetToPool(asset.id, pool.id)
+                                if (isMember) {
+                                    vm.removeAssetFromPool(asset.id, pool.id)
+                                } else {
+                                    vm.addAssetToPool(asset.id, pool.id)
+                                }
                                 actionAsset = null
                             }) {
-                                Text("加入「${pool.title}」")
+                                Text(
+                                    when {
+                                        isMember -> "移出「${pool.title}」"
+                                        pool.kind == PoolKind.LocalCollection &&
+                                            asset.fileSourceSite != "local" ->
+                                            "复制加入「${pool.title}」"
+                                        else -> "加入「${pool.title}」"
+                                    },
+                                )
                             }
                         }
+                    }
+                    if (asset.isUnassigned) {
+                        TextButton(onClick = {
+                            actionAsset = null
+                            deleteTarget = asset
+                        }) {
+                            Text("删除 Asset", color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        Text(
+                            "仍属于 Work 或 Pool；先处理关联后再删除 Asset。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { actionAsset = null }) { Text("关闭") }
+            },
+        )
+    }
+    deleteTarget?.let { asset ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除这个 Asset？") },
+            text = {
+                Text(
+                    "将删除 Asset 及其位置记录。Nexus 管理的文件会删除；Original 位置的文件会保留。此操作不可撤销。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteAsset(asset.id)
+                    deleteTarget = null
+                }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
             },
         )
     }

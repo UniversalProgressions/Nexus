@@ -96,8 +96,11 @@
   新增“本地媒体导入”入口与独立页面。新增 WorkAssetFinalizer 作为 schema v12 前清理工具：
   分析旧 Work→Pool 投影、合并旧 Work 用户层后删除投影 Work，存在阻塞时零修改；本地多图
   旧 Work 的影子 Pool 已修正为 DB-only 用户 Pool（不写 sidecar）。该工具尚未在启动时
-  调用，需先完成旧 Work 读写路径切换和迁移彩排，再启用 work_asset 唯一约束。删除 Asset、
-  Asset 页的移出入口仍待实现。
+  调用，需先完成旧 Work 读写路径切换和迁移彩排，再启用 work_asset 唯一约束。Asset 管理页
+  已接入安全删除（仍属于 Work 或被 Pool 引用时阻塞，只删 Managed 文件、保留 Original
+  文件）和用户 Pool 加入/移出（来源 Asset 加入本地多图 Pool 时走 local 复制）；Pool 详情
+  页已接入用户 Pool 改名和用户备注编辑。来源 Work/Pool 的用户标签与用户 artists 编辑 UI
+  仍待实现。
   以下保留实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：

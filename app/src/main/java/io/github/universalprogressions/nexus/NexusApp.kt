@@ -185,7 +185,10 @@ fun NexusAppRoot(
         PoolLibraryViewModel(AppGraph.database(context))
     }
     val assetLibraryVm: AssetLibraryViewModel = viewModel {
-        AssetLibraryViewModel(AppGraph.database(context))
+        AssetLibraryViewModel(
+            database = AppGraph.database(context),
+            libraryRoot = AppGraph.libraryRoot(context),
+        )
     }
 
     val favoritesVm: FavoritesViewModel = viewModel {
