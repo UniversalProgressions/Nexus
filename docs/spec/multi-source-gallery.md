@@ -6,7 +6,7 @@
 > 来源 schema、sidecar v3 和数据库重设。本页记录已实现的一层布局与多来源基础；
 > 运行时已切到两层 gallery 与 sidecar v3；旧 schema 清理、真实库副本 dry-run 与空库重建验证已完成，
 > 涉及未来布局/模型的冲突以新页为准。
-> 施工进展（2026-12-28）：**第 1–5、7 步已完成；第 6 步暂缓**。3.sqm 已落地并真机迁移成功——
+> 施工进展（2026-12-28）：**第 1–5、7 步已完成；第 6 步 torrent 已取消**（2027-01-01）。3.sqm 已落地并真机迁移成功——
 > `asset.file_source_site` + `(file_source_site, content_hash)` 唯一、
 > `work_source`/`work_source_tag` 建表并回填、`work_asset.position` 及唯一索引、
 > `/Nexus/gallery/<workId>/` 与旧 nhentai 迁移、sidecar v2 读写均已完成。
@@ -24,8 +24,9 @@
 > `.nexus-staging` → EhentaiGalleryImporter → Organizer 的共享 gallery 流程、
 > file_source_site=e-hentai 的来源内资产身份；exhentai 复用 e-hentai/gallery/gid；
 > 下载页有 Cookies 设置对话框（加密保存）。
-> 第 6 步暂缓：2026-12-28 检查仓库没有现有 BT sidecar/引擎（仅设计文档），
-> 用户决定先跳过 torrent。
+> 第 6 步 torrent 已取消（2027-01-01）：仓库没有现有 BT sidecar/引擎（仅设计文档），
+> 用户权衡 torrent 文件的修改/迁移限制与投入产出比后决定不纳入 Nexus，改由独立工具
+> 手动下载/解压后导入。
 > 第 7 步已完成：多来源筛选/徽标/详情、WorkMetadataSheet 多来源显示；查看器元数据
 > 浮层新增添加来源入口，可粘贴 nhentai/e-hentai URL 调 WorkSourceMetadataService attach，
 > 冲突/失败提示并刷新详情；手动标签不被覆盖。

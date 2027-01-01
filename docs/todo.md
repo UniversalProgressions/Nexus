@@ -1,21 +1,21 @@
 # TODO / 待办
 
-> 更新：2026-12-29 · **这里只记录未完成、暂停或未排期的事项。**
+> 更新：2027-01-01 · **这里只记录未完成、暂停或未排期的事项。**
 > 已完成的功能、设计理由和验证记录见 [功能总览](features.md)、[规格目录](spec/README.md)；
 > 2026-12-21 之前的完整工作台记录已归档在
 > [todo-archive-2026-12-21.md](todo-archive-2026-12-21.md)。
 
 ## 当前待做
 
-- [ ] **Danbooru 作者中心与 Pixiv 补充采集（Phase 0–5 完成，Phase 6 暂缓）**
+- [ ] **Danbooru 作者中心与 Pixiv 补充采集（Phase 0–5 已完成，仅 Phase 6 训练数据导出待开始）**
   设计基线见 [spec/artist-supplement.md](spec/artist-supplement.md) 与
   ADR-AND-039（2026-12-29）。覆盖单帖 Pixiv 下载、作者实体/匹配、Pixiv→Danbooru
   标签映射、gallery 两层分桶、sidecar v3、破坏性数据库重建、统一下载队列和训练
   数据方向。Phase 1–3 已完成干净 schema、sidecar v3、统一队列、标签映射/alias/
   合并和作者资料/匹配服务；Phase 4 已完成 Pixiv 入库/更新/统一队列/采集 UI；
   Phase 5 已完成关注名单、作者页/来源分区、Danbooru artist 标签回填、作品重新匹配
-  作者与 sidecar artists[]；Phase 6 训练导出暂缓。Phase 4 的真机 Pixiv 下载 UI
-  烟测受设备锁屏 PIN 限制待复验。
+  作者与 sidecar artists[]；Phase 6 训练导出由用户决定接下来进行，具体方案待定。
+  Phase 4 的真机 Pixiv 下载、失败恢复和统一队列多任务场景均已实测完成。
   - [x] **Phase 0 — 冻结 schema 级决定**：关闭主来源/标签 provenance/手工标签
     持久化/队列状态/作者名单等未定项，冻结 DB、sidecar v3、source payload 和
     一次性迁移设计（2026-12-29 完成，决策见规格 §10）。
@@ -43,7 +43,8 @@
     `PixivIllustTaskExecutor`（WebView Cookie、TagSyncService 映射）、采集页
     `LinkAnalyzer`/`CollectSites`/`PixivDirectScreen` 与导入首页入口；自动化测试
     覆盖 107 页、失败无 Work、重试不重复、替换补新图、重复折叠和 ugoira/小说拒绝。
-    设备 DB 已迁移到 v9；真机 Pixiv 下载 UI 烟测待解锁复验。
+    设备 DB 已迁移到 v9；真机已实测 107 页下载、失败恢复、缩略图/查看器和统一队列
+    多任务场景。
   - [x] **Phase 5 — 作者中心**：本地关注名单、作者页/筛选、已有 Danbooru 回填、
     作者重新匹配 UI、组合/多 artist 边界。**2026-12-29 完成**：
     `FollowedArtistStore`（`artists/followed.json`）、`AuthorsScreen`/`AuthorDetailScreen`
@@ -51,56 +52,16 @@
     （artist 标签→精确唯一 artist id，多 artist 全绑定，manual 保留）、Work 详情
     `AuthorMatchScreen`（按 Pixiv userId 直查 artist_urls、确认后写 work_artist 与
     sidecar artists[]，不重新下载）；相关后端/UI 测试与 APK 构建通过。
-  - [ ] **Phase 6 — 训练数据导出（以后）**：格式、caption、AI 生成判定、哈希去重、
-    作者切分和训练前视觉近似重复检查。
+  - [ ] **Phase 6 — 训练数据导出（接下来进行）**：导出格式、caption 组织、
+    AI 生成判定来源、哈希去重、按作者切分和训练前视觉近似重复检查；具体方案由用户
+    进一步说明。
 
-- [ ] **多来源画廊数据模型（e-hentai / nhentai）**
-  设计已冻结（2026-12-28）：来源中立的 `/Nexus/gallery/<workId>/`、`work_source` 多来源
-  元数据、`asset.file_source_site` 与来源内去重、`work_source_tag`、`work_asset.position`
-  及现有 nhentai 目录/data 迁移。**施工前先读**
-  [spec/multi-source-gallery.md](spec/multi-source-gallery.md)；施工完成：第 1–5、7 步
-  已完成（2026-12-28）；第 6 步 torrent 暂缓（仓库没有现有 BT sidecar/引擎，用户决定先做
-  第 7 步 UI 收尾）。
-  施工顺序（2026-12-28 确认）：
-  - [x] **1. Schema + 数据迁移基础**（2026-12-28 完成：schema v4、来源内资产身份、
-    gallery 目录与旧 nhentai 迁移、sidecar v2、position 回填与唯一索引）
-    `work_source` / `work_source_tag` / `asset.file_source_site` / `work_asset.position`，
-    来源内唯一键与 `findByHash(fileSourceSite, hash)`，`/Nexus/gallery/<workId>/` 与
-    sidecar v2，迁移现有 nhentai 目录与数据。
-  - [x] **2. 手动导入 / 元数据附加**（2026-12-28 完成：findBySource 走 work_source、
-    nhentai 导入写 work_source_tag、WorkSourceMetadataService 支持给已有 Work 追加
-    另一来源 metadata+tags 且冲突拒绝/幂等、旧 nhentai Import 标签已回填
-    work_source_tag；UI 添加来源入口归第 7 步）
-  - [x] **3. nhentai 直接下载**（2026-12-28 完成：NhentaiGallery.pages 暴露完整图片 URL；
-    NhentaiDirectDownloader 下载到 `.nexus-staging` → GalleryImporter → Organizer 统一
-    gallery 目录；导入首页新增「nhentai 直接下载」入口）
-  - [x] **4. e-hentai / exhentai 元数据适配器**（2026-12-28 完成：新增 core:ehentai；
-    e-hentai/exhentai URL 解析、HTML gallery 元数据/标签 namespace/完整分页页列表、
-    cookie 注入客户端与 Keystore 加密 cookie 存储、EhentaiMetadata 映射到
-    WorkSourceMetadataService；第 5 步已补页面下载与 Cookies UI）
-  - [x] **5. e-hentai 页面直链下载**（2026-12-28 完成：单页 #img 解析与
-    EhentaiClient.openImage 不带 cookie 下载；EhentaiGalleryDownloader 下载到
-    staging → EhentaiGalleryImporter → Organizer 共享 gallery；exhentai 同
-    e-hentai/gallery/gid；UI 入口与 Cookies 设置对话框）
-  - [ ] **6. torrent 下载入口（暂缓）**
-    2026-12-28 检查：仓库没有 `bt/`、服务或任何 BT 代码，只有 bittorrent.md 设计；
-    “复用现有 BT sidecar”的前提不存在。用户选择先跳过，后续需单独决定 BT 引擎方案。
-  - [x] **7. UI 收尾**（2026-12-28 完成：WorkSummary 带多来源、来源筛选按多值 OR、
-    卡片/详情/元数据浮层多来源徽标；查看器元数据浮层新增「添加来源 / 关联元数据」入口，
-    支持粘贴 nhentai 或 e-hentai/exhentai URL → 抓元数据 → WorkSourceMetadataService
-    attach，成功刷新详情，冲突/登录失败有提示；保留已有多来源错误重试）
-
-- [ ] **LoRA 训练续训 API / UI（Companion）**
-  每 epoch 的 `-state` 目录已由 `--save_state` 保存，但还没有从指定 state 恢复训练的
-  API/UI 入口。现有的启动、实时日志/进度、checkpoint、取消、状态文件都已可用；
-  续训仍应走同一套 caption 全部确认、预检、GPU 租约与卸载 Tagger 的约束。
-  设计见 [LoRA 导出与训练设计](../../nexus-companion/docs/lora-workflow-design.md)。
-
-- [ ] **第二轮 LoRA 的后续验证**
-  当前基线的用户初步反馈是“效果非常不错”。还需要继续验证多个 seed、姿势、场景下的
-  角色稳定性，以及用 `red hair`、`short hair` 等标签改变发色/发型的可控性。
-  若不够，再决定是否增加高质量发色/发型变体图或做第三轮训练。
-  记录见 [训练环境记录](../../nexus-companion/docs/training-environment.md)。
+- [ ] **LoRA 训练保存策略简化（待确认）**
+  当前 `training_web.py` 使用 `--save_every_n_epochs 1` 和 `--save_state`，每个
+  epoch 都保存 LoRA checkpoint 与 `-state` 目录。用户认为不需要保留每个迭代阶段，
+  只需最后一个阶段；需要确认是关闭 state、只保留最终 LoRA，还是只保留一份“最新”
+  state 用于中断恢复。旧的“从任意 epoch state 续训 API/UI”不再作为计划待办。
+  相关说明见 [LoRA 导出与训练设计](../../nexus-companion/docs/lora-workflow-design.md)。
 
 ## 候补 / 可延迟
 
@@ -109,14 +70,22 @@
   从其它目录导入；当前功能可用。
 - [ ] **USB 备份自动推送回手机**：`backup_library.py restore` 目前只恢复到 PC 上空目录，
   尚未实现自动 push 回手机。
-- [ ] **Chrome 插件自动抓 Pixiv**（可选、后置）：见
-  [pixiv-danbooru-flow.md](../../nexus-companion/docs/pixiv-danbooru-flow.md)；
-  目前仍由 PC 手动下载/打标，不阻塞现有流程。
 
 ## 暂停 / 不排期
 
 - 手机端「桌面打标」入口（M1）与 `ai_tagging` 表设计：2026-12-20 用户改主意，暂停、不排期；
   手机不再上传图片给 PC 计算。旧 M0 服务仅作历史/备用保留。
+- [ ] **非 Danbooru 来源的手工自定义标签/元数据（需求待明确，暂停）**
+  目标是给没有 Danbooru 原始标签的 Pixiv、nhentai、本地导入作品补用户自己的标签与
+  元数据以支持搜索。需要先明确 Work 级还是单图/Asset 级（Pixiv 多页 Work、手动导入
+  多图目录、Danbooru 单图的关系不同）；数据库重建与自定义数据持久化位置；如何复用
+  现有 `tagging(source=manual)` 与 gallery sidecar v3 `user_tags[]` 而不污染来源原始
+  JSON；以及 Danbooru post sidecar 没有 `user_tags` 时的保存/恢复方案。
+  这与暂停的「桌面打标 M1 / AI 自动打标」是不同需求，等需求明确后再设计实现。
+- [ ] **第二轮 LoRA 的后续验证（暂缓，2027-01-01）**
+  用户目前未发现明显问题，至少人物形象正确；多个 seed、姿势、场景下的角色稳定性，
+  以及发色/发型标签可控性验证暂缓，后续有需要再继续。
+  记录见 [训练环境记录](../../nexus-companion/docs/training-environment.md)。
 
 ## 已完成（入口）
 
@@ -126,3 +95,5 @@
 - [收藏 / Danbooru 账号 / 同步 / 核对设计](spec/favorites.md)
 - [规格目录](spec/README.md) · [ADR 决策日志](decisions.md)
 - [旧 Todo 归档](todo-archive-2026-12-21.md)（保留逐项实现与真机验证记录）
+- 多来源 gallery（e-hentai / nhentai）第 1–5、7 步已完成；torrent 下载入口已取消
+  （2027-01-01），参见 [spec/multi-source-gallery.md](spec/multi-source-gallery.md)。

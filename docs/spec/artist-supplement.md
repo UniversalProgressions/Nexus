@@ -1,6 +1,6 @@
 # Danbooru 作者中心与 Pixiv 补充采集
 
-> 状态：**Phase 5 已完成，Phase 6 暂缓**（2026-12-29）。
+> 状态：**Phase 5 已完成，Phase 6 待开始**（2027-01-01）。
 > 用户已接受破坏性数据库重建；本文是后续 Pixiv、作者、标签与数据库改造的设计基线。
 > 相关：[pixiv.md](pixiv.md)（端点可行性记录）、[multi-source-gallery.md](multi-source-gallery.md)、[storage-layout.md](storage-layout.md)、[tag-vocabulary.md](tag-vocabulary.md)、[ADR-AND-039](../decisions.md)。
 >
@@ -590,9 +590,10 @@ Phase 0 → Phase 1 → (Phase 2 ∥ Phase 3) → Phase 4 → Phase 5 → Phase 
 - **完成门槛**：作者页能同时列出 Danbooru 作品和本地 Pixiv 补充；Danbooru 网站补
   作者 URL 后可重新匹配；没有作者关联的作品仍可正常显示和导出。
 
-### Phase 6 — 训练数据导出（以后）
+### Phase 6 — 训练数据导出（接下来进行，方案待定）
 
-- 暂缓实现；Phase 1–5 的采集、作者和标签工作不依赖它。
+- 用户决定接下来进行；具体导出方案待进一步说明。Phase 1–5 的采集、作者和标签工作
+  不依赖它。
 - 原始计划：
 - 确定导出格式、caption 组织、AI 生成判定来源、哈希去重、按作者切分和训练前视觉
   近似重复检查；
