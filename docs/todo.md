@@ -92,21 +92,30 @@
   - 仅仅被放入 Pool 不会自动创建 Work；裸图片本身没有独立标签；
   - 一旦用户给某一页加标签（或显式“为这一页创建 Work”/添加独立 metadata），就创建
     该页的 Work，标签挂在 Work 上；这是页级标注的必要载体；
-  - AI 批量打标是用户发起、需监看/审核的操作，可以给被标注的页面创建 Work 并写入
-    pending 标签；用户需要能修正/增删这些标签；本子页面默认不批量逐页打标，通常仅
-    整页插画值得作为训练数据；
-  - Work 与 Asset 可选地一对一；多个 Pool 使用同一内容时共享同一 Work/Asset。
+  - AI 批量打标是用户发起、需监看/审核的操作：先预览结果，用户确认后再为被标注页面
+    创建 Work 并提交标签（默认 pending，用户可修正/增删）；本子页面默认不批量逐页
+    打标，通常仅整页插画值得作为训练数据；
+  - 一张 Asset 最多一个 Work；多个 Pool 引用同一 Asset/Work 时共享该 Work，删除
+    Pool 成员不删除 Work（2027-01-01 确认）。
+
+  搜索/UI 已确认方向：
+  - 库页面分为两个子页：**Work 搜索页**和 **Pool 搜索页**；
+  - Pool 搜索只返回 Pool 并显示 Pool 卡片；Work 搜索只返回 Work 并可直接进入训练
+    候选；两类结果不混合、不互相兼容；
+  - Pool 标签不会进入 Work 搜索，Work 标签不会聚合到 Pool 搜索。
 
   仍需继续讨论/设计：
   - Pool 的有序成员关系（成员为 Asset，Asset 可选地有 Work）、跨 Pool 共享后的
     创建/解除/删除生命周期；
-  - Pool 和 Work 的搜索 UI/入口（Pool 搜索 vs Work 搜索、标签筛选、结果卡片）；
-  - sidecar/持久化：Pool 级 metadata/tags + 有序成员 + 可选 Work 元数据/标签，
-    DB 重建恢复；现有 gallery sidecar v3、Pixiv/nhentai 多 Asset Work 的迁移；
+  - 两种 sidecar 的具体结构：Pool sidecar（有序成员/来源 metadata/Pool 标签/可选
+    Work 引用）与 Work sidecar（单图来源/user tags/标签），以及多 Pool 共享 Work 时
+    的存放位置与恢复；现有 gallery sidecar v3、Danbooru post sidecar 的迁移映射；
   - 作者关系、来源 metadata、训练导出（Work-only，AI pending ↔ accepted 审核）的
     边界；
   - 哪些历史数据迁移为 Pool、哪些保留为 Work；现有单页/多页 Pixiv、nhentai、
-    e-hentai、Danbooru pool 的具体迁移规则。
+    e-hentai、Danbooru pool 的具体迁移规则；现有 v3/post sidecar 大多应可离线
+    重写，不需重新下载图片；Danbooru pool 的成员/顺序当前没有持久化，若要恢复旧
+    pool 可能需查 Danbooru API metadata（不是重新下载图片）。
   这与暂停的「桌面打标 M1 / AI 自动打标」是不同需求；具体搜索、schema、迁移和
   UI 待后续确认。
 - [ ] **第二轮 LoRA 的后续验证（暂缓，2027-01-01）**
