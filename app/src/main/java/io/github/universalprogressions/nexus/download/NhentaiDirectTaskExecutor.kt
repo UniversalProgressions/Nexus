@@ -3,8 +3,11 @@ package io.github.universalprogressions.nexus.download
 import android.content.Context
 import io.github.universalprogressions.nexus.AppGraph
 import io.github.universalprogressions.nexus.importflow.NhentaiClientPageFetcher
-import io.github.universalprogressions.nexus.importer.NhentaiDirectDownloader
-import io.github.universalprogressions.nexus.importer.NhentaiDirectResult
+import io.github.universalprogressions.nexus.hashing.Sha256Hasher
+import io.github.universalprogressions.nexus.importer.NhentaiPoolDirectDownloader
+import io.github.universalprogressions.nexus.importer.NhentaiPoolDirectResult
+import io.github.universalprogressions.nexus.importer.NhentaiPoolImporter
+import io.github.universalprogressions.nexus.importer.layout.PoolGalleryOrganizer
 import io.github.universalprogressions.nexus.nhentai.NhentaiUrl
 import io.github.universalprogressions.nexus.queue.DownloadTask
 import io.github.universalprogressions.nexus.queue.TaskProgress
@@ -25,9 +28,15 @@ class NhentaiDirectTaskExecutor(private val context: Context) : DownloadTaskExec
         val gallery = runCatching { client.fetchGallery(ref) }.getOrElse { error ->
             return TaskExecutionOutcome.Failed(describe(error))
         }
-        val downloader = NhentaiDirectDownloader(
-            importer = AppGraph.importer(context),
-            organizer = AppGraph.libraryOrganizer(context),
+        val database = AppGraph.database(context)
+        val downloader = NhentaiPoolDirectDownloader(
+            importer = NhentaiPoolImporter(
+                database = database,
+                hasher = Sha256Hasher(),
+                deviceId = AppGraph.DEVICE_ID,
+                rootId = AppGraph.ROOT_ID,
+            ),
+            organizer = PoolGalleryOrganizer(database),
             fetcher = NhentaiClientPageFetcher(client),
             root = root,
         )
@@ -53,8 +62,8 @@ class NhentaiDirectTaskExecutor(private val context: Context) : DownloadTaskExec
             retainStagingOnFailure = true,
         )
         return when (result) {
-            is NhentaiDirectResult.Success -> TaskExecutionOutcome.Completed
-            is NhentaiDirectResult.Failure -> TaskExecutionOutcome.Failed(result.message)
+            is NhentaiPoolDirectResult.Success -> TaskExecutionOutcome.Completed
+            is NhentaiPoolDirectResult.Failure -> TaskExecutionOutcome.Failed(result.message)
         }
     }
 

@@ -4,9 +4,10 @@ import android.content.Context
 import io.github.universalprogressions.nexus.AppGraph
 import io.github.universalprogressions.nexus.ehentai.EhentaiUrl
 import io.github.universalprogressions.nexus.importflow.EhentaiClientImageSource
-import io.github.universalprogressions.nexus.importer.EhentaiDirectResult
-import io.github.universalprogressions.nexus.importer.EhentaiGalleryDownloader
-import io.github.universalprogressions.nexus.importer.EhentaiGalleryImporter
+import io.github.universalprogressions.nexus.importer.EhentaiPoolDirectResult
+import io.github.universalprogressions.nexus.importer.EhentaiPoolGalleryDownloader
+import io.github.universalprogressions.nexus.importer.EhentaiPoolImporter
+import io.github.universalprogressions.nexus.importer.layout.PoolGalleryOrganizer
 import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.queue.DownloadTask
 import io.github.universalprogressions.nexus.queue.TaskProgress
@@ -27,14 +28,15 @@ class EhentaiDirectTaskExecutor(private val context: Context) : DownloadTaskExec
         val gallery = runCatching { client.fetchGallery(ref) }.getOrElse { error ->
             return TaskExecutionOutcome.Failed(describe(error))
         }
-        val downloader = EhentaiGalleryDownloader(
-            importer = EhentaiGalleryImporter(
-                database = AppGraph.database(context),
+        val database = AppGraph.database(context)
+        val downloader = EhentaiPoolGalleryDownloader(
+            importer = EhentaiPoolImporter(
+                database = database,
                 hasher = Sha256Hasher(),
                 deviceId = AppGraph.DEVICE_ID,
                 rootId = AppGraph.ROOT_ID,
             ),
-            organizer = AppGraph.libraryOrganizer(context),
+            organizer = PoolGalleryOrganizer(database),
             source = EhentaiClientImageSource(client),
             root = root,
         )
@@ -60,8 +62,8 @@ class EhentaiDirectTaskExecutor(private val context: Context) : DownloadTaskExec
             retainStagingOnFailure = true,
         )
         return when (result) {
-            is EhentaiDirectResult.Success -> TaskExecutionOutcome.Completed
-            is EhentaiDirectResult.Failure -> TaskExecutionOutcome.Failed(result.message)
+            is EhentaiPoolDirectResult.Success -> TaskExecutionOutcome.Completed
+            is EhentaiPoolDirectResult.Failure -> TaskExecutionOutcome.Failed(result.message)
         }
     }
 

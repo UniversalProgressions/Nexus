@@ -58,6 +58,8 @@ import io.github.universalprogressions.nexus.download.DownloadQueueBus
 import io.github.universalprogressions.nexus.download.DownloadQueueScreen
 import io.github.universalprogressions.nexus.download.DownloadQueueViewModel
 import io.github.universalprogressions.nexus.importflow.SourceAttachService
+import io.github.universalprogressions.nexus.importer.NhentaiPoolImporter
+import io.github.universalprogressions.nexus.importer.layout.PoolGalleryOrganizer
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.EhentaiDirectViewModel
 import io.github.universalprogressions.nexus.library.LibraryScreen
@@ -492,8 +494,13 @@ fun NexusAppRoot(
             val importVm: ImportViewModel = viewModel {
                 ImportViewModel(
                     browser = AppGraph.browser(),
-                    importer = AppGraph.importer(context),
-                    organizer = AppGraph.libraryOrganizer(context),
+                    importer = NhentaiPoolImporter(
+                        database = AppGraph.database(context),
+                        hasher = Sha256Hasher(),
+                        deviceId = AppGraph.DEVICE_ID,
+                        rootId = AppGraph.ROOT_ID,
+                    ),
+                    organizer = PoolGalleryOrganizer(AppGraph.database(context)),
                     root = AppGraph.libraryRoot(context),
                 )
             }

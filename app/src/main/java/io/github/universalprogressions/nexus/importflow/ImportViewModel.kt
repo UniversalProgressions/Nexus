@@ -3,11 +3,10 @@ package io.github.universalprogressions.nexus.importflow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.browse.DirectoryBrowser
-import io.github.universalprogressions.nexus.importer.GalleryImporter
-import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
-import io.github.universalprogressions.nexus.importer.layout.LibraryPath
+import io.github.universalprogressions.nexus.importer.NhentaiPoolImporter
+import io.github.universalprogressions.nexus.importer.PoolImportResult
+import io.github.universalprogressions.nexus.importer.layout.PoolGalleryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibrarySidecar
-import io.github.universalprogressions.nexus.importer.ImportResult
 import io.github.universalprogressions.nexus.nhentai.NhentaiClient
 import io.github.universalprogressions.nexus.nhentai.NhentaiException
 import io.github.universalprogressions.nexus.nhentai.NhentaiGallery
@@ -88,7 +87,7 @@ data class ImportUiState(
     /** 旁车文件（成功后才有）。 */
     val writtenSidecar: File? = null,
     /** 导入结果（成功后才有）。 */
-    val importResult: ImportResult? = null,
+    val importResult: PoolImportResult? = null,
 )
 
 /**
@@ -108,9 +107,9 @@ data class ImportUiState(
  */
 class ImportViewModel(
     val browser: DirectoryBrowser,
-    private val importer: GalleryImporter,
-    /** 导入成功后把作品**搬进** Nexus 布局（导入 = 移动，不是只登记）。 */
-    private val organizer: LibraryOrganizer,
+    private val importer: NhentaiPoolImporter,
+    /** 导入成功后把来源 Pool 的成员整理进 gallery 布局并写 `.nexus-pool.json`。 */
+    private val organizer: PoolGalleryOrganizer,
     /** Nexus 库根。 */
     private val root: File,
 ) : ViewModel() {
@@ -349,20 +348,8 @@ class ImportViewModel(
                     val organizeResult = withContext(Dispatchers.IO) {
                         runCatching {
                             organizer.organize(
-                                workId = result.workId,
+                                poolId = result.poolId,
                                 root = root,
-                                style = LibraryOrganizer.Style(
-                                    site = LibraryPath.SITE_NHENTAI,
-                                    workId = gallery.galleryId.toString(),
-                                    kind = "gallery",
-                                    tags = gallery.tags.map {
-                                        LibrarySidecar.Tag(
-                                            name = it.name,
-                                            category = it.category.wireName,
-                                        )
-                                    },
-                                    url = gallery.canonicalUrl,
-                                ),
                                 // 只有整理成功、校验通过，writer 才会删源。
                                 deleteSource = true,
                             )

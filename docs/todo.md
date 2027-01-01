@@ -105,7 +105,9 @@
   Pool 详情；旧 Work 行仍暂时保留给更新写入与 WorkAssetFinalizer。多页 Pixiv 的新导入
   与检查更新已切换为 Pool 原生管线（PixivPoolImporter / PixivPoolGalleryDownloader /
   PixivPoolWorkUpdater / PoolGalleryOrganizer），只写来源 Pool 与 `.nexus-pool.json`；
-  单页 Pixiv 仍走单图 Work 管线。nhentai/e-hentai 的新导入尚未切换到 Pool 原生管线。
+  单页 Pixiv 仍走单图 Work 管线。nhentai/e-hentai 的本地导入和直接下载也已切换为 Pool
+  原生的新流程（NhentaiPoolImporter / EhentaiPoolImporter 与对应 Pool direct downloader），
+  始终创建 Gallery Pool、不创建多成员 Work；旧 Work 导入器只保留兼容测试/旧路径。
   用户数据备份已接入存储页：导出到 `Nexus/backups/user-data-*.json`；恢复前自动备份当前
   用户层，损坏或 schema 不符的文件在写库前拒绝，恢复结果会列出未解析引用。
   已用真机只读副本完成 v9→v11 迁移彩排：13 个旧多图 Work 转成 Pool、5313 个单图 Work
