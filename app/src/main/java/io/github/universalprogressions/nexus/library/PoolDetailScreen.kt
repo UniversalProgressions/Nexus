@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -58,6 +60,10 @@ fun PoolDetailScreen(
     var renameText by remember { mutableStateOf("") }
     var noteOpen by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
+    var tagsOpen by remember { mutableStateOf(false) }
+    var newTagText by remember { mutableStateOf("") }
+    var artistsOpen by remember { mutableStateOf(false) }
+    var artistIdText by remember { mutableStateOf("") }
     LaunchedEffect(state.deleted) {
         if (state.deleted) onDeleted()
     }
@@ -127,6 +133,30 @@ fun PoolDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (state.userTags.isNotEmpty()) {
+                        Text(
+                            text = "用户标签：" + state.userTags.joinToString("、") { it.name },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (state.sourceArtists.isNotEmpty()) {
+                        Text(
+                            text = "来源 artists：" + state.sourceArtists.joinToString("、") { it.name },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (state.userArtists.isNotEmpty()) {
+                        Text(
+                            text = "用户 artists：" + state.userArtists.joinToString("、") { it.name },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (state.error != null) {
                         Text(
                             text = state.error ?: "",
@@ -162,7 +192,19 @@ fun PoolDetailScreen(
                         }) {
                             Text("编辑备注")
                         }
-                        if (state.isUserPool) {
+                        TextButton(onClick = { tagsOpen = true }) {
+                            Text("编辑标签")
+                        }
+                        TextButton(onClick = { artistsOpen = true }) {
+                            Text("编辑 artists")
+                        }
+                    }
+                    if (state.isUserPool) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             TextButton(onClick = {
                                 renameText = pool.title
                                 renameOpen = true
@@ -296,6 +338,132 @@ fun PoolDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { noteOpen = false }) { Text("取消") }
+            },
+        )
+    }
+    if (tagsOpen) {
+        AlertDialog(
+            onDismissRequest = { tagsOpen = false },
+            title = { Text("编辑用户标签") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedTextField(
+                        value = newTagText,
+                        onValueChange = { newTagText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("新用户标签") },
+                        singleLine = true,
+                    )
+                    TextButton(
+                        onClick = {
+                            vm.addUserTag(newTagText)
+                            newTagText = ""
+                        },
+                        enabled = newTagText.isNotBlank(),
+                    ) {
+                        Text("添加标签")
+                    }
+                    if (state.userTags.isEmpty()) {
+                        Text(
+                            "还没有用户标签",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    state.userTags.forEach { tag ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(tag.name, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { vm.removeUserTag(tag.tagId) }) {
+                                Text("移除")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { tagsOpen = false }) { Text("关闭") }
+            },
+        )
+    }
+    if (artistsOpen) {
+        AlertDialog(
+            onDismissRequest = { artistsOpen = false },
+            title = { Text("编辑 Pool artists") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        "来源 artists（只读）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (state.sourceArtists.isEmpty()) {
+                        Text(
+                            "无来源 artists",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    state.sourceArtists.forEach { artist ->
+                        Text("${artist.name} · ${artist.origin}")
+                    }
+                    Text(
+                        "用户 artists",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (state.userArtists.isEmpty()) {
+                        Text(
+                            "还没有用户 artists",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    state.userArtists.forEach { artist ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "${artist.name} (#${artist.artistId})",
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { vm.removeUserArtist(artist.artistId) }) {
+                                Text("移除")
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = artistIdText,
+                        onValueChange = { artistIdText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Danbooru artist id") },
+                        singleLine = true,
+                    )
+                    TextButton(
+                        onClick = {
+                            val artistId = artistIdText.trim().toLongOrNull()
+                            if (artistId != null && artistId > 0) {
+                                vm.addUserArtist(artistId)
+                                artistIdText = ""
+                            }
+                        },
+                        enabled = (artistIdText.trim().toLongOrNull() ?: 0L) > 0L,
+                    ) {
+                        Text("添加用户 artist")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { artistsOpen = false }) { Text("关闭") }
             },
         )
     }

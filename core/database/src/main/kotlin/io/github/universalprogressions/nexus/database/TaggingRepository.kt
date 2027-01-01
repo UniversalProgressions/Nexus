@@ -97,6 +97,21 @@ class TaggingRepository(private val db: NexusDb) {
             }
     }
 
+    /** 删除目标上某个标签的一条来源断言。 */
+    fun delete(
+        kind: TagTargetKind,
+        targetId: Id,
+        tagId: Id,
+        source: TagSource,
+    ) {
+        queries.deleteTaggingRow(
+            kind.wireName,
+            targetId.toBytes(),
+            tagId.toBytes(),
+            source.wireName,
+        )
+    }
+
     // ------------------------------------------------------------ provenance
 
     /**

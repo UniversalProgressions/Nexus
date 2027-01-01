@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.AssetLibrarySummary
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.importer.layout.LocalCollectionService
+import io.github.universalprogressions.nexus.importer.layout.PoolUserLayerService
 import io.github.universalprogressions.nexus.importer.layout.UserPoolService
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.Pool
@@ -28,6 +29,9 @@ data class PoolDetailUiState(
     val loading: Boolean = true,
     val error: String? = null,
     val deleted: Boolean = false,
+    val userTags: List<PoolUserLayerService.UserTagView> = emptyList(),
+    val sourceArtists: List<PoolUserLayerService.ArtistView> = emptyList(),
+    val userArtists: List<PoolUserLayerService.ArtistView> = emptyList(),
 ) {
     val isUserPool: Boolean get() = pool?.authority == PoolAuthority.User
     val canAddAsset: Boolean
@@ -60,6 +64,7 @@ class PoolDetailViewModel(
                     val allAssets = database.assetLibrary.all()
                     val byId = allAssets.associateBy { it.id }
                     val members = database.pools.membersOf(poolId).mapNotNull { byId[it.assetId] }
+                    val layer = PoolUserLayerService(database)
                     PoolDetailUiState(
                         pool = pool,
                         displayTitle = summary?.displayTitle ?: pool.title,
@@ -67,6 +72,9 @@ class PoolDetailViewModel(
                         members = members,
                         allAssets = allAssets,
                         loading = false,
+                        userTags = layer.userTags(poolId),
+                        sourceArtists = layer.sourceArtists(poolId),
+                        userArtists = layer.userArtists(poolId),
                     )
                 }
             }
@@ -165,6 +173,66 @@ class PoolDetailViewModel(
                 reload()
             }.onFailure { error ->
                 _state.update { it.copy(error = error.message ?: "保存备注失败") }
+            }
+        }
+    }
+
+    fun addUserTag(name: String) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val pool = requireNotNull(_state.value.pool)
+                    PoolUserLayerService(database).addTag(pool.id, name)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "添加用户标签失败") }
+            }
+        }
+    }
+
+    fun removeUserTag(tagId: Id) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val pool = requireNotNull(_state.value.pool)
+                    PoolUserLayerService(database).removeTag(pool.id, tagId)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "移除用户标签失败") }
+            }
+        }
+    }
+
+    fun addUserArtist(artistId: Long) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val pool = requireNotNull(_state.value.pool)
+                    PoolUserLayerService(database).addUserArtist(pool.id, artistId)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "添加用户 artist 失败") }
+            }
+        }
+    }
+
+    fun removeUserArtist(artistId: Long) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val pool = requireNotNull(_state.value.pool)
+                    PoolUserLayerService(database).removeUserArtist(pool.id, artistId)
+                }
+            }.onSuccess {
+                reload()
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "移除用户 artist 失败") }
             }
         }
     }

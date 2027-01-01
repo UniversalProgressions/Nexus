@@ -99,8 +99,9 @@
   调用，需先完成旧 Work 读写路径切换和迁移彩排，再启用 work_asset 唯一约束。Asset 管理页
   已接入安全删除（仍属于 Work 或被 Pool 引用时阻塞，只删 Managed 文件、保留 Original
   文件）和用户 Pool 加入/移出（来源 Asset 加入本地多图 Pool 时走 local 复制）；Pool 详情
-  页已接入用户 Pool 改名和用户备注编辑。来源 Work/Pool 的用户标签与用户 artists 编辑 UI
-  仍待实现。Work 库列表现已排除存在同 id Pool 的旧 Work 投影，旧 Work 详情入口会改开
+  页已接入用户 Pool 改名、用户备注编辑、用户标签与用户 artists 编辑（来源 artists 只读
+  展示）。来源 Work 的用户层仍走旧 Work 详情/作者匹配路径。Work 库列表现已排除存在同 id
+  Pool 的旧 Work 投影，旧 Work 详情入口会改开
   Pool 详情；旧 Work 行仍暂时保留给更新写入与 WorkAssetFinalizer。
   用户数据备份已接入存储页：导出到 `Nexus/backups/user-data-*.json`；恢复前自动备份当前
   用户层，损坏或 schema 不符的文件在写库前拒绝，恢复结果会列出未解析引用。
