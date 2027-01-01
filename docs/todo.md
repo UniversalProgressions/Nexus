@@ -107,9 +107,12 @@
   - Pool 标签不会进入 Work 搜索，Work 标签不会聚合到 Pool 搜索。
 
   sidecar 布局与迁移已确认方向（2027-01-01）：
-  - 文件夹式 Pool（nhentai/e-hentai/exhentai、Pixiv、本地多图）：Pool sidecar 与
-    图片同目录（现有 `.nexus.json` 语义转为 Pool sidecar）；从该 Pool 提升的页面
-    Work sidecar 也放在同一目录，单图 Work 的 Work sidecar 跟随其图片；
+  - 两种 sidecar 用不同文件名后缀区分：Pool 使用 `.nexus-pool.json`，Work 使用
+    `<图片名>.nexus-work.json`；旧 `.nexus.json` / Danbooru post `.json` 只做迁移
+    读取，新写入不再混用；
+  - Work sidecar 对所有来源都放在图片旁边；文件夹式 Pool（nhentai/e-hentai/
+    exhentai、Pixiv、本地多图）的 Pool sidecar 与图片同目录（现有 `.nexus.json`
+    语义转为 Pool sidecar）；本地多图 Pool 也放 `Nexus/gallery/<uuid桶>/<poolId>/`；
   - Danbooru：图片保持 hash 分桶，每个 post 图片旁保留自己的 Work sidecar；Danbooru
     Pool 使用独立的 pool 目录存放 Pool sidecar，删除 Pool 不删除成员图片；
   - Work sidecar 与单图/Asset 一对一；Pool sidecar 与 Pool 分组一对多；跨 Pool 引用
@@ -125,11 +128,27 @@
   - Pixiv 多页 Pool 的 artists 放 Pool；页面 Work 有独立 artists；Danbooru Pool 不
     继承/关联成员 artist，Pool 与 Work 相互独立。
 
+  自定义用户 Pool 与删除语义已确认方向（2027-01-01）：
+  - 用户可以创建纯自定义 Pool（无来源套数）；它是频繁变动的用户数据，**不写
+    sidecar**，主存储放数据库；仅在备份时序列化到备份目录的 JSON，恢复时重新写回
+    数据库；
+  - 从 Pool 移出成员只删除成员引用/Pool 元数据，不删除底层 Asset/Work 文件与
+    Work sidecar；删除 Pool 本身是另一个明确动作；文件夹式 Pool 若含被其他 Pool
+    共享的成员，删除前必须处理引用（拒绝或先解除引用），不能误删共享图片；
+  - Danbooru 目录遵循 Danbooru 逻辑：post 图片在 hash 分桶、旁边是 Work sidecar；
+    Danbooru Pool 使用独立 pool 目录只放 Pool sidecar，不放图片，删除 Pool 不影响
+    图片；自定义 Pool 只存数据库和备份。
+
   仍需继续讨论/设计：
   - Pool 的有序成员关系（成员为 Asset，Asset 可选地有 Work）、跨 Pool 共享后的
     创建/解除/删除生命周期；
   - 两种 sidecar 的具体字段结构与文件命名（Pool sidecar 有序成员/来源 metadata/
     Pool 标签/可选 Work 引用；Work sidecar 单图来源/user tags/标签）；
+  - 本地单图 Work 的存放目录（建议也走 gallery 桶的单 Work 文件夹，是否需要单独
+    `local/` 目录待确认）；
+  - source-backed Pool/Work 上的用户标签、用户修改标题等是否继续镜像进 sidecar，
+    还是所有用户数据都改为数据库 + 备份（目前 gallery v3 的 `user_tags[]` 在
+    sidecar 中）；裸 Asset 被移出 Pool 且没有 Work 时的去留；
   - 文件夹式 Pool 被其他 Pool 共享引用时的删除/移出规则（不能误删仍被别的 Pool
     引用的图片/Work；考虑拒绝删除或先解除引用）；
   - Danbooru 旧 pool 的“本地已知 pool 证据”具体来源（旧 pool sidecar/目录、旧导入
