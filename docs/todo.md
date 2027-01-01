@@ -93,8 +93,10 @@
   - 一旦用户给某一页加标签（或显式“为这一页创建 Work”/添加独立 metadata），就创建
     该页的 Work，标签挂在 Work 上；这是页级标注的必要载体；
   - AI 批量打标是用户发起、需监看/审核的操作：先预览结果，用户确认后再为被标注页面
-    创建 Work 并提交标签（默认 pending，用户可修正/增删）；本子页面默认不批量逐页
-    打标，通常仅整页插画值得作为训练数据；
+    创建 Work 并提交标签；用户可修正/增删；本子页面默认不批量逐页打标，通常仅
+    整页插画值得作为训练数据；
+  - 旧设计中的 AI `pending` 审核状态是“AI 结果先落库、搜索默认不返回”的遗留前提，
+    与当前“确认后才创建 Work/写标签”的流程不一致，是否保留为后续草稿机制待讨论；
   - 一张 Asset 最多一个 Work；多个 Pool 引用同一 Asset/Work 时共享该 Work，删除
     Pool 成员不删除 Work（2027-01-01 确认）。
 
@@ -104,14 +106,35 @@
     候选；两类结果不混合、不互相兼容；
   - Pool 标签不会进入 Work 搜索，Work 标签不会聚合到 Pool 搜索。
 
+  sidecar 布局与迁移已确认方向（2027-01-01）：
+  - 文件夹式 Pool（nhentai/e-hentai/exhentai、Pixiv、本地多图）：Pool sidecar 与
+    图片同目录（现有 `.nexus.json` 语义转为 Pool sidecar）；从该 Pool 提升的页面
+    Work sidecar 也放在同一目录，单图 Work 的 Work sidecar 跟随其图片；
+  - Danbooru：图片保持 hash 分桶，每个 post 图片旁保留自己的 Work sidecar；Danbooru
+    Pool 使用独立的 pool 目录存放 Pool sidecar，删除 Pool 不删除成员图片；
+  - Work sidecar 与单图/Asset 一对一；Pool sidecar 与 Pool 分组一对多；跨 Pool 引用
+    时 Work sidecar 只有一份，Pool 只保存引用；
+  - 迁移分类：Pixiv 来源 `page_count == 1` → Work、`> 1` → Pool；nhentai/e-hentai
+    永远是 Gallery Pool（即使 1 页）；本地单图 → Work、本地多图 → Pool；
+  - 内部 Asset/Work/Pool 使用随机 UUIDv4（`IdFactory.random()`；标签仍用确定性
+    UUIDv5）；旧多页 Work 的 UUID 可复用为 Pool id，新页面 Work 新建 v4；旧单页
+    Work 保留原 id；
+  - 旧 gallery v3 / Danbooru post sidecar 大部分可离线转成新 sidecar，不需重新下载
+    图片；Danbooru pool 的成员/顺序当前未持久化，仅对本地已有 pool 证据或用户重新
+    导入的 Pool 查询 Danbooru API metadata（不是重新下载图片）；
+  - Pixiv 多页 Pool 的 artists 放 Pool；页面 Work 有独立 artists；Danbooru Pool 不
+    继承/关联成员 artist，Pool 与 Work 相互独立。
+
   仍需继续讨论/设计：
   - Pool 的有序成员关系（成员为 Asset，Asset 可选地有 Work）、跨 Pool 共享后的
     创建/解除/删除生命周期；
-  - 两种 sidecar 的具体结构：Pool sidecar（有序成员/来源 metadata/Pool 标签/可选
-    Work 引用）与 Work sidecar（单图来源/user tags/标签），以及多 Pool 共享 Work 时
-    的存放位置与恢复；现有 gallery sidecar v3、Danbooru post sidecar 的迁移映射；
-  - 作者关系、来源 metadata、训练导出（Work-only，AI pending ↔ accepted 审核）的
-    边界；
+  - 两种 sidecar 的具体字段结构与文件命名（Pool sidecar 有序成员/来源 metadata/
+    Pool 标签/可选 Work 引用；Work sidecar 单图来源/user tags/标签）；
+  - 文件夹式 Pool 被其他 Pool 共享引用时的删除/移出规则（不能误删仍被别的 Pool
+    引用的图片/Work；考虑拒绝删除或先解除引用）；
+  - Danbooru 旧 pool 的“本地已知 pool 证据”具体来源（旧 pool sidecar/目录、旧导入
+    记录/队列 URL，还是用户重新导入/手动触发）；
+  - 作者关系、来源 metadata、训练导出（Work-only）的边界；
   - 哪些历史数据迁移为 Pool、哪些保留为 Work；现有单页/多页 Pixiv、nhentai、
     e-hentai、Danbooru pool 的具体迁移规则；现有 v3/post sidecar 大多应可离线
     重写，不需重新下载图片；Danbooru pool 的成员/顺序当前没有持久化，若要恢复旧
