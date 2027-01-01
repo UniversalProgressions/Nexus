@@ -83,8 +83,9 @@
   后端已支持创建、改名、引用式增删成员和删除，UI 已接入创建、添加/移出成员与删除确认，
   改名界面仍待补。Asset 页已接入“创建 Work”（同步写 Work sidecar）和“加入用户自定义
   Pool”；本地多图 Pool 已支持按 local-only 去重复制来源 Asset 到 local hash store
-  （来源 Asset/Work 不动，本地副本从裸 Asset 开始）。删除 Asset、Asset 页的移出入口
-  仍待实现。以下保留实施前冻结的设计背景，施工细节以规格为准。
+  （来源 Asset/Work 不动，本地副本从裸 Asset 开始）。来源 Pool v4 sidecar 写入器和
+  “规划→影子 Pool→写 sidecar”的迁移编排已实现并通过测试。删除 Asset、Asset 页的
+  移出入口仍待实现。以下保留实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：
   - `Work`：独立单图作品，拥有自己的元数据和标签；可以直接存在，也可以属于一个或
