@@ -7,6 +7,7 @@ import io.github.universalprogressions.nexus.model.PoolKind
 import io.github.universalprogressions.nexus.model.PoolMember
 import io.github.universalprogressions.nexus.model.PoolSourceRecord
 import io.github.universalprogressions.nexus.model.PoolSourceTag
+import io.github.universalprogressions.nexus.model.PoolSourceArtist
 import io.github.universalprogressions.nexus.model.PoolUserArtist
 import io.github.universalprogressions.nexus.model.PoolUserNote
 import io.github.universalprogressions.nexus.sqlite.NexusDb
@@ -173,6 +174,33 @@ class PoolRepository(private val db: NexusDb) {
                 createdAt = it.created_at,
             )
         }
+
+    fun sourceArtistsOf(poolId: Id): List<PoolSourceArtist> =
+        queries.selectPoolSourceArtistRows(poolId.toBytes()).executeAsList().map {
+            PoolSourceArtist(
+                poolId = it.pool_id.toId(),
+                artistId = it.artist_id,
+                origin = it.origin,
+                confirmed = it.confirmed != 0L,
+                createdAt = it.created_at,
+            )
+        }
+
+    fun bindSourceArtist(
+        poolId: Id,
+        artistId: Long,
+        origin: String,
+        confirmed: Boolean = true,
+        createdAt: Long = System.currentTimeMillis(),
+    ) {
+        queries.insertPoolSourceArtist(
+            poolId.toBytes(),
+            artistId,
+            origin,
+            if (confirmed) 1L else 0L,
+            createdAt,
+        )
+    }
 
     fun bindUserArtist(
         poolId: Id,

@@ -69,6 +69,13 @@ INSERT OR REPLACE INTO pool_user(pool_id, note, display_title) VALUES (?, ?, ?);
 selectPoolUserArtistRows:
 SELECT * FROM pool_user_artist WHERE pool_id = ? ORDER BY artist_id;
 
+selectPoolSourceArtistRows:
+SELECT * FROM pool_source_artist WHERE pool_id = ? ORDER BY artist_id;
+
+insertPoolSourceArtist:
+INSERT OR REPLACE INTO pool_source_artist(pool_id, artist_id, origin, confirmed, created_at)
+VALUES (?, ?, ?, ?, ?);
+
 insertPoolUserArtist:
 INSERT OR REPLACE INTO pool_user_artist(pool_id, artist_id, confirmed, created_at)
 VALUES (?, ?, ?, ?);

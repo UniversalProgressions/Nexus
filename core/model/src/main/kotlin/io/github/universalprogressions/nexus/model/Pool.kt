@@ -98,6 +98,15 @@ data class PoolUserArtist(
     val createdAt: Long = 0L,
 )
 
+/** 来源型 Pool 自己的来源 artists；不是成员 artists 的聚合。 */
+data class PoolSourceArtist(
+    val poolId: Id,
+    val artistId: Long,
+    val origin: String,
+    val confirmed: Boolean = true,
+    val createdAt: Long = 0L,
+)
+
 /** 用户显式创建的 Work parent/child 边；来源派生的边在 work_edge。 */
 data class UserWorkEdge(
     val parentId: Id,

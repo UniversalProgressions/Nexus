@@ -441,6 +441,8 @@ UNIQUE(asset_id)
 - `pool_source(id, pool_id, site, source_kind, source_id, url, metadata_json, fetched_at,
   created_at)`，来源身份唯一键；
 - `pool_source_tag` 或通用 source tag 表；
+- `pool_source_artist(pool_id, artist_id, origin, confirmed, created_at)`：来源型 Pool 自己
+  的来源 artists，不是成员 artists 聚合；
 - `pool_user(pool_id, note, display_title)`；
 - `work_user(work_id, note, display_title)`；
 - `pool_user_artist(pool_id, artist_id, confirmed, created_at)`：用户对来源 Pool 自己的

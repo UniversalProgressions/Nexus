@@ -86,9 +86,14 @@ class PoolRepositoryTest {
         assertEquals("狐耳", db.pools.tagsOfSource(source.id).single().rawName)
 
         db.pools.setUserNote(poolId, "用户注释", "用户标题")
+        db.pools.bindSourceArtist(poolId, 88L, origin = "pixiv_user_id")
         db.pools.bindUserArtist(poolId, 99L)
         assertEquals("用户注释", db.pools.userNoteOf(poolId)!!.note)
         assertEquals("用户标题", db.pools.userNoteOf(poolId)!!.displayTitle)
+        assertEquals(
+            listOf(88L to "pixiv_user_id"),
+            db.pools.sourceArtistsOf(poolId).map { it.artistId to it.origin },
+        )
         assertEquals(listOf(99L), db.pools.userArtistsOf(poolId).map { it.artistId })
     }
 
