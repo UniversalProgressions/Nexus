@@ -330,7 +330,7 @@ private fun PoolCard(card: PoolCardUi, onClick: () -> Unit) {
     }
 }
 
-private fun PoolKind.label(): String = when (this) {
+internal fun PoolKind.label(): String = when (this) {
     PoolKind.Gallery -> "Gallery"
     PoolKind.PixivIllust -> "Pixiv illust"
     PoolKind.DanbooruPool -> "Danbooru pool"

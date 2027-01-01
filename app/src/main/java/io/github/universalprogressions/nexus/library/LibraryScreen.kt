@@ -474,7 +474,7 @@ private fun ActiveFilters(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WorkCard(
+internal fun WorkCard(
     card: LibraryCard,
     selecting: Boolean,
     selected: Boolean,

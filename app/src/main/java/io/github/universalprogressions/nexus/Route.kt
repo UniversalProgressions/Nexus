@@ -43,6 +43,14 @@ sealed interface Route {
     /** 单个 Pool 详情。 */
     data class PoolDetail(val poolId: String) : Route
 
+    /**
+     * Pool 成员大图查看器。
+     *
+     * 按 Pool 成员顺序左右滑动查看，不跨 Pool、也不落库；index 是进入时的
+     * 成员下标（0-based）。
+     */
+    data class PoolViewer(val poolId: String, val index: Int) : Route
+
     data class Detail(val workId: String) : Route
 
     /**
@@ -158,6 +166,7 @@ sealed interface Route {
         Pools -> "pools"
         Assets -> "assets"
         is PoolDetail -> "pool-detail:$poolId"
+        is PoolViewer -> "pool-viewer:$poolId:$index"
         is Detail -> "detail:$workId"
         is Series -> "series:$rootWorkId"
         is Viewer -> "viewer:$workId:$page"
@@ -215,6 +224,21 @@ sealed interface Route {
                 text.removePrefix("pool-detail:")
                     .takeIf { it.isNotBlank() }
                     ?.let(::PoolDetail)
+            text.startsWith("pool-viewer:") -> {
+                val rest = text.removePrefix("pool-viewer:")
+                val sep = rest.lastIndexOf(':')
+                if (sep <= 0) {
+                    null
+                } else {
+                    rest.substring(0, sep)
+                        .takeIf { it.isNotBlank() }
+                        ?.let { poolId ->
+                            rest.substring(sep + 1).toIntOrNull()
+                                ?.takeIf { it >= 0 }
+                                ?.let { PoolViewer(poolId, it) }
+                        }
+                }
+            }
             text == "import" -> Import
             text == "local-import" -> LocalImport
             text == "nhentai-download" -> NhentaiDirect()

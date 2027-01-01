@@ -46,6 +46,19 @@ class RouteStackTest {
         assertNull(Route.decode("viewer:no-page"))
     }
 
+    @Test
+    fun `pool viewer route keeps pool id and member index`() {
+        val route = Route.PoolViewer("0a65f8f3-3000-4201-8994-dd48a19b6f46", 7)
+        assertEquals(route, Route.decode(route.encode()))
+    }
+
+    @Test
+    fun `malformed pool viewer route is null`() {
+        assertNull(Route.decode("pool-viewer:no-index"))
+        assertNull(Route.decode("pool-viewer:"))
+        assertNull(Route.decode("pool-viewer:0a65f8f3-3000-4201-8994-dd48a19b6f46:-1"))
+    }
+
     // ---------------------------------------------------------------- 虚拟系列
 
     @Test

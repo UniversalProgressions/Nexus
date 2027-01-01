@@ -388,6 +388,34 @@ fun NexusAppRoot(
                     vm = poolDetailVm,
                     onBack = { stack.pop()?.let { stack = it } },
                     onDeleted = { stack.pop()?.let { stack = it } },
+                    onOpenMember = { index ->
+                        stack = stack.push(Route.PoolViewer(current.poolId, index))
+                    },
+                )
+            }
+        }
+
+        is Route.PoolViewer -> {
+            val poolDetailVm: PoolDetailViewModel = viewModel(key = "pool-detail:${current.poolId}") {
+                PoolDetailViewModel(
+                    database = AppGraph.database(context),
+                    poolIdText = current.poolId,
+                    libraryRoot = AppGraph.libraryRoot(context),
+                )
+            }
+            val poolState by poolDetailVm.state.collectAsStateWithLifecycle()
+            if (poolState.pool == null) {
+                Text(poolState.error ?: "正在打开…")
+            } else {
+                PageViewerScreen(
+                    paths = poolState.members.map { it.path },
+                    pageAssetIds = poolState.members.map { it.id },
+                    initialIndex = current.index,
+                    onBack = { stack.pop()?.let { stack = it } },
+                    workKey = "pool:${current.poolId}",
+                    contentReady = true,
+                    metadata = null,
+                    showMetadataButton = false,
                 )
             }
         }
@@ -713,6 +741,9 @@ fun NexusAppRoot(
                     vm = poolDetailVm,
                     onBack = { stack.pop()?.let { stack = it } },
                     onDeleted = { stack.pop()?.let { stack = it } },
+                    onOpenMember = { index ->
+                        stack = stack.push(Route.PoolViewer(poolId.asUuidString(), index))
+                    },
                 )
             } else {
                 WorkDetailScreen(

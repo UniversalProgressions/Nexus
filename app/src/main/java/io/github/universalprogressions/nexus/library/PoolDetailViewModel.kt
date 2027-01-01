@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.AssetLibrarySummary
 import io.github.universalprogressions.nexus.database.NexusDatabase
+import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.importer.layout.LocalCollectionService
 import io.github.universalprogressions.nexus.importer.layout.PoolUserLayerService
 import io.github.universalprogressions.nexus.importer.layout.UserPoolService
@@ -25,6 +26,8 @@ data class PoolDetailUiState(
     val displayTitle: String = "",
     val note: String = "",
     val members: List<AssetLibrarySummary> = emptyList(),
+    /** 成员 Asset 对应的单图 Work（若有）；Pool 详情卡片复用库页 Work 卡片。 */
+    val memberWorks: Map<Id, WorkSummary> = emptyMap(),
     val allAssets: List<AssetLibrarySummary> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
@@ -64,12 +67,19 @@ class PoolDetailViewModel(
                     val allAssets = database.assetLibrary.all()
                     val byId = allAssets.associateBy { it.id }
                     val members = database.pools.membersOf(poolId).mapNotNull { byId[it.assetId] }
+                    val workSummaries = database.works.summaries().associateBy { it.id }
+                    val memberWorks = members.mapNotNull { asset ->
+                        database.works.worksContaining(asset.id).firstOrNull()
+                            ?.let { workSummaries[it] }
+                            ?.let { work -> asset.id to work }
+                    }.toMap()
                     val layer = PoolUserLayerService(database)
                     PoolDetailUiState(
                         pool = pool,
                         displayTitle = summary?.displayTitle ?: pool.title,
                         note = summary?.note.orEmpty(),
                         members = members,
+                        memberWorks = memberWorks,
                         allAssets = allAssets,
                         loading = false,
                         userTags = layer.userTags(poolId),

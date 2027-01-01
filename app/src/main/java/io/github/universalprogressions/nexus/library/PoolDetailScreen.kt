@@ -1,7 +1,10 @@
 package io.github.universalprogressions.nexus.library
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,19 +12,22 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -41,9 +48,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.universalprogressions.nexus.database.AssetLibrarySummary
+import io.github.universalprogressions.nexus.database.WorkSummary
 import io.github.universalprogressions.nexus.model.PoolAuthority
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,6 +63,8 @@ fun PoolDetailScreen(
     vm: PoolDetailViewModel,
     onBack: () -> Unit,
     onDeleted: () -> Unit,
+    /** 点开第 index 个成员进入大图查看器，按 Pool 成员顺序左右翻看。 */
+    onOpenMember: (Int) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var pickerOpen by remember { mutableStateOf(false) }
@@ -86,6 +99,27 @@ fun PoolDetailScreen(
                 },
             )
         },
+        bottomBar = {
+            val pool = state.pool
+            if (pool != null) {
+                PoolActionToolbar(
+                    isUserPool = state.isUserPool,
+                    canAddAsset = state.canAddAsset,
+                    onEditNote = {
+                        noteText = state.note
+                        noteOpen = true
+                    },
+                    onEditTags = { tagsOpen = true },
+                    onEditArtists = { artistsOpen = true },
+                    onAddAsset = { pickerOpen = true },
+                    onRename = {
+                        renameText = pool.title
+                        renameOpen = true
+                    },
+                    onDelete = { deleteConfirm = true },
+                )
+            }
+        },
     ) { innerPadding ->
         when {
             state.loading && state.pool == null -> {
@@ -113,16 +147,22 @@ fun PoolDetailScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = pool.kind.wireName,
+                            text = pool.kind.label(),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = if (pool.authority == PoolAuthority.Source) "来源 Pool · 只读" else "用户 Pool",
+                            text = if (pool.authority == PoolAuthority.Source) "来源" else "用户",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Text(
+                            text = "${state.members.size} 项",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (state.note.isNotBlank()) {
@@ -165,57 +205,6 @@ fun PoolDetailScreen(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${state.members.size} 项",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (state.canAddAsset) {
-                            TextButton(onClick = { pickerOpen = true }) {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                                Text("添加 Asset")
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = {
-                            noteText = state.note
-                            noteOpen = true
-                        }) {
-                            Text("编辑备注")
-                        }
-                        TextButton(onClick = { tagsOpen = true }) {
-                            Text("编辑标签")
-                        }
-                        TextButton(onClick = { artistsOpen = true }) {
-                            Text("编辑 artists")
-                        }
-                    }
-                    if (state.isUserPool) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(onClick = {
-                                renameText = pool.title
-                                renameOpen = true
-                            }) {
-                                Text("改名")
-                            }
-                            TextButton(onClick = { deleteConfirm = true }) {
-                                Text("删除 Pool", color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
                     if (state.members.isEmpty()) {
                         Text(
                             "这个 Pool 还没有成员",
@@ -230,10 +219,16 @@ fun PoolDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            gridItems(state.members, key = { it.id.asUuidString() }) { asset ->
+                            gridItemsIndexed(
+                                state.members,
+                                key = { _, asset -> asset.id.asUuidString() },
+                            ) { index, asset ->
                                 PoolMemberCard(
                                     asset = asset,
+                                    position = index,
+                                    work = state.memberWorks[asset.id],
                                     canRemove = state.isUserPool,
+                                    onOpen = { onOpenMember(index) },
                                     onRemove = { vm.removeAsset(asset.id) },
                                 )
                             }
@@ -470,34 +465,136 @@ fun PoolDetailScreen(
 }
 
 @Composable
+private fun PoolActionToolbar(
+    isUserPool: Boolean,
+    canAddAsset: Boolean,
+    onEditNote: () -> Unit,
+    onEditTags: () -> Unit,
+    onEditArtists: () -> Unit,
+    onAddAsset: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ToolbarAction("编辑备注", onEditNote)
+            ToolbarAction("编辑标签", onEditTags)
+            ToolbarAction("编辑 artists", onEditArtists)
+            if (canAddAsset) ToolbarAction("添加 Asset", onAddAsset)
+            if (isUserPool) {
+                ToolbarAction("改名", onRename)
+                ToolbarAction("删除 Pool", onDelete, error = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarAction(
+    label: String,
+    onClick: () -> Unit,
+    error: Boolean = false,
+) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        colors = if (error) {
+            ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+        } else {
+            ButtonDefaults.textButtonColors()
+        },
+    ) {
+        Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
 private fun PoolMemberCard(
-    asset: io.github.universalprogressions.nexus.database.AssetLibrarySummary,
+    asset: AssetLibrarySummary,
+    position: Int,
+    work: WorkSummary?,
     canRemove: Boolean,
+    onOpen: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        if (work != null) {
+            // 有对应 Work 的成员（Danbooru post 等）直接复用库页作品卡片。
+            WorkCard(
+                card = LibraryCard(root = work, members = listOf(work)),
+                selecting = false,
+                selected = false,
+                onClick = onOpen,
+                onLongClick = {},
+            )
+        } else {
+            PoolAssetCard(asset = asset, position = position, onClick = onOpen)
+        }
+
+        if (canRemove) {
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "移出 Pool",
+                    tint = Color.White,
+                )
+            }
+        }
+    }
+}
+
+/** 没有对应 Work 的裸 Asset 成员：显示顺序与来源，而不是文件名或哈希。 */
+@Composable
+private fun PoolAssetCard(
+    asset: AssetLibrarySummary,
+    position: Int,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+    ) {
         Column {
             CoverImage(
                 path = asset.path,
-                contentDescription = asset.path,
-                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                contentDescription = "第 ${position + 1} 项",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.7f)
+                    .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Column(Modifier.padding(8.dp)) {
                 Text(
-                    text = asset.path?.substringAfterLast('/') ?: asset.contentHashHex.take(12),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "第 ${position + 1} 项",
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (canRemove) {
-                    IconButton(onClick = onRemove) {
-                        Icon(Icons.Default.Close, contentDescription = "移出 Pool")
-                    }
-                }
+                Text(
+                    text = if (asset.fileSourceSite == "local") {
+                        "本地"
+                    } else {
+                        librarySourceLabel(asset.fileSourceSite)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

@@ -169,6 +169,12 @@ fun PageViewerScreen(
      * null 表示还在加载 —— 浮层里会显示「还在加载…」，而不是空白。
      */
     metadata: WorkMetadataUi? = null,
+    /**
+     * 是否在底部菜单显示「元数据」入口。
+     *
+     * Pool 成员查看器没有单一 Work 元数据，传 false；Work 查看器保持默认 true。
+     */
+    showMetadataButton: Boolean = true,
     /** 点元数据里的标签：按这个标签筛选库。 */
     onOpenTag: (String) -> Unit = {},
     /** 删掉某一页（广告页、多余封面）。null 表示不支持。 */
@@ -391,56 +397,63 @@ fun PageViewerScreen(
 
                 // 底部菜单：点屏幕中间唤出。
                 //
-                // 现在只有「元数据」一项，但整排位置留给页面级动作 ——
-                // 以后加收藏、分享都往这里放，不用再动布局。
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = metadata?.title.orEmpty(),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f).padding(start = 8.dp),
-                    )
-
-                    // 删本页。只有多页作品才给 —— 单页删了就空了，
-                    // 那种情况应该去库里删整个作品（那里能看到"会删什么"）。
-                    val currentAssetId = pageAssetIds.getOrNull(pagerState.currentPage)
-                    if (onDeletePage != null && paths.size > 1 && currentAssetId != null) {
-                        TextButton(onClick = { pendingDelete = currentAssetId }) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                            Text(
-                                text = "删除本页",
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
-                    }
-
-                    TextButton(onClick = { showMetadata = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = Color.White,
-                        )
+                // 位置留给页面级动作 —— Work 查看器放「元数据」，
+                // Pool 成员查看器没有单一 Work 元数据，可在底部放其他动作。
+                val hasBottomMenu = showMetadataButton ||
+                    !metadata?.title.isNullOrBlank() ||
+                    onDeletePage != null
+                if (hasBottomMenu) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = "元数据",
+                            text = metadata?.title.orEmpty(),
                             color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(start = 6.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).padding(start = 8.dp),
                         )
+
+                        // 删本页。只有多页作品才给 —— 单页删了就空了，
+                        // 那种情况应该去库里删整个作品（那里能看到"会删什么"）。
+                        val currentAssetId = pageAssetIds.getOrNull(pagerState.currentPage)
+                        if (onDeletePage != null && paths.size > 1 && currentAssetId != null) {
+                            TextButton(onClick = { pendingDelete = currentAssetId }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                                Text(
+                                    text = "删除本页",
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                        }
+
+                        if (showMetadataButton) {
+                            TextButton(onClick = { showMetadata = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                )
+                                Text(
+                                    text = "元数据",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

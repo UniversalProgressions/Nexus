@@ -104,7 +104,10 @@
   已接入安全删除（仍属于 Work 或被 Pool 引用时阻塞，只删 Managed 文件、保留 Original
   文件）和用户 Pool 加入/移出（来源 Asset 加入本地多图 Pool 时走 local 复制）；Pool 详情
   页已接入用户 Pool 改名、用户备注编辑、用户标签与用户 artists 编辑（来源 artists 只读
-  展示）。来源 Work 的用户层仍走旧 Work 详情/作者匹配路径。Work 库列表现已排除存在同 id
+  展示）。Pool 详情页头部已压缩为一行信息（类型 · 来源/用户 · 成员数），编辑操作移到底部
+  工具栏；成员卡片复用库页 Work 卡片（裸 Asset 显示“第 N 项 + 来源”），点击成员进入
+  `PoolViewer`，按 Pool 成员顺序左右滑动查看。来源 Work 的用户层仍走旧 Work 详情/作者匹配
+  路径。Work 库列表现已排除存在同 id
   Pool 的旧 Work 投影，旧 Work 详情入口会改开
   Pool 详情；迁移前旧 Work 行保留，最终化成功后删除 Pool 投影 Work。多页 Pixiv 的新导入
   与检查更新已切换为 Pool 原生管线（PixivPoolImporter / PixivPoolGalleryDownloader /
