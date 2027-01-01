@@ -2,6 +2,8 @@ package io.github.universalprogressions.nexus.importer
 
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.gallerydl.DanbooruPostDto
+import io.github.universalprogressions.nexus.importer.layout.WorkSidecarV4
+import io.github.universalprogressions.nexus.importer.layout.WorkSidecarV4Writer
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
 import io.github.universalprogressions.nexus.model.Asset
 import io.github.universalprogressions.nexus.model.AssetLocation
@@ -69,7 +71,7 @@ class DanbooruPostImporter(
         val sourceMd5 = post.md5?.takeIf { it.isNotBlank() }
         val sidecarJson = runCatching { written.sidecarFile.readText() }.getOrNull()
 
-        database.inTransaction {
+        val assetId = database.inTransaction {
             // ── 1. asset：按 hash 复用（同内容不同 post → 同一个 asset）──
             val existing = database.assets.findByHash(SITE, hash)
             val assetId: Id = if (existing != null) {
@@ -160,6 +162,9 @@ class DanbooruPostImporter(
 
             assetId
         }
+        // v4 sidecar 是第二套持久化；失败时让导入失败，下一次重试可补偿。
+        WorkSidecarV4Writer(database).write(work.id)
+        return@withContext assetId
     }
 
     private fun mediaKindOf(ext: String): MediaKind = when (ext.lowercase()) {
@@ -192,7 +197,8 @@ class DanbooruPostImporter(
             val image = File(path)
             if (!image.isFile) return@any false
             val sidecar = File(image.parentFile, image.nameWithoutExtension + ".json")
-            sidecar.isFile
+            val v4 = File(image.parentFile, image.name + WorkSidecarV4.FILE_SUFFIX)
+            sidecar.isFile && v4.isFile
         }
     }
 
@@ -207,6 +213,12 @@ class DanbooruPostImporter(
      */
     fun hasLocalContent(post: DanbooruPostDto): Boolean {
         if (hasLocalCopy(post.id)) return true
+        // 这个 post 已有本地成员但 sidecar 不完整时，不能拿别处相同 md5 跳过，
+        // 否则缺失的 v4 sidecar 永远不会被补写。
+        val existingWork = database.works.findBySource(SITE, post.id.toString())
+        if (existingWork != null && database.works.members(existingWork.id).isNotEmpty()) {
+            return false
+        }
 
         val md5 = post.md5?.takeIf { it.isNotBlank() } ?: return false
         val asset = database.assets.findByMd5(SITE, md5) ?: return false

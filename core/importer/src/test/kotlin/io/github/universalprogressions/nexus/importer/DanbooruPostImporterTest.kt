@@ -6,6 +6,7 @@ import io.github.universalprogressions.nexus.gallerydl.DanbooruPostDto
 import io.github.universalprogressions.nexus.gallerydl.DanbooruTree
 import io.github.universalprogressions.nexus.hashing.Hasher
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.WorkSidecarV4
 import io.github.universalprogressions.nexus.model.ContentHash
 import io.github.universalprogressions.nexus.model.TagTargetKind
 import io.github.universalprogressions.nexus.sqlite.NexusDb
@@ -93,6 +94,33 @@ class DanbooruPostImporterTest {
         assertEquals(
             io.github.universalprogressions.nexus.model.LocationKind.Managed,
             locations.single().kind,
+        )
+        assertTrue(
+            "导入还应写出新的 Work v4 sidecar",
+            File(written.imageFile.parentFile, written.imageFile.name + WorkSidecarV4.FILE_SUFFIX)
+                .isFile,
+        )
+    }
+
+    @Test
+    fun `missing v4 sidecar makes the local post incomplete`() = runTest {
+        val root = tmp.newFolder("Nexus")
+        val post = post(43, parentId = null)
+        treeImporter.import(DanbooruTree(rootId = 43, nodes = listOf(post)))
+        val written = writer.write(
+            post,
+            "image-bytes".toByteArray(),
+            root,
+            "https://cdn/x.jpg",
+        ) as DanbooruLibraryWriter.Result.Success
+        postImporter.import(post, written)
+        val v4 = File(written.imageFile.parentFile, written.imageFile.name + WorkSidecarV4.FILE_SUFFIX)
+        assertTrue(v4.delete())
+
+        assertFalse(postImporter.hasLocalCopy(43))
+        assertFalse(
+            "已有本地成员但 v4 sidecar 缺失时，不能被相同内容的 md5 快捷跳过",
+            postImporter.hasLocalContent(post),
         )
     }
 
