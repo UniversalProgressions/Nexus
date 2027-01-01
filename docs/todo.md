@@ -74,7 +74,7 @@
   规格见 [spec/work-pool.md](spec/work-pool.md)。当前进度：Phase 0 规格与迁移夹具
   已建立；sidecar v4、用户数据备份 v1、local hash store，以及旧 v3 / Danbooru post
   → v4 的纯转换器已实现并通过 `:core:importer:test`；schema v10/11 已增加 Pool/用户层/
-  Pool 来源 artists 表与仓库，用户数据备份恢复服务已实现。旧库只读迁移规划器已能
+  Pool 来源 artists 表与仓库，用户数据备份导出/恢复服务已实现。旧库只读迁移规划器已能
   分类 Work/Pool、生成用户层备份条目并报告 page_count、Asset 多 Work 等阻塞项；
   影子迁移写入器已能把旧多 Asset Work 写成新 Pool（保留旧 Work），并验证可重试。
   下一步是收紧 Work↔Asset 约束、清理旧影子数据，以及切换导入/搜索/UI。以下保留
