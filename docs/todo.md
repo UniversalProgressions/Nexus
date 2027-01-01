@@ -121,11 +121,18 @@
     只做迁移读取，新写入不再混用；
   - Work sidecar 对所有来源都放在图片旁边；文件夹式 Pool（nhentai/e-hentai/
     exhentai、Pixiv）的 Pool sidecar 与图片同目录（现有 `.nexus.json` 语义转为
-    Pool sidecar）；本地多图不是来源型 Pool，不走这套 sidecar 布局；其独立空间
-    采用 `Nexus/local/<uuid桶>/<poolId>/`，与 `Nexus/gallery/` 分开（2027-01-01
-    确认）；
-  - 本地单图 Work 放 `Nexus/gallery/<uuid桶>/<workId>/`，只带图片旁的 Work
-    sidecar，没有 Pool sidecar（2027-01-01 确认）；
+    Pool sidecar）；本地多图不是来源型 Pool，不走这套 sidecar 布局；
+  - 本地文件改用 Danbooru 同构的两级哈希目录：
+    `Nexus/local/<sha256[0:2]>/<sha256[2:4]>/<sha256>.<ext>`，Work sidecar 仍在
+    图片旁（`<sha256>.<ext>.nexus-work.json`），没有 Pool sidecar；本地多图不再使用
+    `Nexus/local/<uuid桶>/<poolId>/` 作为媒体容器，Pool 是纯数据库逻辑集合
+    （2027-01-01 方向确认）；
+  - 导入本地存储前按 SHA-256 检查 `Nexus/local/` 是否已有同内容文件：已有则不再
+    复制、直接复用；同一个 local 存储内不生成同内容多副本；本地单图 Work 是否也
+    从 Gallery 桶迁到 hash store 待确认；
+  - 本地文件默认彼此独立，不根据目录或导入批次自动推导 parent/child/sibling；只有在
+    用户显式定义关系时才建立关系（关系建立在 Work 层还是让本地图片默认成为 Work，
+    以及 siblings 是否由共同 parent 推导，待设计）；
   - Danbooru：图片保持 hash 分桶，每个 post 图片旁保留自己的 Work sidecar；Danbooru
     Pool 使用独立的 pool 目录存放 Pool sidecar，删除 Pool 不删除成员图片；
   - Work sidecar 与单图/Asset 一对一；Pool sidecar 与 Pool 分组一对多；跨 Pool 引用
@@ -151,10 +158,10 @@
   - 用户 Pool 可增删成员 Asset；移出后 Asset/Work/文件均保留；没有 Work 且不再属于
     任何 Pool 的 Asset 成为未归属 Asset，可在 Asset 管理页查看和管理，不会被自动
     重新加入原 Pool（2027-01-01 确认）；
-  - 本地多图用户 Pool 添加外部 Asset 时，应把文件复制/移动进其独立目录，而不是
-    只建立引用；自定义 Pool 仍只建立 Asset 引用。移除成员仍只删除引用，不删除
-    文件（2027-01-01 确认；复制/移动选择、同内容多 Location 与 Work sidecar 的
-    随行规则待定）；
+  - 本地多图用户 Pool 添加外部 Asset 时：先计算 SHA-256 检查 local hash store，
+    未找到则把文件复制/导入到 hash store，已找到则直接复用、不复制；自定义 Pool
+    仍只建立 Asset 引用。移除成员仍只删除引用，不删除文件（2027-01-01 方向；
+    是否允许移动来源文件、跨存储同内容如何处理待定）；
   - Danbooru 目录遵循 Danbooru 逻辑：post 图片在 hash 分桶、旁边是 Work sidecar；
     Danbooru Pool 使用独立 pool 目录只放 Pool sidecar，不放图片，删除 Pool 不影响
     图片；自定义 Pool 只存数据库和备份。
@@ -188,10 +195,15 @@
     来源 Pool 后续刷新新增成员不会自动进入；
   - 用户 Pool 和本地多图 Pool **都不写 sidecar**（修正前面的“本地多图保留 sidecar”
     方案）；本地多图导入无明确来源，拥有独立于来源型 Gallery 的存储空间，
-    采用 `Nexus/local/<uuid桶>/<poolId>/`；其 Pool 元数据和成员关系仅存数据库，
-    通过备份 JSON 恢复；
-  - 自定义 Pool 是纯逻辑集合、没有自己的媒体目录；本地多图导入则有独立媒体目录，
-    但同样没有 Pool sidecar；二者都是用户 Pool。
+    采用 `Nexus/local/<sha256[0:2]>/<sha256[2:4]>/` 哈希存储；其 Pool 元数据和
+    成员关系仅存数据库，通过备份 JSON 恢复；
+  - 自定义 Pool 和本地多图 Pool 都是纯逻辑集合、没有自己的媒体目录；媒体由各自的
+    AssetLocation 管理；二者都是用户 Pool、都没有 Pool sidecar；
+  - 删除来源型 Pool 时，其独立用户层中的标签和注释随 Pool 一起删除（2027-01-01
+    确认）；
+  - 旧 gallery v3 的 `user_tags[]` 迁移按已确认映射：多页来源 Pool → 同一 Pool 的
+    用户层；单页 Work → 该 Work 的用户层；Danbooru post 数据库中的 manual 标签 →
+    Work 用户层（2027-01-01 确认）。
 
   仍需继续讨论/设计：
   - Pool 的有序成员关系（成员为 Asset，Asset 可选地有 Work）、跨 Pool 共享后的
@@ -199,13 +211,14 @@
     仍待细化）；
   - 两种 sidecar 的具体字段结构与文件命名（Pool sidecar 有序成员/来源 metadata/
     来源标签/来源 artists；Work sidecar 单图来源/来源 tags/来源 artists）；
-  - 现有 gallery sidecar v3 中 source-backed Pool 的 `user_tags[]` 迁移策略：来源型
-    Pool 现在允许独立用户层，优先考虑直接迁移到同一 Pool 的用户层；单页 Work 则
-    迁到 Work 用户层；仍需确认；
-  - 本地多图用户 Pool 加入外部 Asset 时，复制与移动如何选择、移动跨来源/用户文件
-    夹的限制、同内容多 AssetLocation 与 Work sidecar 的随行/去重规则；
-  - 删除来源型 Pool 时，其独立用户层中的标签/注释是随 Pool 一起删除、阻止删除，
-    还是先迁移到用户 Pool；
+  - 跨存储同内容处理：local 内去重只检查 `Nexus/local/`；若从来源目录复制同内容进
+    local 且 local 尚无该哈希，仍会出现同一 Asset 的多个物理位置；需要决定是否
+    检查全库哈希并直接引用已有 Asset、是否禁止跨存储复制，或允许跨存储副本并定义
+    Work sidecar 规则；
+  - 本地文件定义 parent/child/sibling 时是否需要所有端点先成为 Work，或本地图片
+    默认创建 Work；siblings 是否仍按 Danbooru 语义由共同 parent 推导；
+  - 本地多图导入是否仍自动创建一个用户 Pool（hash store 本身不记录导入批次和 Pool
+    分组）；
   - Asset 管理页的布局、筛选维度与操作（无 Work / 未归属 Asset 的数量口径、提升为
     Work、加入/移出用户 Pool、删除 Asset 等）；
   - 文件夹式 Pool 被其他 Pool 共享引用时的删除/移出规则（不能误删仍被别的 Pool
