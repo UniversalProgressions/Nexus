@@ -73,8 +73,10 @@
 - [ ] **Work / Pool / Asset 重构（实施中，2027-01-01 启动）**
   规格见 [spec/work-pool.md](spec/work-pool.md)。当前进度：Phase 0 规格与迁移夹具
   已建立；sidecar v4、用户数据备份 v1、local hash store，以及旧 v3 / Danbooru post
-  → v4 的纯转换器已实现并通过 `:core:importer:test`。下一步是 schema v10 与旧数据库
-  迁移。以下保留实施前冻结的设计背景，施工细节以规格为准。
+  → v4 的纯转换器已实现并通过 `:core:importer:test`；schema v10 已增加 Pool/用户层表
+  与仓库，用户数据备份恢复服务已实现。下一步是旧 DB 的多 Asset Work → Pool 数据迁移、
+  收紧 Work↔Asset 约束，以及切换导入/搜索/UI。以下保留实施前冻结的设计背景，施工
+  细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：
   - `Work`：独立单图作品，拥有自己的元数据和标签；可以直接存在，也可以属于一个或

@@ -63,6 +63,7 @@ data class TaggingOrigin(
 enum class TagTargetKind(val wireName: String) {
     Asset("asset"),
     Work("work"),
+    Pool("pool"),
     ;
 
     companion object {

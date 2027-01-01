@@ -1,0 +1,77 @@
+-- Pool 及其来源/用户层的基础查询。
+-- 只有 Pool 成员关系是通用 CRUD；来源池刷新和用户数据恢复由上层服务编排事务。
+
+selectPoolById:
+SELECT * FROM pool WHERE id = ?;
+
+selectPoolBySource:
+SELECT p.*
+FROM pool AS p
+JOIN pool_source AS s ON s.pool_id = p.id
+WHERE s.site = ? AND s.source_kind = ? AND s.source_id = ?
+LIMIT 1;
+
+selectPoolsByAuthority:
+SELECT * FROM pool WHERE authority = ? ORDER BY created_at DESC, id;
+
+insertPool:
+INSERT INTO pool(id, title, kind, authority, created_at, sidecar_path)
+VALUES (?, ?, ?, ?, ?, ?);
+
+updatePool:
+UPDATE pool
+SET title = ?, kind = ?, authority = ?, sidecar_path = ?
+WHERE id = ?;
+
+deletePool:
+DELETE FROM pool WHERE id = ?;
+
+selectPoolMemberRows:
+SELECT * FROM pool_member WHERE pool_id = ? ORDER BY position;
+
+selectPoolMemberRow:
+SELECT * FROM pool_member WHERE pool_id = ? AND asset_id = ?;
+
+insertPoolMember:
+INSERT INTO pool_member(pool_id, position, asset_id) VALUES (?, ?, ?);
+
+deletePoolMember:
+DELETE FROM pool_member WHERE pool_id = ? AND asset_id = ?;
+
+deletePoolMembers:
+DELETE FROM pool_member WHERE pool_id = ?;
+
+selectPoolSourceRows:
+SELECT * FROM pool_source WHERE pool_id = ? ORDER BY created_at, id;
+
+insertPoolSource:
+INSERT INTO pool_source(
+    id, pool_id, site, source_kind, source_id, url, metadata_json, fetched_at, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deletePoolSource:
+DELETE FROM pool_source WHERE id = ?;
+
+selectPoolSourceTagRows:
+SELECT * FROM pool_source_tag WHERE pool_source_id = ? ORDER BY raw_name;
+
+insertPoolSourceTag:
+INSERT INTO pool_source_tag(
+    id, pool_source_id, raw_name, raw_category, translated_name, source_tag_id, mapped_tag_id
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectPoolUserRow:
+SELECT * FROM pool_user WHERE pool_id = ?;
+
+upsertPoolUser:
+INSERT OR REPLACE INTO pool_user(pool_id, note, display_title) VALUES (?, ?, ?);
+
+selectPoolUserArtistRows:
+SELECT * FROM pool_user_artist WHERE pool_id = ? ORDER BY artist_id;
+
+insertPoolUserArtist:
+INSERT OR REPLACE INTO pool_user_artist(pool_id, artist_id, confirmed, created_at)
+VALUES (?, ?, ?, ?);
+
+deletePoolUserArtist:
+DELETE FROM pool_user_artist WHERE pool_id = ? AND artist_id = ?;

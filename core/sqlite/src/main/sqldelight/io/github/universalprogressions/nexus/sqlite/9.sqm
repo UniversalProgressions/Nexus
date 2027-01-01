@@ -1,0 +1,96 @@
+-- v9 → v10：Work / Pool / Asset 重构的数据库基础。
+--
+-- 本迁移只增加新模型所需的 Pool 和用户层表；现有 Work/Asset 表保持兼容，供旧写入和
+-- 后续数据迁移继续使用。最终把旧多 Asset Work 迁为 Pool、收紧 Work↔Asset 的 0..1
+-- 约束和切换读写路径，在后续迁移步骤完成。
+--
+-- Asset 身份不变：仍是 (file_source_site, content_hash)；不同来源域不做哈希合并。
+
+CREATE TABLE pool (
+    id           BLOB    NOT NULL PRIMARY KEY,
+    title        TEXT    NOT NULL DEFAULT '',
+    kind         TEXT    NOT NULL,
+    authority    TEXT    NOT NULL,
+    created_at   INTEGER NOT NULL,
+    sidecar_path TEXT
+) WITHOUT ROWID;
+
+CREATE INDEX pool_authority ON pool(authority);
+CREATE INDEX pool_kind ON pool(kind);
+
+-- 有序成员关系；同一 Asset 在一个 Pool 里最多出现一次。
+CREATE TABLE pool_member (
+    pool_id  BLOB    NOT NULL REFERENCES pool(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    asset_id BLOB    NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    PRIMARY KEY (pool_id, position)
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX pool_member_once ON pool_member(pool_id, asset_id);
+CREATE INDEX pool_member_asset ON pool_member(asset_id);
+
+-- 来源型 Pool 的来源 metadata；用户 Pool 没有对应行。
+CREATE TABLE pool_source (
+    id            BLOB    NOT NULL PRIMARY KEY,
+    pool_id       BLOB    NOT NULL REFERENCES pool(id) ON DELETE CASCADE,
+    site          TEXT    NOT NULL,
+    source_kind   TEXT    NOT NULL,
+    source_id     TEXT    NOT NULL,
+    url           TEXT,
+    metadata_json TEXT,
+    fetched_at    INTEGER,
+    created_at    INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX pool_source_identity
+    ON pool_source(site, source_kind, source_id);
+CREATE INDEX pool_source_pool ON pool_source(pool_id);
+
+CREATE TABLE pool_source_tag (
+    id              BLOB    NOT NULL PRIMARY KEY,
+    pool_source_id  BLOB    NOT NULL REFERENCES pool_source(id) ON DELETE CASCADE,
+    raw_name        TEXT    NOT NULL,
+    raw_category    TEXT,
+    translated_name TEXT,
+    source_tag_id   TEXT,
+    mapped_tag_id   BLOB    REFERENCES tag(id) ON DELETE SET NULL,
+    UNIQUE (pool_source_id, raw_name)
+) WITHOUT ROWID;
+
+CREATE INDEX pool_source_tag_mapped ON pool_source_tag(mapped_tag_id);
+
+-- 用户层：标签仍走 tagging(target_kind='pool')，这里只存非标签的用户补充。
+CREATE TABLE pool_user (
+    pool_id       BLOB    NOT NULL PRIMARY KEY REFERENCES pool(id) ON DELETE CASCADE,
+    note          TEXT    NOT NULL DEFAULT '',
+    display_title TEXT
+) WITHOUT ROWID;
+
+CREATE TABLE pool_user_artist (
+    pool_id    BLOB    NOT NULL REFERENCES pool(id) ON DELETE CASCADE,
+    artist_id  INTEGER NOT NULL,
+    confirmed  INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (pool_id, artist_id)
+) WITHOUT ROWID;
+
+CREATE INDEX pool_user_artist_artist ON pool_user_artist(artist_id);
+
+-- Work 用户层。来源 Work 和本地 Work 共用；用户标签仍走 tagging(target_kind='work')。
+CREATE TABLE work_user (
+    work_id       BLOB    NOT NULL PRIMARY KEY REFERENCES work(id) ON DELETE CASCADE,
+    note          TEXT    NOT NULL DEFAULT '',
+    display_title TEXT
+) WITHOUT ROWID;
+
+-- 用户定义的 Work parent/child 边；来源派生的边继续使用 work_edge。
+-- siblings 不单独存，恢复时由共同 parent 推导。
+CREATE TABLE work_user_edge (
+    parent_id     BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    child_id      BLOB    NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+    position_hint INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    PRIMARY KEY (parent_id, child_id)
+) WITHOUT ROWID;
+
+CREATE INDEX work_user_edge_child ON work_user_edge(child_id);

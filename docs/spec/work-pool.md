@@ -356,6 +356,7 @@ schema 1，UTF-8，支持原子写入和恢复前完整解析。
       "id": "user-pool-uuid",
       "kind": "local_collection",
       "title": "本地合集",
+      "created_at": 1780000000000,
       "user_tags": [],
       "note": "",
       "members": [
@@ -398,6 +399,7 @@ schema 1，UTF-8，支持原子写入和恢复前完整解析。
 2. 只写用户层表，不修改来源层、不移动媒体、不改 sidecar。
 3. Work / 来源 Pool 的目标不存在时，该项记为 unresolved，不创建假的来源对象。
 4. 用户 Pool 若不存在则创建；成员 Asset 找不到时跳过该成员并记录报告，其余成员仍恢复。
+   已存在时按合并恢复：备份中的有序成员在前，当前数据库里备份没有的成员保留并追加在后。
 5. 用户边两端 Work 不存在时跳过并报告。
 6. 默认是合并式恢复（按稳定 ID upsert），不是删除式镜像；同一 ID 的冲突按用户备份中的值
    更新用户字段。
@@ -441,9 +443,12 @@ UNIQUE(asset_id)
 - `pool_source_tag` 或通用 source tag 表；
 - `pool_user(pool_id, note, display_title)`；
 - `work_user(work_id, note, display_title)`；
+- `pool_user_artist(pool_id, artist_id, confirmed, created_at)`：用户对来源 Pool 自己的
+  artist 补充，不聚合成员 artists；
 - `tagging` 增加 `target_kind = pool`；来源标签与用户标签通过 `source` 和来源引用分开；
-- `work_edge` 增加边的 origin（至少区分来源边与用户边）；用户边进入用户备份，来源边由
-  Work sidecar / 来源刷新恢复。
+- 保留 `work_edge` 表达来源派生的 parent/child（例如 Danbooru `parent_id`）；
+  用户定义的边另存 `work_user_edge(parent_id, child_id, position_hint)`。用户边进入用户备份，
+  来源边由 Work sidecar / 来源刷新恢复；siblings 一律由共同 parent 推导。
 
 用户 Pool 没有 sidecar，不能从来源 sidecar 恢复；它的全部结构都来自数据库/用户数据备份。
 

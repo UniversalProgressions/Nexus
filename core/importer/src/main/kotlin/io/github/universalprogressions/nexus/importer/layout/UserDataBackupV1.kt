@@ -59,6 +59,7 @@ data class UserDataBackupV1(
         @SerialName("id") val id: String,
         @SerialName("kind") val kind: String,
         @SerialName("title") val title: String,
+        @SerialName("created_at") val createdAt: Long = 0L,
         @SerialName("user_tags") val userTags: List<UserTag> = emptyList(),
         @SerialName("note") val note: String = "",
         @SerialName("members") val members: List<SidecarAssetRefV4> = emptyList(),

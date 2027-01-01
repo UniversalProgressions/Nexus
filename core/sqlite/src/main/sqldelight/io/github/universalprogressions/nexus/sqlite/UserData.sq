@@ -1,0 +1,20 @@
+-- 用户层中不属于标签的补充：Work 备注/标题、用户 Work 关系。
+
+selectWorkUserRow:
+SELECT * FROM work_user WHERE work_id = ?;
+
+upsertWorkUser:
+INSERT OR REPLACE INTO work_user(work_id, note, display_title) VALUES (?, ?, ?);
+
+selectWorkUserEdgeRows:
+SELECT * FROM work_user_edge ORDER BY parent_id, child_id;
+
+selectWorkUserEdgeRowsByParent:
+SELECT * FROM work_user_edge WHERE parent_id = ? ORDER BY position_hint, child_id;
+
+insertWorkUserEdge:
+INSERT OR REPLACE INTO work_user_edge(parent_id, child_id, position_hint, created_at)
+VALUES (?, ?, ?, ?);
+
+deleteWorkUserEdge:
+DELETE FROM work_user_edge WHERE parent_id = ? AND child_id = ?;
