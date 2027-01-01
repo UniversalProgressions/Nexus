@@ -131,6 +131,8 @@
     不复制、不移动；全库不存在且文件是无来源本地文件时，才把它移入 local hash
     store；来源型目录中的内容已属于库内 Asset，只引用，不复制、不移动；新操作下
     不再产生同内容的跨存储副本（2027-01-01 确认）；
+  - 库外本地文件若全库命中同内容 Asset，只引用库内 Asset，不移动、不删除库外
+    文件（2027-01-01 确认）；
   - 本地文件默认彼此独立，不根据目录或导入批次自动推导 parent/child/sibling；用户
     要建立 parent/child 时，先为端点创建 Work，再在 Work 间建立 `work_edge`；
     siblings 按现有 Danbooru 语义由共同 parent 推导，不单独存一条 sibling 边
@@ -143,6 +145,9 @@
     永远是 Gallery Pool（即使 1 页）；本地单图 → Work；本地多图导入默认不自动
     创建 Pool；用户可在导入时或导入后选择创建用户 Pool
     （2027-01-01 确认）；
+  - 本地多图导入默认不创建 Pool 时，所有成员保持裸 Asset，不自动创建 Work；只有
+    用户加页级标签、显式创建 Work 或建立 Work 关系时才创建 Work（2027-01-01
+    确认）；
   - 内部 Asset/Work/Pool 使用随机 UUIDv4（`IdFactory.random()`；标签仍用确定性
     UUIDv5）；旧多页 Work 的 UUID 可复用为 Pool id，新页面 Work 新建 v4；旧单页
     Work 保留原 id；
@@ -214,11 +219,14 @@
     仍待细化）；
   - 两种 sidecar 的具体字段结构与文件命名（Pool sidecar 有序成员/来源 metadata/
     来源标签/来源 artists；Work sidecar 单图来源/来源 tags/来源 artists）；
-  - 本地多图导入默认不创建 Pool 时，这些成员默认只是裸 Asset，还是每张图也自动
-    创建 Work；
-  - 现有库中已经存在的重复内容（同一内容多个物理位置）如何迁移合并；新规则只保证
-    以后不再产生跨存储副本；
-  - 用户选择“导入时创建本地用户 Pool”的入口、标题、成员排序和失败回滚规则；
+  - 历史重复迁移（当前 `Asset` 身份是 `(file_source_site, content_hash)`，同一
+    内容不同来源可有两个 Asset/两个 Work；新的全库哈希与“一张 Asset 最多一个
+    Work”冲突）：需确定是否合并跨来源 Asset、合并后两个来源 Work 是合并为多 source
+    的单 Work、放宽为每 Asset 多 Work、继续按来源分 Asset，还是新增文件内容层；以及
+    同一 Asset 多个物理位置如何清理；
+  - “导入时创建本地用户 Pool”的默认标题（建议文件夹名/本地合集）、成员顺序（建议
+    自然文件名排序）、重复哈希成员是否纳入，以及失败语义（建议先全量预检，文件
+    导入成功后再建 Pool；中途失败保留已导入 Asset、不自动回滚已移动文件）；
   - Asset 管理页的布局、筛选维度与操作（无 Work / 未归属 Asset 的数量口径、提升为
     Work、加入/移出用户 Pool、删除 Asset 等）；
   - 文件夹式 Pool 被其他 Pool 共享引用时的删除/移出规则（不能误删仍被别的 Pool
