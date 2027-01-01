@@ -16,6 +16,8 @@ class LegacyWorkPoolMigrationRunner(private val database: NexusDatabase) {
         val applied: LegacyWorkMigrationApplier.Report?,
         val sidecarFiles: List<String> = emptyList(),
         val sidecarErrors: List<String> = emptyList(),
+        val workSidecarFiles: List<String> = emptyList(),
+        val workSidecarErrors: List<String> = emptyList(),
     )
 
     fun run(
@@ -29,7 +31,10 @@ class LegacyWorkPoolMigrationRunner(private val database: NexusDatabase) {
         val applied = LegacyWorkMigrationApplier(database).apply(plan)
         val sidecars = mutableListOf<String>()
         val errors = mutableListOf<String>()
+        val workSidecars = mutableListOf<String>()
+        val workErrors = mutableListOf<String>()
         val writer = PoolSidecarV4Writer(database)
+        val workWriter = WorkSidecarV4Writer(database)
         plan.pools.forEach { pool ->
             runCatching {
                 writer.write(pool.id, libraryRoot)
@@ -39,6 +44,22 @@ class LegacyWorkPoolMigrationRunner(private val database: NexusDatabase) {
                 errors += "${pool.id.asUuidString()}: ${it.message ?: it::class.simpleName}"
             }
         }
-        return Outcome(plan, applied, sidecars, errors)
+        plan.works.forEach { work ->
+            runCatching {
+                workWriter.write(work.id)
+            }.onSuccess {
+                workSidecars += it.absolutePath
+            }.onFailure {
+                workErrors += "${work.id.asUuidString()}: ${it.message ?: it::class.simpleName}"
+            }
+        }
+        return Outcome(
+            plan = plan,
+            applied = applied,
+            sidecarFiles = sidecars,
+            sidecarErrors = errors,
+            workSidecarFiles = workSidecars,
+            workSidecarErrors = workErrors,
+        )
     }
 }

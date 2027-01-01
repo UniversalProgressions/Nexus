@@ -26,6 +26,37 @@ import org.junit.Test
 class LegacyWorkPoolMigrationRunnerTest {
 
     @Test
+    fun `writes v4 Work sidecar for a single image Danbooru post`() {
+        val root = Files.createTempDirectory("nexus-legacy-work-").toFile()
+        try {
+            val db = newDatabase()
+            val workId = IdFactory.random()
+            db.works.insert(
+                Work(id = workId, title = "post", kind = WorkKind.Standalone, createdAt = 1L),
+            )
+            val asset = insertAsset(db, File(root, "danbooru/ab/cd"), "post.jpg", 1, "danbooru")
+            db.works.addAsset(workId, asset)
+            db.works.addSource(workId, site = "danbooru", sourceKind = "post", sourceId = "10")
+
+            val outcome = LegacyWorkPoolMigrationRunner(db).run(root, now = 100L)
+
+            assertTrue(outcome.plan.applicable)
+            assertTrue(outcome.plan.pools.isEmpty())
+            assertEquals(1, outcome.plan.works.size)
+            assertEquals(1, outcome.workSidecarFiles.size)
+            assertTrue(outcome.workSidecarErrors.isEmpty())
+            val file = File(root, "danbooru/ab/cd/post.jpg.nexus-work.json")
+            assertTrue(file.isFile)
+            val decoded = WorkSidecarV4.decodeOrNull(file.readText(Charsets.UTF_8))!!
+            assertEquals(workId.asUuidString(), decoded.work.id)
+            assertEquals("10", decoded.sources.single().sourceId)
+            assertTrue(db.works.findById(workId) != null)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `plans applies and writes v4 Pool sidecar without deleting old Work`() {
         val root = Files.createTempDirectory("nexus-legacy-pool-").toFile()
         try {
@@ -83,8 +114,10 @@ class LegacyWorkPoolMigrationRunnerTest {
         dir: File,
         name: String,
         seed: Int,
+        site: String = "pixiv",
     ): io.github.universalprogressions.nexus.model.Id {
         val id = IdFactory.random()
+        dir.mkdirs()
         val file = File(dir, name)
         file.writeBytes("img$seed".toByteArray())
         db.assets.insert(
@@ -93,7 +126,7 @@ class LegacyWorkPoolMigrationRunnerTest {
                 contentHash = ContentHash(ByteArray(32) { seed.toByte() }),
                 indexedAt = 1L,
                 byteSize = file.length(),
-                fileSourceSite = "pixiv",
+                fileSourceSite = site,
             ),
         )
         db.assets.insertLocation(
