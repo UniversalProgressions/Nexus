@@ -9,6 +9,11 @@ import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.IdFactory
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.MediaKind
+import io.github.universalprogressions.nexus.model.Pool
+import io.github.universalprogressions.nexus.model.PoolAuthority
+import io.github.universalprogressions.nexus.model.PoolKind
+import io.github.universalprogressions.nexus.model.PoolSourceRecord
+import io.github.universalprogressions.nexus.model.PoolSourceTag
 import io.github.universalprogressions.nexus.model.Tag
 import io.github.universalprogressions.nexus.model.TagReview
 import io.github.universalprogressions.nexus.model.TagSource
@@ -32,9 +37,11 @@ import java.io.File
  * 所以 DB 丢了、App 卸载重装了、用户用别的工具挪过文件，都能从这里回来。
  *
  * ```
- * 库根 → 遍历 → 识别 sidecar（*.json / .nexus.json）
+ * 库根 → 遍历 → 识别 sidecar（v4 `.nexus-work.json` / `.nexus-pool.json`，以及旧格式）
  *   ↓
- * 按 v3 sidecar 校验 files[] 的 sha256（旧 v2 仍可读）
+ * v4 优先恢复单图 Work 和来源 Pool；同目录有 v4 时旧 sidecar 仅当迁移输入跳过
+ *   ↓
+ * 旧 v3 sidecar 校验 files[] 的 sha256（旧 v2 仍可读）
  *   ↓
  * asset（sha256 去重）+ location（managed）
  *   ↓
@@ -89,68 +96,123 @@ class LibraryRecovery(
         val problems = mutableListOf<RecoveryProblem>()
         val unlisted = mutableListOf<File>()
         var worksRecovered = 0
+        var poolsRecovered = 0
         var assetsLinked = 0
 
         // ① 先收集所有 sidecar，并记住它们覆盖了哪些文件。
         //    这样后面才知道哪些媒体文件是「没被任何 sidecar 列出的散装文件」。
         val sidecars = mutableListOf<Pair<File, GallerySidecarV3>>()
         val danbooruPosts = mutableListOf<Pair<File, DanbooruPostSidecar>>()
+        val v4Works = mutableListOf<Pair<File, WorkSidecarV4>>()
+        val v4Pools = mutableListOf<Pair<File, PoolSidecarV4>>()
+        val legacyCandidates = mutableListOf<File>()
         val claimed = mutableSetOf<String>()
 
-        LibraryRoot.siteDirs(root).forEach { siteDir ->
+        val candidateFiles = LibraryRoot.siteDirs(root).flatMap { siteDir ->
             siteDir.walkTopDown()
                 .onEnter { dir -> dir == siteDir || !dir.name.startsWith(".") }
                 .filter { it.isFile && isSidecarName(it.name) }
-                .forEach { file ->
-                    val text = runCatching { file.readText() }.getOrNull().orEmpty()
-
-                    // **按数据源分派**，不能只认一种格式：
-                    //   danbooru → 一个 post 一份（post_id / parent_id）
-                    //   nhentai / 托管 → 一个 work 一份（work_id / files[]）
-                    // 两个格式的必需字段互不重叠（一个要 post_id，一个要 work_id），
-                    // 所以按这个顺序尝试不会互相误判。
-                    val post = DanbooruPostSidecar.decodeOrNull(text)
-                    if (post != null) {
-                        danbooruPosts += file to post
-                        if (post.file.isNotBlank()) {
-                            claimed += File(file.parentFile, post.file).absolutePath
-                        }
-                        return@forEach
-                    }
-
-                    val current = GallerySidecarV3.decodeOrNull(text)
-                    if (current != null) {
-                        sidecars += file to current
-                        current.files.forEach { ref ->
-                            claimed += File(file.parentFile, ref.name).absolutePath
-                        }
-                        return@forEach
-                    }
-
-                    // 旧 v2 仍可读；它是迁移前/手工放置的兜底。有旧 DB 时优先复用
-                    // 相同来源已有 Work 的 UUID，避免重复恢复出另一个 Work。
-                    val legacy = LibrarySidecar.decodeOrNull(text)
-                    if (legacy == null) {
-                        problems.add(RecoveryProblem.UnreadableSidecar(file.absolutePath))
-                        return@forEach
-                    }
-                    val workId = database.works.findBySource(legacy.site, legacy.workId)?.id
-                        ?: IdFactory.random()
-                    val converted = GallerySidecarV3Migration.fromV2WithoutDatabase(legacy, workId)
-                    sidecars += file to converted
-                    converted.files.forEach { ref ->
-                        claimed += File(file.parentFile, ref.name).absolutePath
-                    }
+                .toList()
+        }
+        candidateFiles.forEach { file ->
+            val text = runCatching { file.readText() }.getOrNull().orEmpty()
+            if (file.name.endsWith(WorkSidecarV4.FILE_SUFFIX, ignoreCase = true)) {
+                val decoded = WorkSidecarV4.decodeOrNull(text)
+                if (decoded == null) {
+                    problems += RecoveryProblem.UnreadableSidecar(file.absolutePath)
+                    return@forEach
                 }
+                v4Works += file to decoded
+                val imageName = decoded.asset.name?.takeIf { it.isNotBlank() }
+                    ?: file.name.removeSuffix(WorkSidecarV4.FILE_SUFFIX)
+                claimed += File(file.parentFile, imageName).absolutePath
+                return@forEach
+            }
+            if (file.name == PoolSidecarV4.FILE_NAME) {
+                val decoded = PoolSidecarV4.decodeOrNull(text)
+                if (decoded == null) {
+                    problems += RecoveryProblem.UnreadableSidecar(file.absolutePath)
+                    return@forEach
+                }
+                v4Pools += file to decoded
+                decoded.members.forEach { ref ->
+                    val name = ref.name?.takeIf { it.isNotBlank() } ?: return@forEach
+                    val media = File(file.parentFile, name)
+                    if (media.isFile) claimed += media.absolutePath
+                }
+                return@forEach
+            }
+            legacyCandidates += file
+        }
+
+        val v4PoolDirs = v4Pools.mapNotNullTo(mutableSetOf()) { it.first.parentFile?.absolutePath }
+        val v4WorkDirs = v4Works.mapNotNullTo(mutableSetOf()) { it.first.parentFile?.absolutePath }
+        val v4WorkImagePaths = v4Works.mapTo(mutableSetOf()) {
+            it.first.absolutePath.removeSuffix(WorkSidecarV4.FILE_SUFFIX)
+        }
+        legacyCandidates.forEach { file ->
+            val text = runCatching { file.readText() }.getOrNull().orEmpty()
+            val post = DanbooruPostSidecar.decodeOrNull(text)
+            if (post != null) {
+                val imagePath = post.file.takeIf { it.isNotBlank() }
+                    ?.let { File(file.parentFile, it).absolutePath }
+                if (imagePath != null && imagePath in v4WorkImagePaths) {
+                    // v4 Work sidecar 已接管这个图片，旧 post sidecar 只做迁移输入。
+                    return@forEach
+                }
+                danbooruPosts += file to post
+                if (imagePath != null) claimed += imagePath
+                return@forEach
+            }
+
+            val dirPath = file.parentFile?.absolutePath.orEmpty()
+            if (dirPath in v4PoolDirs || dirPath in v4WorkDirs) {
+                // 同目录已有 v4 Pool/Work，旧 v3 `.nexus.json` 不能再次恢复成多成员 Work。
+                return@forEach
+            }
+
+            val current = GallerySidecarV3.decodeOrNull(text)
+            if (current != null) {
+                sidecars += file to current
+                current.files.forEach { ref ->
+                    claimed += File(file.parentFile, ref.name).absolutePath
+                }
+                return@forEach
+            }
+
+            val legacy = LibrarySidecar.decodeOrNull(text)
+            if (legacy == null) {
+                problems.add(RecoveryProblem.UnreadableSidecar(file.absolutePath))
+                return@forEach
+            }
+            val workId = database.works.findBySource(legacy.site, legacy.workId)?.id
+                ?: IdFactory.random()
+            val converted = GallerySidecarV3Migration.fromV2WithoutDatabase(legacy, workId)
+            sidecars += file to converted
+            converted.files.forEach { ref ->
+                claimed += File(file.parentFile, ref.name).absolutePath
+            }
         }
 
         onProgress(
             RecoveryProgress(
                 sidecars = sidecars.size + danbooruPosts.size,
+                // 进度这里按旧格式计数即可；下方仍会处理 v4 sidecar。
                 files = claimed.size,
                 phase = RecoveryProgress.Phase.Sidecars,
             ),
         )
+
+        // v4 先恢复：Work 先建出来，Pool 的成员可以通过来源域 + hash 复用其 Asset。
+        val v4WorkOutcome = recoverV4Works(v4Works, verifyContent)
+        worksRecovered += v4WorkOutcome.works
+        assetsLinked += v4WorkOutcome.assets
+        problems += v4WorkOutcome.problems
+
+        val v4PoolOutcome = recoverV4Pools(v4Pools, verifyContent)
+        poolsRecovered += v4PoolOutcome.pools
+        assetsLinked += v4PoolOutcome.assets
+        problems += v4PoolOutcome.problems
 
         // ② danbooru：post 级 sidecar → 每个 post 一个 work，按 parent_id 连边。
         //
@@ -213,6 +275,7 @@ class LibraryRecovery(
         RecoveryResult(
             root = root,
             worksRecovered = worksRecovered,
+            poolsRecovered = poolsRecovered,
             assetsLinked = assetsLinked,
             unlistedFiles = unlisted,
             problems = problems,
@@ -373,6 +436,395 @@ class LibraryRecovery(
         val assets: Int,
         val problems: List<RecoveryProblem>,
     )
+
+    // ------------------------------------------------------------ v4 sidecar
+
+    private data class ResolvedV4Work(
+        val sidecarFile: File,
+        val sidecar: WorkSidecarV4,
+        val image: File,
+        val hash: ContentHash,
+        val workId: Id,
+    )
+
+    private data class V4WorkOutcome(
+        val works: Int,
+        val assets: Int,
+        val problems: List<RecoveryProblem>,
+    )
+
+    private suspend fun recoverV4Works(
+        entries: List<Pair<File, WorkSidecarV4>>,
+        verifyContent: Boolean,
+    ): V4WorkOutcome {
+        if (entries.isEmpty()) return V4WorkOutcome(0, 0, emptyList())
+        val problems = mutableListOf<RecoveryProblem>()
+        val now = clock()
+        val resolved = entries.mapNotNull { (sidecarFile, sidecar) ->
+            val workId = Id.fromUuidString(sidecar.work.id) ?: run {
+                problems += RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath)
+                return@mapNotNull null
+            }
+            val dir = sidecarFile.parentFile ?: run {
+                problems += RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath)
+                return@mapNotNull null
+            }
+            val sourceConflict = sidecar.sources.any { source ->
+                if (source.site.isBlank() || source.sourceKind.isBlank() || source.sourceId.isBlank()) {
+                    false
+                } else {
+                    val owner = database.works.findSource(
+                        source.site,
+                        source.sourceKind,
+                        source.sourceId,
+                    )
+                    owner != null && owner.workId != workId
+                }
+            }
+            if (sourceConflict) {
+                problems += RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath)
+                return@mapNotNull null
+            }
+            val imageName = sidecar.asset.name?.takeIf { it.isNotBlank() }
+                ?: sidecarFile.name.removeSuffix(WorkSidecarV4.FILE_SUFFIX)
+            val image = File(dir, imageName)
+            if (!image.isFile) {
+                problems += RecoveryProblem.MissingMember(image.absolutePath)
+                return@mapNotNull null
+            }
+            val hash = runCatching { hasher.hash(image) }.getOrNull() ?: run {
+                problems += RecoveryProblem.MissingMember(image.absolutePath)
+                return@mapNotNull null
+            }
+            if (verifyContent && hash.toHex() != sidecar.asset.sha256) {
+                problems += RecoveryProblem.ContentMismatch(image.absolutePath, sidecar.asset.sha256)
+                return@mapNotNull null
+            }
+            ResolvedV4Work(sidecarFile, sidecar, image, hash, workId)
+        }
+
+        var linked = 0
+        var recovered = 0
+        database.inTransaction {
+            resolved.forEach { item ->
+                val membersBefore = database.works.members(item.workId)
+                    .map { it.assetId }
+                    .distinct()
+                val site = item.sidecar.asset.fileSourceSite.ifBlank { "unknown" }
+                val assetId = linkOrCreate(item.image, item.hash, now, site).also { linked++ }
+                if (membersBefore.any { it != assetId }) {
+                    problems += RecoveryProblem.WorkAssetConflict(item.sidecarFile.absolutePath)
+                    return@forEach
+                }
+                if (database.works.findById(item.workId) == null) {
+                    database.works.insert(
+                        Work(
+                            id = item.workId,
+                            title = item.sidecar.work.title.ifBlank { item.workId.asUuidString() },
+                            kind = WorkKind.Standalone,
+                            createdAt = item.sidecar.work.createdAt.takeIf { it > 0 } ?: now,
+                            layout = WorkLayout.Flat,
+                            folderPath = item.image.parentFile?.absolutePath,
+                            sidecarPath = item.sidecarFile.absolutePath,
+                        ),
+                    )
+                }
+                database.works.addAsset(item.workId, assetId, WorkAssetRole.Page)
+
+                item.sidecar.sources.forEach { source ->
+                    if (source.site.isBlank() || source.sourceKind.isBlank() || source.sourceId.isBlank()) {
+                        return@forEach
+                    }
+                    val record = database.works.addSource(
+                        workId = item.workId,
+                        site = source.site,
+                        sourceKind = source.sourceKind,
+                        sourceId = source.sourceId,
+                        url = source.url.ifBlank { null },
+                        metadataJson = source.metadata?.toString(),
+                        fetchedAt = source.fetchedAt.takeIf { it > 0 },
+                        createdAt = now,
+                    )
+                    if (source.url.isNotBlank() || source.metadata != null || source.fetchedAt > 0) {
+                        database.works.updateSourceMetadata(
+                            record.id,
+                            source.url.ifBlank { record.url },
+                            source.metadata?.toString() ?: record.metadataJson,
+                            source.fetchedAt.takeIf { it > 0 } ?: record.fetchedAt,
+                        )
+                    }
+                    source.tags.forEach { tag ->
+                        val entity = canonicalTagFor(source.site, tag.rawName, tag.rawCategory)
+                        database.works.addSourceTag(
+                            workSourceId = record.id,
+                            tagId = entity?.id,
+                            rawName = tag.rawName,
+                            rawCategory = tag.rawCategory,
+                            translatedName = tag.translatedName,
+                            sourceTagId = tag.sourceTagId,
+                        )
+                        if (entity != null) {
+                            database.taggings.upsert(
+                                Tagging(
+                                    targetKind = TagTargetKind.Work,
+                                    targetId = item.workId,
+                                    tagId = entity.id,
+                                    source = TagSource.Import,
+                                    review = TagReview.Accepted,
+                                    createdAt = now,
+                                ),
+                            )
+                            database.taggings.addOrigin(
+                                TaggingOrigin(
+                                    targetKind = TagTargetKind.Work,
+                                    targetId = item.workId,
+                                    tagId = entity.id,
+                                    source = TagSource.Import,
+                                    workSourceId = record.id,
+                                ),
+                            )
+                        }
+                    }
+                }
+                item.sidecar.artists
+                    .filterNot { it.origin.equals("manual", ignoreCase = true) }
+                    .forEach { artist ->
+                        database.artists.bindWorkArtist(
+                            workId = item.workId,
+                            artistId = artist.artistId,
+                            origin = artist.origin,
+                            createdAt = now,
+                        )
+                    }
+                recovered++
+            }
+            resolved.forEach { item ->
+                item.sidecar.sourceParents.forEach { parent ->
+                    val parentWorkId = database.works.findSource(
+                        parent.site,
+                        parent.sourceKind,
+                        parent.sourceId,
+                    )?.workId
+                    when {
+                        parentWorkId == null -> problems += RecoveryProblem.UnresolvedSourceParent(
+                            sidecarPath = item.sidecarFile.absolutePath,
+                            site = parent.site,
+                            sourceKind = parent.sourceKind,
+                            sourceId = parent.sourceId,
+                        )
+                        parentWorkId != item.workId ->
+                            database.works.addEdge(parentWorkId, item.workId)
+                    }
+                }
+            }
+        }
+        return V4WorkOutcome(recovered, linked, problems)
+    }
+
+    private data class V4MemberPlan(
+        val ref: SidecarAssetRefV4,
+        val hash: ContentHash,
+        val existingAssetId: Id?,
+        val file: File?,
+    )
+
+    private data class V4PoolOutcome(
+        val pools: Int,
+        val assets: Int,
+        val problems: List<RecoveryProblem>,
+    )
+
+    private suspend fun recoverV4Pools(
+        entries: List<Pair<File, PoolSidecarV4>>,
+        verifyContent: Boolean,
+    ): V4PoolOutcome {
+        if (entries.isEmpty()) return V4PoolOutcome(0, 0, emptyList())
+        val problems = mutableListOf<RecoveryProblem>()
+        val now = clock()
+        var pools = 0
+        var linked = 0
+        entries.forEach { (sidecarFile, sidecar) ->
+            val poolId = Id.fromUuidString(sidecar.pool.id) ?: run {
+                problems += RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath)
+                return@forEach
+            }
+            val kind = runCatching { PoolKind.fromWireName(sidecar.pool.kind) }.getOrNull() ?: run {
+                problems += RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath)
+                return@forEach
+            }
+            val sourceConflict = sidecar.sources.any { source ->
+                val owner = database.pools.findBySource(source.site, source.sourceKind, source.sourceId)
+                owner != null && owner.id != poolId
+            }
+            if (sourceConflict) {
+                problems += RecoveryProblem.UnreadableSidecar(sidecarFile.absolutePath)
+                return@forEach
+            }
+
+            val dir = sidecarFile.parentFile
+            val plans = mutableListOf<V4MemberPlan>()
+            sidecar.members.forEach { ref ->
+                val hash = contentHashFromHex(ref.sha256)
+                if (hash == null) {
+                    problems += RecoveryProblem.MissingMember(
+                        File(dir, ref.name ?: ref.sha256).absolutePath,
+                    )
+                    return@forEach
+                }
+                val existing = database.assets.findByHash(ref.fileSourceSite, hash)
+                if (existing != null) {
+                    plans += V4MemberPlan(ref, hash, existing.id, null)
+                    return@forEach
+                }
+                val local = ref.name?.takeIf { it.isNotBlank() }
+                    ?.let { File(dir, it) }
+                    ?.takeIf { it.isFile }
+                if (local == null) {
+                    problems += RecoveryProblem.MissingMember(
+                        File(dir, ref.name ?: ref.sha256).absolutePath,
+                    )
+                    return@forEach
+                }
+                val actual = runCatching { hasher.hash(local) }.getOrNull()
+                if (actual == null) {
+                    problems += RecoveryProblem.MissingMember(local.absolutePath)
+                    return@forEach
+                }
+                if (verifyContent && actual.toHex() != ref.sha256) {
+                    problems += RecoveryProblem.ContentMismatch(local.absolutePath, ref.sha256)
+                    return@forEach
+                }
+                plans += V4MemberPlan(ref, actual, null, local)
+            }
+            if (plans.isEmpty()) {
+                problems += RecoveryProblem.WorkWithoutFiles(sidecarFile.absolutePath)
+                return@forEach
+            }
+
+            database.inTransaction {
+                val existingPool = database.pools.findById(poolId)
+                if (existingPool == null) {
+                    database.pools.insert(
+                        Pool(
+                            id = poolId,
+                            title = sidecar.pool.title.ifBlank { poolId.asUuidString() },
+                            kind = kind,
+                            authority = PoolAuthority.Source,
+                            createdAt = sidecar.pool.createdAt.takeIf { it > 0 } ?: now,
+                            sidecarPath = sidecarFile.absolutePath,
+                        ),
+                    )
+                } else if (existingPool.sidecarPath != sidecarFile.absolutePath) {
+                    database.pools.update(
+                        existingPool.copy(sidecarPath = sidecarFile.absolutePath),
+                    )
+                }
+                val assetIds = plans.map { plan ->
+                    plan.existingAssetId ?: linkOrCreate(
+                        plan.file!!,
+                        plan.hash,
+                        now,
+                        plan.ref.fileSourceSite.ifBlank { "unknown" },
+                    ).also { linked++ }
+                }
+                if (existingPool == null) {
+                    database.pools.replaceMembers(poolId, assetIds)
+                } else {
+                    assetIds.forEach { database.pools.addMember(poolId, it) }
+                }
+
+                val mappedTagIds = mutableListOf<Id>()
+                sidecar.sources.forEach { source ->
+                    val existingSource = database.pools.sourcesOf(poolId).firstOrNull {
+                        it.site == source.site &&
+                            it.sourceKind == source.sourceKind &&
+                            it.sourceId == source.sourceId
+                    }
+                    val sourceId = existingSource?.id ?: IdFactory.random()
+                    if (existingSource == null) {
+                        database.pools.addSource(
+                            PoolSourceRecord(
+                                id = sourceId,
+                                poolId = poolId,
+                                site = source.site,
+                                sourceKind = source.sourceKind,
+                                sourceId = source.sourceId,
+                                url = source.url.ifBlank { null },
+                                metadataJson = source.metadata?.toString(),
+                                fetchedAt = source.fetchedAt.takeIf { it > 0 },
+                                createdAt = now,
+                            ),
+                        )
+                    } else {
+                        database.pools.updateSource(
+                            existingSource.id,
+                            source.url.ifBlank { null },
+                            source.metadata?.toString(),
+                            source.fetchedAt.takeIf { it > 0 },
+                        )
+                    }
+                    val tags = source.tags.map { tag ->
+                        val entity = canonicalTagFor(source.site, tag.rawName, tag.rawCategory)
+                        entity?.id?.let { mappedTagIds += it }
+                        PoolSourceTag(
+                            id = IdFactory.random(),
+                            poolSourceId = sourceId,
+                            rawName = tag.rawName,
+                            rawCategory = tag.rawCategory,
+                            translatedName = tag.translatedName,
+                            sourceTagId = tag.sourceTagId,
+                            mappedTagId = entity?.id,
+                        )
+                    }
+                    database.pools.replaceSourceTags(sourceId, tags)
+                }
+                if (sidecar.sources.isNotEmpty()) {
+                    database.taggings.deleteBySource(
+                        TagTargetKind.Pool,
+                        poolId,
+                        TagSource.Import,
+                    )
+                    mappedTagIds.distinct().forEach { tagId ->
+                        database.taggings.upsert(
+                            Tagging(
+                                targetKind = TagTargetKind.Pool,
+                                targetId = poolId,
+                                tagId = tagId,
+                                source = TagSource.Import,
+                                review = TagReview.Accepted,
+                                createdAt = now,
+                            ),
+                        )
+                    }
+                }
+                sidecar.artists
+                    .filterNot { it.origin.equals("manual", ignoreCase = true) }
+                    .forEach { artist ->
+                        database.pools.bindSourceArtist(
+                            poolId = poolId,
+                            artistId = artist.artistId,
+                            origin = artist.origin,
+                            confirmed = true,
+                            createdAt = now,
+                        )
+                    }
+            }
+            pools++
+        }
+        return V4PoolOutcome(pools, linked, problems)
+    }
+
+    private fun contentHashFromHex(hex: String): ContentHash? {
+        val normalized = hex.trim().lowercase()
+        if (normalized.length != 64) return null
+        return runCatching {
+            ContentHash(
+                ByteArray(32) { index ->
+                    normalized.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+                },
+            )
+        }.getOrNull()
+    }
 
     /**
      * danbooru 的 work 标题：优先「版权 · 画师」，与 [DanbooruTreeImporter] 一致。
@@ -708,6 +1160,8 @@ class LibraryRecovery(
 
     private fun isSidecarName(name: String): Boolean =
         name == LibraryPath.SIDECAR_FOLDER_NAME ||
+            name == PoolSidecarV4.FILE_NAME ||
+            name.endsWith(WorkSidecarV4.FILE_SUFFIX, ignoreCase = true) ||
             (name.endsWith(".json", ignoreCase = true) && !name.startsWith("."))
 
     private fun isMedia(name: String): Boolean =
@@ -737,6 +1191,7 @@ class LibraryRecovery(
     data class RecoveryResult(
         val root: File,
         val worksRecovered: Int,
+        val poolsRecovered: Int = 0,
         val assetsLinked: Int,
         /**
          * 托管目录里**没被任何 sidecar 列出**的媒体文件。
@@ -784,5 +1239,16 @@ sealed interface RecoveryProblem {
     data class ContentMismatch(
         val path: String,
         val expectedSha256: String,
+    ) : RecoveryProblem
+
+    /** v4 Work sidecar 指向的 Asset 已被另一个 Work 占用。 */
+    data class WorkAssetConflict(val path: String) : RecoveryProblem
+
+    /** v4 Work sidecar 声明的来源父引用在库中找不到对应 Work。 */
+    data class UnresolvedSourceParent(
+        val sidecarPath: String,
+        val site: String,
+        val sourceKind: String,
+        val sourceId: String,
     ) : RecoveryProblem
 }

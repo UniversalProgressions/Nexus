@@ -110,6 +110,10 @@
   始终创建 Gallery Pool、不创建多成员 Work；旧 Work 导入器只保留兼容测试/旧路径。
   用户数据备份已接入存储页：导出到 `Nexus/backups/user-data-*.json`；恢复前自动备份当前
   用户层，损坏或 schema 不符的文件在写库前拒绝，恢复结果会列出未解析引用。
+  运行时从磁盘恢复现已优先读取 v4 Work/Pool sidecar：重建单图 Work、来源 Pool（成员顺序、
+  来源 metadata/tags/artists）、Work 来源父边和 local Work；同目录存在 v4 时跳过旧
+  `.nexus.json` 与旧 Danbooru post sidecar，避免重复恢复出多成员 Work，恢复报告会显示
+  恢复的 Pool 数。
   已用真机只读副本完成 v9→v11 迁移彩排：13 个旧多图 Work 转成 Pool、5313 个单图 Work
   保留，生成 13 份 Pool sidecar 与 5313 份 Work sidecar，无阻塞/错误；最终化后约束违规与
   Work 子表孤儿的数量均为 0，并在副本上成功试建 v12 两个唯一索引。彩排发现并修复了

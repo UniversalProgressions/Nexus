@@ -117,6 +117,7 @@ data class StorageUiState(
  */
 data class RecoveryReport(
     val worksRecovered: Int,
+    val poolsRecovered: Int = 0,
     val assetsLinked: Int,
     val unlistedCount: Int,
     val unlistedSamples: List<String>,
@@ -537,6 +538,7 @@ class StorageViewModel(
                     recoveryPhase = null,
                     recoveryReport = RecoveryReport(
                         worksRecovered = result.worksRecovered,
+                        poolsRecovered = result.poolsRecovered,
                         assetsLinked = result.assetsLinked,
                         unlistedCount = result.unlistedFiles.size,
                         unlistedSamples = result.unlistedFiles.take(5).map { f -> f.name },
@@ -630,6 +632,11 @@ class StorageViewModel(
         is RecoveryProblem.MissingMember -> "缺少文件：${problem.path}"
         is RecoveryProblem.ContentMismatch ->
             "文件内容与 sidecar 记录不符（可能被替换过）：${problem.path}"
+        is RecoveryProblem.WorkAssetConflict ->
+            "Work sidecar 指向的 Asset 已被其他 Work 占用：${problem.path}"
+        is RecoveryProblem.UnresolvedSourceParent ->
+            "Work sidecar 的来源父引用找不到对应 Work：${problem.site}/" +
+                "${problem.sourceKind}/${problem.sourceId}（${problem.sidecarPath}）"
     }
 
     // ------------------------------------------------------------ Doctor

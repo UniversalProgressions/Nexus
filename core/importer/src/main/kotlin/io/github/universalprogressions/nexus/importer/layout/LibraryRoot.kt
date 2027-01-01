@@ -178,6 +178,7 @@ object LibraryRoot {
             LibraryPath.SITE_NHENTAI,
             LibraryPath.SITE_DANBOORU,
             LibraryPath.SITE_PIXIV,
+            LocalHashStore.DIR_LOCAL,
         )
             .map { File(root, it) }
             .filter { it.isDirectory }

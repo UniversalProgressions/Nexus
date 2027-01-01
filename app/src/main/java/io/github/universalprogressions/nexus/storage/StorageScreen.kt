@@ -778,6 +778,9 @@ private fun RecoveryReportDialog(report: RecoveryReport, onDismiss: () -> Unit) 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("恢复了 ${report.worksRecovered} 个作品")
+                if (report.poolsRecovered > 0) {
+                    Text("恢复了 ${report.poolsRecovered} 个 Pool")
+                }
                 Text("登记了 ${report.assetsLinked} 张图片/视频")
                 Text("耗时 ${report.elapsedMillis / 1000} 秒")
 
