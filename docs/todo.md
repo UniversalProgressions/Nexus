@@ -77,7 +77,8 @@
   Pool 来源 artists 表与仓库，用户数据备份导出/恢复服务已实现。旧库只读迁移规划器已能
   分类 Work/Pool、生成用户层备份条目并报告 page_count、Asset 多 Work 等阻塞项；
   影子迁移写入器已能把旧多 Asset Work 写成新 Pool（保留旧 Work），并验证可重试。
-  下一步是收紧 Work↔Asset 约束、清理旧影子数据，以及切换导入/搜索/UI。以下保留
+  Pool 搜索只读查询与 Asset 管理统计查询也已实现；下一步是收紧 Work↔Asset 约束、
+  清理旧影子数据，以及接入 Work/Pool/Asset 三个 UI 页面和导入路径。以下保留
   实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：

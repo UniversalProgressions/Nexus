@@ -28,10 +28,12 @@ class NexusDatabase(driver: SqlDriver) {
 
     val tags = TagRepository(db)
     val assets = AssetRepository(db)
+    val assetLibrary = AssetLibraryRepository(db)
     val taggings = TaggingRepository(db)
     val works = WorkRepository(db)
     val artists = ArtistRepository(db)
     val pools = PoolRepository(db)
+    val poolSearch = PoolSearchRepository(db)
     val userLayer = UserLayerRepository(db)
     val sourceTagMappings = SourceTagMappingRepository(db)
 

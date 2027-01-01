@@ -14,6 +14,25 @@ LIMIT 1;
 selectPoolsByAuthority:
 SELECT * FROM pool WHERE authority = ? ORDER BY created_at DESC, id;
 
+selectPoolSummaries:
+SELECT
+    p.id,
+    p.title,
+    p.kind,
+    p.authority,
+    p.created_at,
+    p.sidecar_path,
+    COALESCE(u.display_title, p.title) AS display_title,
+    COALESCE(u.note, '') AS note,
+    (SELECT COUNT(*) FROM pool_member AS m WHERE m.pool_id = p.id) AS member_count
+FROM pool AS p
+LEFT JOIN pool_user AS u ON u.pool_id = p.id
+ORDER BY p.created_at DESC, p.id DESC;
+
+selectPoolCoverAsset:
+SELECT asset_id FROM pool_member
+WHERE pool_id = ? ORDER BY position LIMIT 1;
+
 insertPool:
 INSERT INTO pool(id, title, kind, authority, created_at, sidecar_path)
 VALUES (?, ?, ?, ?, ?, ?);

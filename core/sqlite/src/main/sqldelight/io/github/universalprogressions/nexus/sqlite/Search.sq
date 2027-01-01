@@ -51,6 +51,12 @@ SELECT target_id, tag_id
 FROM tagging
 WHERE target_kind = 'work' AND review = 'accepted';
 
+/** 全部已审核通过的 Pool 标签关系；Pool 搜索只在这里求交，不读 Work 标签。 */
+selectAcceptedPoolTaggings:
+SELECT target_id, tag_id
+FROM tagging
+WHERE target_kind = 'pool' AND review = 'accepted';
+
 /** 带指定标签的 work。 */
 selectWorksWithTag:
 SELECT w.id, w.title, w.work_kind, w.created_at

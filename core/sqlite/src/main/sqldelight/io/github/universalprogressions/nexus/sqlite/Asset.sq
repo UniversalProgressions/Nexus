@@ -56,6 +56,29 @@ selectAllLocations:
 SELECT * FROM asset_location ORDER BY path;
 
 /**
+ * Asset 管理页的投影。
+ *
+ * Work/Pool 计数用 EXISTS/COUNT 子查询；新模型下 work_count 最多为 1，但旧数据兼容期间
+ * 这里仍按实际计数显示，迁移后自然会变成 0/1。
+ */
+selectAssetLibraryRows:
+SELECT
+    a.id,
+    a.content_hash,
+    a.indexed_at,
+    a.byte_size,
+    a.media_kind,
+    a.file_source_site,
+    COALESCE((SELECT l.path FROM asset_location AS l
+      WHERE l.asset_id = a.id AND l.is_primary = 1 LIMIT 1), '') AS primary_path,
+    COALESCE((SELECT l.path FROM asset_location AS l
+      WHERE l.asset_id = a.id AND l.is_missing = 0 LIMIT 1), '') AS fallback_path,
+    (SELECT COUNT(*) FROM work_asset AS wa WHERE wa.asset_id = a.id) AS work_count,
+    (SELECT COUNT(*) FROM pool_member AS pm WHERE pm.asset_id = a.id) AS pool_count
+FROM asset AS a
+ORDER BY a.indexed_at DESC, a.id DESC;
+
+/**
  * 没有被任何 work 引用的 asset（孤儿）。
  *
  * 典型来源：work 被删了，但 asset / location 行没跟着清。
