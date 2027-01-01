@@ -57,8 +57,18 @@ class LegacyWorkMigrationPlanner(private val database: NexusDatabase) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun plan(now: Long = System.currentTimeMillis()): Plan {
-        val works = database.works.all()
+    fun plan(now: Long = System.currentTimeMillis()): Plan = planInternal(now, onlyWorkIds = null)
+
+    /**
+     * 只为单个旧 Work 规划迁移目标。
+     *
+     * 新导入在整理完成后可以用它做“单 Work 影子同步”，避免每次导入都扫描全库。
+     */
+    fun planFor(workId: Id, now: Long = System.currentTimeMillis()): Plan =
+        planInternal(now, onlyWorkIds = setOf(workId))
+
+    private fun planInternal(now: Long, onlyWorkIds: Set<Id>?): Plan {
+        val works = database.works.all().filter { onlyWorkIds == null || it.id in onlyWorkIds }
         val allEdges = database.works.allEdges()
         val edgeWorkIds = allEdges.flatMap { listOf(it.parentId, it.childId) }.toSet()
         val workTargets = mutableListOf<PlannedWork>()

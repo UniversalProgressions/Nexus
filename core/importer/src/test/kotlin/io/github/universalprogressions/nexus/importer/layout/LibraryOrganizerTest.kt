@@ -293,8 +293,12 @@ class LibraryOrganizerTest {
         assertTrue(result.toString(), result is LibraryOrganizer.Result.Success)
 
         val poolDir = File(root, "danbooru/pools/12345")
+        assertTrue(
+            "整理到最终目录后应写出来源 Pool v4 sidecar",
+            File(poolDir, ".nexus-pool.json").isFile,
+        )
         val names = poolDir.listFiles()!!
-            .filter { it.name != ".nexus.json" }
+            .filter { it.extension == "jpg" }
             .map { it.name }
             .sorted()
         assertEquals(listOf("0001___a_123.jpg", "0002___b_456.jpg"), names)

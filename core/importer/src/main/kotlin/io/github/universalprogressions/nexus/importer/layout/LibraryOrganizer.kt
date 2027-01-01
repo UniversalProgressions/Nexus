@@ -73,6 +73,13 @@ class LibraryOrganizer(
         val locations = database.works.members(workId)
             .flatMap { database.assets.locationsOf(it.assetId) }
         if (locations.isNotEmpty() && locations.all { it.kind.allowsFileDeletion }) {
+            val sync = WorkPoolShadowSync(database).sync(workId, root)
+            if (!sync.ok) {
+                return@withContext Result.Failed(
+                    Reason.NewModelSyncFailed,
+                    sync.describeFailure(),
+                )
+            }
             return@withContext Result.AlreadyManaged(work)
         }
 
@@ -182,6 +189,15 @@ class LibraryOrganizer(
             files.all { source -> !source.exists() || source.delete() }
         } else {
             false
+        }
+
+        // 文件已到最终位置；此时写出的 v4 sidecar 才能指向整理后的文件名和目录。
+        val sync = WorkPoolShadowSync(database).sync(workId, root)
+        if (!sync.ok) {
+            return@withContext Result.Failed(
+                Reason.NewModelSyncFailed,
+                sync.describeFailure(),
+            )
         }
 
         Result.Success(
@@ -349,6 +365,9 @@ class LibraryOrganizer(
 
         /** 文件和 sidecar 已写入，但 DB 位置迁移失败；源仍保留，可重试。 */
         LocationsFailed,
+
+        /** 文件整理完成，但新 Pool/Work 模型或其 v4 sidecar 写入失败；可重试同步。 */
+        NewModelSyncFailed,
     }
 
     /**

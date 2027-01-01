@@ -447,6 +447,9 @@ class StorageViewModel(
             LibraryOrganizer.Reason.LocationsFailed ->
                 "文件已写入，但位置迁移失败；源文件已保留，请重试。" +
                     (result.detail?.let { "（$it）" } ?: "")
+            LibraryOrganizer.Reason.NewModelSyncFailed ->
+                "文件已整理，但新模型或 v4 sidecar 写入失败；可以重试同步。" +
+                    (result.detail?.let { "（$it）" } ?: "")
         }
     }
 

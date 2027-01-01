@@ -120,6 +120,11 @@ class GalleryWorkCommitter(
             )
         }
 
+        val sync = WorkPoolShadowSync(database).sync(workId, root)
+        if (!sync.ok) {
+            return@withContext Result.Failure("新模型写入失败：${sync.describeFailure()}")
+        }
+
         Result.Success(
             sidecarFile = sidecarFile,
             committedFiles = pending.size,

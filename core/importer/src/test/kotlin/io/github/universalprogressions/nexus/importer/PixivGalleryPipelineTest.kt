@@ -7,6 +7,7 @@ import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3
 import io.github.universalprogressions.nexus.importer.layout.GalleryWorkCommitter
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.PoolSidecarV4
 import io.github.universalprogressions.nexus.importer.layout.isGalleryWorkComplete
 import io.github.universalprogressions.nexus.model.AssetLocation
 import io.github.universalprogressions.nexus.model.IdFactory
@@ -158,6 +159,22 @@ class PixivGalleryPipelineTest {
         assertEquals(listOf("115093123_p0.jpg"), sidecar.files.map { it.name })
         assertEquals(2, sidecar.sources.single().metadata?.get("page_count")?.toString()?.toInt())
         assertEquals(1, db.works.members(result.workId).size)
+        assertEquals(
+            "多页 Pixiv 在新模型中应是 Pool",
+            listOf("115093123_p0.jpg"),
+            db.pools.membersOf(result.workId).map { member ->
+                db.assets.locationsOf(member.assetId)
+                    .first { it.isPrimary }
+                    .path
+                    .let { File(it).name }
+            },
+        )
+        val poolSidecar = File(workDir, ".nexus-pool.json")
+        assertTrue("整理后应写出来源 Pool v4 sidecar", poolSidecar.isFile)
+        assertEquals(
+            listOf("115093123_p0.jpg"),
+            PoolSidecarV4.decodeOrNull(poolSidecar.readText())!!.members.map { it.name },
+        )
         assertFalse("成功提交后清理 staging", stage().exists())
     }
 

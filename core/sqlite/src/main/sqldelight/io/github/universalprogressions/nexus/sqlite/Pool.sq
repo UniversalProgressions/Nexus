@@ -71,6 +71,17 @@ INSERT INTO pool_source(
 deletePoolSource:
 DELETE FROM pool_source WHERE id = ?;
 
+updatePoolSource:
+UPDATE pool_source
+SET url = ?, metadata_json = ?, fetched_at = ?
+WHERE id = ?;
+
+deletePoolSourceTags:
+DELETE FROM pool_source_tag WHERE pool_source_id = ?;
+
+deletePoolSourceArtists:
+DELETE FROM pool_source_artist WHERE pool_id = ?;
+
 selectPoolSourceTagRows:
 SELECT * FROM pool_source_tag WHERE pool_source_id = ? ORDER BY raw_name;
 

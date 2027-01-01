@@ -7,6 +7,7 @@ import io.github.universalprogressions.nexus.importer.layout.GallerySidecarV3
 import io.github.universalprogressions.nexus.importer.layout.GalleryWorkCommitter
 import io.github.universalprogressions.nexus.importer.layout.LibraryOrganizer
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
+import io.github.universalprogressions.nexus.importer.layout.WorkSidecarV4
 import io.github.universalprogressions.nexus.model.LocationKind
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.TagReview
@@ -297,6 +298,16 @@ class PixivGalleryImporterTest {
         )
         assertEquals(listOf("115093123_p0.jpg"), sidecar.files.map { it.name })
         assertEquals("one", File(workDir, "115093123_p0.jpg").readText())
+
+        val v4File = File(workDir, "115093123_p0.jpg.nexus-work.json")
+        assertTrue(v4File.isFile)
+        val v4 = WorkSidecarV4.decodeOrNull(v4File.readText())!!
+        assertEquals(
+            "Work v4 只写来源 artists，manual 留在用户层",
+            listOf(148975L to "pixiv_user_id"),
+            v4.artists.map { it.artistId to it.origin },
+        )
+        assertTrue("单页 Pixiv 不应生成 Pool", db.pools.findById(outcome.workId) == null)
     }
 
     private fun galleryDir(root: File, workId: Id): File {

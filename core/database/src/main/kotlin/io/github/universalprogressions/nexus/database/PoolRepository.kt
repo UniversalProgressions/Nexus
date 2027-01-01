@@ -125,6 +125,41 @@ class PoolRepository(private val db: NexusDb) {
         )
     }
 
+    /** 只刷新来源自身字段；来源 tags 由调用方按需整体替换。 */
+    fun updateSource(id: Id, url: String?, metadataJson: String?, fetchedAt: Long?) {
+        queries.updatePoolSource(url, metadataJson, fetchedAt, id.toBytes())
+    }
+
+    /** 整体替换一个来源的 tags；调用方负责事务。 */
+    fun replaceSourceTags(poolSourceId: Id, tags: List<PoolSourceTag>) {
+        queries.deletePoolSourceTags(poolSourceId.toBytes())
+        tags.forEach { tag ->
+            queries.insertPoolSourceTag(
+                tag.id.toBytes(),
+                poolSourceId.toBytes(),
+                tag.rawName,
+                tag.rawCategory,
+                tag.translatedName,
+                tag.sourceTagId,
+                tag.mappedTagId?.toBytes(),
+            )
+        }
+    }
+
+    /** 整体替换来源 artists；不触碰用户层 pool_user_artist。 */
+    fun replaceSourceArtists(poolId: Id, artists: List<PoolSourceArtist>) {
+        queries.deletePoolSourceArtists(poolId.toBytes())
+        artists.forEach { artist ->
+            queries.insertPoolSourceArtist(
+                poolId.toBytes(),
+                artist.artistId,
+                artist.origin,
+                if (artist.confirmed) 1L else 0L,
+                artist.createdAt,
+            )
+        }
+    }
+
     fun tagsOfSource(poolSourceId: Id): List<PoolSourceTag> =
         queries.selectPoolSourceTagRows(poolSourceId.toBytes()).executeAsList().map {
             PoolSourceTag(
