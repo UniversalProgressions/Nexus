@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.AssetLibrarySummary
 import io.github.universalprogressions.nexus.database.NexusDatabase
+import io.github.universalprogressions.nexus.importer.layout.LocalCollectionService
 import io.github.universalprogressions.nexus.importer.layout.UserPoolService
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.Pool
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 data class PoolDetailUiState(
     val pool: Pool? = null,
@@ -28,13 +30,14 @@ data class PoolDetailUiState(
     val deleted: Boolean = false,
 ) {
     val isUserPool: Boolean get() = pool?.authority == PoolAuthority.User
-    val canAddReference: Boolean
-        get() = pool?.authority == PoolAuthority.User && pool.kind == PoolKind.CustomCollection
+    val canAddAsset: Boolean
+        get() = pool?.authority == PoolAuthority.User
 }
 
 class PoolDetailViewModel(
     private val database: NexusDatabase,
     private val poolIdText: String,
+    private val libraryRoot: File,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(PoolDetailUiState())
@@ -83,12 +86,21 @@ class PoolDetailViewModel(
             runCatching {
                 withContext(Dispatchers.IO) {
                     val pool = requireNotNull(_state.value.pool)
-                    UserPoolService(database).addAsset(pool.id, assetId)
+                    if (pool.kind == PoolKind.LocalCollection) {
+                        LocalCollectionService(database).addSourceAsset(
+                            poolId = pool.id,
+                            sourceAssetId = assetId,
+                            libraryRoot = libraryRoot,
+                        )
+                    } else {
+                        UserPoolService(database).addAsset(pool.id, assetId)
+                    }
                 }
+            }.onSuccess {
+                reload()
             }.onFailure { error ->
                 _state.update { it.copy(error = error.message ?: "添加 Asset 失败") }
             }
-            reload()
         }
     }
 
@@ -99,10 +111,11 @@ class PoolDetailViewModel(
                     val pool = requireNotNull(_state.value.pool)
                     UserPoolService(database).removeAsset(pool.id, assetId)
                 }
+            }.onSuccess {
+                reload()
             }.onFailure { error ->
                 _state.update { it.copy(error = error.message ?: "移出 Asset 失败") }
             }
-            reload()
         }
     }
 

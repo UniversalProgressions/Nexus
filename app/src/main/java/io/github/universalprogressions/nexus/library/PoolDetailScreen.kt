@@ -122,13 +122,21 @@ fun PoolDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (state.error != null) {
+                        Text(
+                            text = state.error ?: "",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("${state.members.size} 项", style = MaterialTheme.typography.titleSmall)
-                        if (state.canAddReference) {
+                        if (state.canAddAsset) {
                             TextButton(onClick = { pickerOpen = true }) {
                                 Icon(Icons.Default.Add, contentDescription = null)
                                 Text("添加 Asset")

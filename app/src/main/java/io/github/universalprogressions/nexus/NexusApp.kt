@@ -356,7 +356,11 @@ fun NexusAppRoot(
 
         is Route.PoolDetail -> {
             val poolDetailVm: PoolDetailViewModel = viewModel(key = "pool-detail:${current.poolId}") {
-                PoolDetailViewModel(AppGraph.database(context), current.poolId)
+                PoolDetailViewModel(
+                    database = AppGraph.database(context),
+                    poolIdText = current.poolId,
+                    libraryRoot = AppGraph.libraryRoot(context),
+                )
             }
             screenState.SaveableStateProvider(current.encode()) {
                 PoolDetailScreen(

@@ -53,7 +53,11 @@ object LocalHashStore {
             ?.asSequence()
             ?.filter { it.isFile }
             ?.filter { it.name.startsWith("$hash.") }
-            ?.filterNot { it.name.endsWith(WorkSidecarV4.FILE_SUFFIX) }
+            ?.filterNot {
+                it.name.endsWith(WorkSidecarV4.FILE_SUFFIX) ||
+                    it.name.endsWith(".tmp") ||
+                    it.name.endsWith(".part")
+            }
             ?.sortedBy { it.name }
             ?.firstOrNull()
     }
