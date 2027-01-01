@@ -255,44 +255,76 @@ object AppGraph {
         LibraryRoot.defaultRoot(Environment.getExternalStorageDirectory())
 
     /**
-     * 后台启动时最多运行一次的 Work/Pool 影子迁移。
+     * 后台启动时最多运行一次的 Work/Pool 迁移。
      *
-     * 只写新 Pool/Work 记录和 v4 sidecar，不删除旧 Work、旧 DB 行或旧 sidecar。
-     * 阻塞或 sidecar 写入错误不会写完成标记，下次启动可重试。
+     * 第一阶段只写新 Pool/Work 记录和 v4 sidecar；第二阶段删除已迁成 Pool 的旧 Work
+     * 投影并验证约束。两个阶段各有持久化完成标记；阻塞或错误不会标记完成，下次启动可重试。
      */
     fun runWorkPoolShadowMigrationIfNeeded(context: Context): String {
         val db = database(context)
-        if (WorkPoolShadowMigrationGate.isDone(db)) return "skipped"
-        return runCatching {
-            WorkPoolShadowMigrationGate.runIfNeeded(db, libraryRoot(context))
-        }.fold(
-            onSuccess = { outcome ->
-                when {
-                    outcome == null -> "skipped"
-                    !outcome.plan.applicable -> {
-                        Log.w(
-                            "NexusMigration",
-                            "work/pool shadow migration blocked: " +
-                                outcome.plan.blockers.take(12).joinToString("; ") {
-                                    "${it.workId?.asUuidString() ?: "-"}: ${it.message}"
-                                },
-                        )
-                        "blocked"
+        if (!WorkPoolShadowMigrationGate.isDone(db)) {
+            val shadowStatus = runCatching {
+                WorkPoolShadowMigrationGate.runIfNeeded(db, libraryRoot(context))
+            }.fold(
+                onSuccess = { outcome ->
+                    when {
+                        outcome == null -> "done"
+                        !outcome.plan.applicable -> {
+                            Log.w(
+                                "NexusMigration",
+                                "work/pool shadow migration blocked: " +
+                                    outcome.plan.blockers.take(12).joinToString("; ") {
+                                        "${it.workId?.asUuidString() ?: "-"}: ${it.message}"
+                                    },
+                            )
+                            "blocked"
+                        }
+                        outcome.sidecarErrors.isNotEmpty() || outcome.workSidecarErrors.isNotEmpty() -> {
+                            Log.w(
+                                "NexusMigration",
+                                "work/pool shadow sidecar errors: " +
+                                    (outcome.sidecarErrors + outcome.workSidecarErrors)
+                                        .take(12).joinToString("; "),
+                            )
+                            "partial"
+                        }
+                        else -> "done"
                     }
-                    outcome.sidecarErrors.isNotEmpty() || outcome.workSidecarErrors.isNotEmpty() -> {
+                },
+                onFailure = {
+                    Log.w("NexusMigration", "work/pool shadow migration failed", it)
+                    "failed"
+                },
+            )
+            if (shadowStatus != "done") return shadowStatus
+        }
+        return runCatching {
+            WorkPoolShadowMigrationGate.runFinalizationIfNeeded(db)
+        }.fold(
+            onSuccess = { report ->
+                when {
+                    report == null -> "done"
+                    report.verified -> {
+                        Log.i(
+                            "NexusMigration",
+                            "work/pool finalization done: removed=${report.removedWorks}, " +
+                                "mergedTaggings=${report.mergedTaggings}, " +
+                                "mergedUserArtists=${report.mergedUserArtists}",
+                        )
+                        "done"
+                    }
+                    else -> {
                         Log.w(
                             "NexusMigration",
-                            "work/pool shadow sidecar errors: " +
-                                (outcome.sidecarErrors + outcome.workSidecarErrors)
-                                    .take(12).joinToString("; "),
+                            "work/pool finalization blocked: " +
+                                report.blockers.take(12).joinToString("; "),
                         )
                         "partial"
                     }
-                    else -> "done"
                 }
             },
             onFailure = {
-                Log.w("NexusMigration", "work/pool shadow migration failed", it)
+                Log.w("NexusMigration", "work/pool finalization failed", it)
                 "failed"
             },
         )

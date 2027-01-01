@@ -28,9 +28,9 @@
 .\gradlew.bat :core:importer:test --tests "*MigrationRehearsalTest"
 ```
 
-彩排依次执行：SQLDelight v9 → v11 迁移 → `LegacyWorkPoolMigrationRunner` →
-`WorkAssetFinalizer.finalize` → 约束校验 → 在副本上试建 `work_asset(work_id)` 和
-`work_asset(asset_id)` 两个唯一索引。
+彩排依次执行生产入口：SQLDelight v9 → v11 迁移 → `WorkPoolShadowMigrationGate.runIfNeeded`
+→ `WorkPoolShadowMigrationGate.runFinalizationIfNeeded`（最终化校验 → 运行时回填
+`work_asset(work_id)` / `work_asset(asset_id)` 唯一索引 → 写完成标记）。
 
 ```text
 user_version after: 11
@@ -47,7 +47,7 @@ finalizer_ready=true
 removed_works=13
 merged_taggings=219
 verified=true
-v12_unique_indexes=true
+gate_finalized=true
 ```
 
 最终化后统计：
@@ -62,15 +62,17 @@ pool_member=687
 orphan work_asset=0
 orphan work_source=0
 works without members=0
+meta: work_pool_shadow_migration_v1=done, work_pool_finalization_v1=done
+work_asset unique indexes: work_asset_one_work, work_asset_one_asset
 ```
 
-第一次彩排在创建 v12 唯一索引时发现：SQLite 级联删除未生效时，删除旧 Work 会留下
+第一次彩排在创建最终唯一索引时发现：SQLite 级联删除未生效时，删除旧 Work 会留下
 `work_asset` 和 `work_source` 孤儿行。`WorkAssetFinalizer` 已改为显式删除全部 Work 子表，
 并新增关闭外键时的回归测试。
 
 ## 尚未在真机执行
 
 - 当前只是副本彩排；新 APK 未安装到设备；
-- `WorkAssetFinalizer` 尚未接入启动流程；
-- schema v12 唯一索引只在彩排副本上试验，正式 `11.sqm` 仍未启用，需先完成旧 Work
-  更新/删除路径切换并再次彩排。
+- `WorkAssetFinalizer` 已接入应用启动后台迁移的第二阶段，但尚未在真机验证；
+- 最终唯一索引采用最终化通过后的运行时回填（不改 SQLDelight schema 版本），
+  需要在真机安装后做一次最终验证。

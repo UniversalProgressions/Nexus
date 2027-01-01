@@ -93,16 +93,18 @@
   `.nexus-pool.json`；重复导入会刷新成员与来源层，保留用户层。本地导入已实现：
   单文件进 `Nexus/local` 并创建 Work 与 Work v4 sidecar；多文件默认只建裸 Asset，可显式
   创建 DB-only 本地用户 Pool；只与 local 域按 SHA-256 复用，跨来源不合并。导入首页已
-  新增“本地媒体导入”入口与独立页面。新增 WorkAssetFinalizer 作为 schema v12 前清理工具：
+  新增“本地媒体导入”入口与独立页面。新增 WorkAssetFinalizer 作为最终化清理工具：
   分析旧 Work→Pool 投影、合并旧 Work 用户层后删除投影 Work，存在阻塞时零修改；本地多图
-  旧 Work 的影子 Pool 已修正为 DB-only 用户 Pool（不写 sidecar）。该工具尚未在启动时
-  调用，需先完成旧 Work 读写路径切换和迁移彩排，再启用 work_asset 唯一约束。Asset 管理页
+  旧 Work 的影子 Pool 已修正为 DB-only 用户 Pool（不写 sidecar）。该工具已接入启动后台
+  迁移的第二阶段（独立完成标记 work_pool_finalization_v1）；只有最终化验证通过后才安装
+  `work_asset(work_id)` / `work_asset(asset_id)` 两个唯一索引（沿用运行时索引回填模式）。
+  Asset 管理页
   已接入安全删除（仍属于 Work 或被 Pool 引用时阻塞，只删 Managed 文件、保留 Original
   文件）和用户 Pool 加入/移出（来源 Asset 加入本地多图 Pool 时走 local 复制）；Pool 详情
   页已接入用户 Pool 改名、用户备注编辑、用户标签与用户 artists 编辑（来源 artists 只读
   展示）。来源 Work 的用户层仍走旧 Work 详情/作者匹配路径。Work 库列表现已排除存在同 id
   Pool 的旧 Work 投影，旧 Work 详情入口会改开
-  Pool 详情；旧 Work 行仍暂时保留给更新写入与 WorkAssetFinalizer。多页 Pixiv 的新导入
+  Pool 详情；迁移前旧 Work 行保留，最终化成功后删除 Pool 投影 Work。多页 Pixiv 的新导入
   与检查更新已切换为 Pool 原生管线（PixivPoolImporter / PixivPoolGalleryDownloader /
   PixivPoolWorkUpdater / PoolGalleryOrganizer），只写来源 Pool 与 `.nexus-pool.json`；
   单页 Pixiv 仍走单图 Work 管线。nhentai/e-hentai 的本地导入和直接下载也已切换为 Pool
@@ -116,7 +118,7 @@
   恢复的 Pool 数。
   已用真机只读副本完成 v9→v11 迁移彩排：13 个旧多图 Work 转成 Pool、5313 个单图 Work
   保留，生成 13 份 Pool sidecar 与 5313 份 Work sidecar，无阻塞/错误；最终化后约束违规与
-  Work 子表孤儿的数量均为 0，并在副本上成功试建 v12 两个唯一索引。彩排发现并修复了
+  Work 子表孤儿的数量均为 0，并通过生产门入口安装最终两个唯一索引。彩排发现并修复了
   SQLite 级联删除未生效时旧 Work 子表残留的问题，记录见
   [work-pool-migration-rehearsal.md](work-pool-migration-rehearsal.md)。
   以下保留实施前冻结的设计背景，施工细节以规格为准。

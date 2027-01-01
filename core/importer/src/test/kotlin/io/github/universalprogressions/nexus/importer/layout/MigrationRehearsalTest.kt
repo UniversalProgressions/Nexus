@@ -69,7 +69,7 @@ class MigrationRehearsalTest {
             }
             assertTrue("规划存在阻塞：${plan.blockers}", plan.applicable)
 
-            val outcome = LegacyWorkPoolMigrationRunner(db).run(libraryRoot, now)
+            val outcome = WorkPoolShadowMigrationGate.runIfNeeded(db, libraryRoot, now)!!
             line("applied_pools=${outcome.applied?.appliedPools}")
             line("skipped_pools=${outcome.applied?.skippedExistingPools}")
             line("pool_sidecars=${outcome.sidecarFiles.size}")
@@ -89,36 +89,21 @@ class MigrationRehearsalTest {
             analysis.blockers.take(20).forEach { line("finalizer_blocker=$it") }
             assertTrue("最终化阻塞：${analysis.blockers}", analysis.ready)
 
-            val finalized = WorkAssetFinalizer(db).finalize(now)
+            val finalized = WorkPoolShadowMigrationGate.runFinalizationIfNeeded(db, now)!!
             line("removed_works=${finalized.removedWorks}")
             line("merged_taggings=${finalized.mergedTaggings}")
             line("merged_user_artists=${finalized.mergedUserArtists}")
             line("merged_notes=${finalized.mergedNotes}")
             line("verified=${finalized.verified}")
             assertTrue(finalized.blockers.toString(), finalized.verified)
+            assertTrue(WorkPoolShadowMigrationGate.isFinalized(db))
             assertEquals(plan.pools.size, finalized.removedWorks)
             assertEquals(plan.works.size, db.works.all().size)
             assertEquals(assetsBefore, db.assets.count())
             assertEquals(plan.pools.size, db.pools.allIds().size)
             assertTrue(WorkAssetFinalizer(db).constraintViolations().isEmpty())
 
-            val unique = runCatching {
-                driver.execute(
-                    null,
-                    "CREATE UNIQUE INDEX IF NOT EXISTS rehearsal_work_asset_one_work " +
-                        "ON work_asset(work_id)",
-                    0,
-                )
-                driver.execute(
-                    null,
-                    "CREATE UNIQUE INDEX IF NOT EXISTS rehearsal_work_asset_one_asset " +
-                        "ON work_asset(asset_id)",
-                    0,
-                )
-            }
-            line("v12_unique_indexes=${unique.isSuccess}")
-            unique.exceptionOrNull()?.let { line("v12_unique_error=${it.message}") }
-            assertTrue(unique.toString(), unique.isSuccess)
+            line("gate_finalized=${WorkPoolShadowMigrationGate.isFinalized(db)}")
             line("works_after=${db.works.all().size}")
             line("assets_after=${db.assets.count()}")
             line("pools_after=${db.pools.allIds().size}")
