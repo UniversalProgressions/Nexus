@@ -79,7 +79,9 @@
   影子迁移写入器已能把旧多 Asset Work 写成新 Pool（保留旧 Work），并验证可重试。
   Pool 搜索只读查询与 Asset 管理统计查询也已实现；Work↔Asset 约束、影子数据最终化
   以及导入路径切换均已完成。Library 已接入 Work / Pool / Assets 三个模式入口；
-  Pool 搜索页和 Asset 展示/筛选页首版已实现并通过 app 单测与 debug APK 构建；用户 Pool
+  Pool 搜索页和 Asset 展示/筛选页首版已实现并通过 app 单测与 debug APK 构建；Pool 搜索
+  已改为与 Work 页一致的右下角悬浮按钮 + 全屏浮层，应用后仅在已有筛选时显示摘要 chips；
+  用户 Pool
   后端已支持创建、改名、引用式增删成员和删除，UI 已接入创建、改名、添加/移出成员与
   删除确认。Asset 页已接入“创建 Work”（同步写 Work sidecar）和“加入用户自定义
   Pool”；本地多图 Pool 已支持按 local-only 去重复制来源 Asset 到 local hash store

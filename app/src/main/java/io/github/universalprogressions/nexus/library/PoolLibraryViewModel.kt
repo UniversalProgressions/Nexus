@@ -27,6 +27,14 @@ data class PoolLibraryUiState(
     val error: String? = null,
 )
 
+/** 把 Pool 搜索里的逗号分隔标签拆成 AND 标签列表。 */
+internal fun poolTagFilters(tagQuery: String): List<String> =
+    tagQuery.split(',').map { it.trim() }.filter { it.isNotBlank() }
+
+/** 移除一个已应用标签后的输入串；用于筛选摘要里的单标签移除。 */
+internal fun poolTagQueryAfterRemoving(tagQuery: String, tag: String): String =
+    poolTagFilters(tagQuery).filterNot { it == tag }.joinToString(", ")
+
 class PoolLibraryViewModel(
     private val database: NexusDatabase,
 ) : ViewModel() {
@@ -38,13 +46,9 @@ class PoolLibraryViewModel(
         reload()
     }
 
-    fun setQuery(value: String) {
-        _state.update { it.copy(query = value) }
-        reload()
-    }
-
-    fun setTagQuery(value: String) {
-        _state.update { it.copy(tagQuery = value) }
+    /** 搜索浮层点「应用」时一次性提交标题与标签，只触发一次查询。 */
+    fun applySearch(query: String, tagQuery: String) {
+        _state.update { it.copy(query = query, tagQuery = tagQuery) }
         reload()
     }
 
@@ -70,7 +74,7 @@ class PoolLibraryViewModel(
             _state.update { it.copy(loading = true, error = null) }
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val tags = tagQuery.split(',').map { it.trim() }.filter { it.isNotBlank() }
+                    val tags = poolTagFilters(tagQuery)
                     val all = database.poolSearch.all()
                     val summaries = database.poolSearch.search(tags, query)
                     val cards = summaries.map { summary ->
