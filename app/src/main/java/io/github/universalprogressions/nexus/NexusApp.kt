@@ -46,6 +46,9 @@ import io.github.universalprogressions.nexus.importflow.ImportHomeScreen
 import io.github.universalprogressions.nexus.importflow.ImportQueueStore
 import io.github.universalprogressions.nexus.importflow.ImportScreen
 import io.github.universalprogressions.nexus.importflow.ImportViewModel
+import io.github.universalprogressions.nexus.importflow.LocalImportScreen
+import io.github.universalprogressions.nexus.importflow.LocalImportViewModel
+import io.github.universalprogressions.nexus.importer.layout.LocalImportService
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectScreen
 import io.github.universalprogressions.nexus.importflow.NhentaiDirectViewModel
 import io.github.universalprogressions.nexus.importflow.PixivDirectScreen
@@ -463,6 +466,7 @@ fun NexusAppRoot(
 
         Route.ImportHome -> screenState.SaveableStateProvider(current.encode()) { ImportHomeScreen(
             onLocalImport = { stack = stack.push(Route.Import) },
+            onLocalMediaImport = { stack = stack.push(Route.LocalImport) },
             onDanbooruImport = { stack = stack.push(Route.DanbooruImport()) },
             onNhentaiDirect = { stack = stack.push(Route.NhentaiDirect()) },
             onEhentaiDirect = { stack = stack.push(Route.EhentaiDirect) },
@@ -496,6 +500,31 @@ fun NexusAppRoot(
                 onFinished = {
                     libraryVm.reload()
                     // 导入完成回库列表，清掉中间层级
+                    stack = stack.resetToRoot()
+                },
+                bottomBar = bottomBar,
+            )
+        }
+
+        Route.LocalImport -> screenState.SaveableStateProvider(current.encode()) {
+            val localImportVm: LocalImportViewModel = viewModel {
+                LocalImportViewModel(
+                    browser = AppGraph.browser(),
+                    service = LocalImportService(
+                        database = AppGraph.database(context),
+                        hasher = Sha256Hasher(),
+                    ),
+                    root = AppGraph.libraryRoot(context),
+                )
+            }
+            ResumeEffect { localImportVm.refreshPermission() }
+
+            LocalImportScreen(
+                vm = localImportVm,
+                onFinished = {
+                    libraryVm.reload()
+                    poolLibraryVm.reload()
+                    assetLibraryVm.reload()
                     stack = stack.resetToRoot()
                 },
                 bottomBar = bottomBar,

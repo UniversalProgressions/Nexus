@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ImportHomeScreen(
     onLocalImport: () -> Unit,
+    onLocalMediaImport: () -> Unit,
     onDanbooruImport: () -> Unit,
     onNhentaiDirect: () -> Unit,
     onEhentaiDirect: () -> Unit,
@@ -55,6 +56,13 @@ fun ImportHomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            ImportOptionCard(
+                title = "本地媒体导入",
+                detail = "选择手机上的文件夹，把无来源本地媒体导入 Nexus/local；单文件生成 Work，多文件默认只建 Asset。",
+                footnote = "不会与 Danbooru、Pixiv 等其他来源去重；可选创建只存数据库的本地用户 Pool。",
+                onClick = onLocalMediaImport,
+            )
+
             ImportOptionCard(
                 title = "本地文件夹登记",
                 detail = "选一个已经在手机上的文件夹，贴来源链接，导入后搬进库并写 sidecar。",

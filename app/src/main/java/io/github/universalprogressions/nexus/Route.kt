@@ -65,6 +65,9 @@ sealed interface Route {
 
     data object Import : Route
 
+    /** 无来源本地媒体导入（Nexus/local hash store）。 */
+    data object LocalImport : Route
+
     /** nhentai 直接下载：粘贴 gallery 链接，pages 下载到 staging 后进入统一 gallery。 */
     data class NhentaiDirect(val presetUrl: String = "") : Route
 
@@ -159,6 +162,7 @@ sealed interface Route {
         is Series -> "series:$rootWorkId"
         is Viewer -> "viewer:$workId:$page"
         Import -> "import"
+        LocalImport -> "local-import"
         is NhentaiDirect ->
             if (presetUrl.isBlank()) "nhentai-download" else "nhentai-download:$presetUrl"
         EhentaiDirect -> "ehentai-download"
@@ -212,6 +216,7 @@ sealed interface Route {
                     .takeIf { it.isNotBlank() }
                     ?.let(::PoolDetail)
             text == "import" -> Import
+            text == "local-import" -> LocalImport
             text == "nhentai-download" -> NhentaiDirect()
             text.startsWith("nhentai-download:") ->
                 NhentaiDirect(text.removePrefix("nhentai-download:"))

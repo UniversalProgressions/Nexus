@@ -90,8 +90,10 @@
   LibraryOrganizer 与 GalleryWorkCommitter：Pixiv、nhentai、e-hentai 等导入/更新在整理
   完成后会创建或刷新来源 Pool 并写出 v4 sidecar；Danbooru post 导入仍直接写 Work v4。
   Danbooru pool 导入成功后按 ordpool 顺序写来源 Pool、来源 metadata/tags 与
-  `.nexus-pool.json`；重复导入会刷新成员与来源层，保留用户层。删除 Asset、Asset 页的
-  移出入口仍待实现。
+  `.nexus-pool.json`；重复导入会刷新成员与来源层，保留用户层。本地导入已实现：
+  单文件进 `Nexus/local` 并创建 Work 与 Work v4 sidecar；多文件默认只建裸 Asset，可显式
+  创建 DB-only 本地用户 Pool；只与 local 域按 SHA-256 复用，跨来源不合并。导入首页已
+  新增“本地媒体导入”入口与独立页面。删除 Asset、Asset 页的移出入口仍待实现。
   以下保留实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：

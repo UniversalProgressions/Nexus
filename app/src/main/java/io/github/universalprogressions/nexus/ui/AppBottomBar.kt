@@ -88,7 +88,7 @@ fun AppTab.route(): Route? = when (this) {
 fun tabOf(route: Route): AppTab? = when (route) {
     is Route.Library, Route.Pools, Route.Assets -> AppTab.Library
     is Route.Collect -> AppTab.Collect
-    Route.ImportHome, Route.Import, is Route.NhentaiDirect, Route.EhentaiDirect,
+    Route.ImportHome, Route.Import, Route.LocalImport, is Route.NhentaiDirect, Route.EhentaiDirect,
     is Route.PixivDirect, Route.DownloadQueue,
     is Route.DanbooruImport -> AppTab.Import
     Route.Authors, is Route.Author -> AppTab.Library

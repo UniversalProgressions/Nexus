@@ -129,6 +129,12 @@ class RouteStackTest {
     }
 
     @Test
+    fun `local import route round trips`() {
+        assertEquals(Route.LocalImport, Route.decode(Route.LocalImport.encode()))
+        assertEquals(Route.LocalImport, Route.decode("local-import"))
+    }
+
+    @Test
     fun `collect route without colon is an empty preset`() {
         assertEquals(Route.Collect(), Route.decode("collect"))
     }

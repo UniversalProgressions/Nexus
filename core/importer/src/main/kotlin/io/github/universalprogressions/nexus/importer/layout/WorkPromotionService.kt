@@ -23,6 +23,7 @@ class WorkPromotionService(private val database: NexusDatabase) {
     fun promote(
         assetId: Id,
         now: Long = System.currentTimeMillis(),
+        title: String? = null,
     ): Id {
         require(database.works.worksContaining(assetId).isEmpty()) {
             "这个 Asset 已经拥有 Work"
@@ -39,11 +40,13 @@ class WorkPromotionService(private val database: NexusDatabase) {
             throw IOException("Work sidecar 已存在：${sidecarFile.absolutePath}")
         }
 
+        val workTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: image.nameWithoutExtension.ifBlank { "未命名 Work" }
         val workId = IdFactory.random()
         val sidecar = WorkSidecarV4(
             work = WorkSidecarV4.WorkRef(
                 id = workId.asUuidString(),
-                title = image.nameWithoutExtension.ifBlank { "未命名 Work" },
+                title = workTitle,
                 createdAt = now,
             ),
             asset = WorkSidecarV4.AssetRef(
@@ -58,7 +61,7 @@ class WorkPromotionService(private val database: NexusDatabase) {
                 database.works.insert(
                     Work(
                         id = workId,
-                        title = sidecar.work.title,
+                        title = workTitle,
                         kind = WorkKind.Standalone,
                         createdAt = now,
                         layout = WorkLayout.Flat,
