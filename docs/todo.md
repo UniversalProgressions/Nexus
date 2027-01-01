@@ -68,22 +68,31 @@
 
 - 手机端「桌面打标」入口（M1）与 `ai_tagging` 表设计：2026-12-20 用户改主意，暂停、不排期；
   手机不再上传图片给 PC 计算。旧 M0 服务仅作历史/备用保留。
-- [ ] **非 Danbooru 来源的统一用户标注层（需求设计中，暂停实现）**
-  已确认的设计方向：**不统一成“一张图 = 一个 Work”**，也不把 Pixiv/nhentai 拆成
-  pool + 单图 Work；作品粒度按来源的自然单位确定：
-  - Danbooru post（通常单图）→ 一个 Work；
-  - Pixiv illust → 一个 Work（多页为成员）；
-  - nhentai / e-hentai gallery → 一个 Work（多页为成员）；
-  - 本地数据 → 用户选择的导入单位作为一个 Work（单图或多图目录）。
+- [ ] **作品语义类型与用户标注层（需求设计中，暂停实现）**
+  已确认的核心区别：**不能把“本子/Gallery”和“post 型 Work”当成同一种东西**；
+  当前 `Work` 同时抽象两者正是粒度矛盾来源，需要设计明确的语义类型。存储上采用共享
+  `work`/asset/tagging 基础加类型字段，还是拆分实体，待后续设计确认；倾向共享存储、
+  领域层和 UI 明确区分，避免全局搜索对两套表做 UNION。
+  - **Gallery / 本子**（nhentai/e-hentai、本地漫画）：一个本子是一个顶层单位，
+    标签/搜索描述整本；**默认不做逐页标签**，避免几百页重复标签污染全局搜索与统计；
+  - **Work / post 型**（Danbooru post、Pixiv illust、本地单图或用户分组）：
+    顶层标签描述这个 post；Danbooru 单图 Work 的标签即图片标签；
+    **Pixiv illust 的多页作品不能只做 Work 级标签**：来源 metadata/tags 虽然是
+    illust 级，但不保证符合每一页内容，因此需要每张图片可单独打标签（Asset 级用户/
+    未来 AI 标签），同时保留 illust 级来源 metadata；
+  - 本地数据由用户决定导入单位/类型；单图可以作为 Work，漫画文件夹可以作为 Gallery。
 
-  标签（包括用户自定义标签）默认挂在 Work 上；gallery/漫画的逐页标签默认不做，
-  避免大量页面标签污染全局搜索和标签统计。只有未来确实需要逐页标注时，才考虑可选的
-  Asset 级用户标签，并单独定义其搜索语义、持久化方式，不混入默认 Work 搜索/caption。
-  现有 `Work` / `work_asset` / `work_source` / `tagging(source=manual)` 已提供基础；
-  待定的主要是用户标签持久化（gallery sidecar v3 `user_tags[]`、Danbooru post sidecar
-  或独立 Work 级用户 sidecar）和用户编辑 UI。用户标签复用 canonical `tag` 词表，
-  不新建独立的“custom tags”表；来源原始 metadata 不被用户标签污染。
-  这与暂停的「桌面打标 M1 / AI 自动打标」是不同需求；具体实现待后续确认。
+  还需要明确：
+  - Work 级与 Asset 级标签的搜索语义：搜索返回 Work 还是图片，多个 Asset 标签的 AND
+    是同一页同时命中还是任意页面分别命中，以及如何标出命中页；
+  - gallery/本子逐页标签保持禁止或默认忽略，不进入默认搜索、标签统计和 caption；
+  - 用户标签仍复用 canonical `tag` / `tagging(source=manual)`，不新建独立 custom tags
+    表；Asset 级用户标签需要按内容身份持久化（sidecar 需扩展；gallery sidecar v3
+    `user_tags[]` 目前只有 Work 级，Danbooru post sidecar 也缺用户标签），并保证 DB
+    重建可恢复、来源 metadata 不被污染；
+  - 训练导出 Phase 6 需要明确：Pixiv 多页是否逐页样本、逐页标签与 illust 级标签如何
+    进入 caption；本子默认整本处理。
+  这与暂停的「桌面打标 M1 / AI 自动打标」是不同需求；具体抽象、搜索和迁移待后续确认。
 - [ ] **第二轮 LoRA 的后续验证（暂缓，2027-01-01）**
   用户目前未发现明显问题，至少人物形象正确；多个 seed、姿势、场景下的角色稳定性，
   以及发色/发型标签可控性验证暂缓，后续有需要再继续。
