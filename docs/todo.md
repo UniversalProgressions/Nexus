@@ -68,31 +68,47 @@
 
 - 手机端「桌面打标」入口（M1）与 `ai_tagging` 表设计：2026-12-20 用户改主意，暂停、不排期；
   手机不再上传图片给 PC 计算。旧 M0 服务仅作历史/备用保留。
-- [ ] **作品语义类型与用户标注层（需求设计中，暂停实现）**
-  已确认的核心区别：**不能把“本子/Gallery”和“post 型 Work”当成同一种东西**；
-  当前 `Work` 同时抽象两者正是粒度矛盾来源，需要设计明确的语义类型。存储上采用共享
-  `work`/asset/tagging 基础加类型字段，还是拆分实体，待后续设计确认；倾向共享存储、
-  领域层和 UI 明确区分，避免全局搜索对两套表做 UNION。
-  - **Gallery / 本子**（nhentai/e-hentai、本地漫画）：一个本子是一个顶层单位，
-    标签/搜索描述整本；**默认不做逐页标签**，避免几百页重复标签污染全局搜索与统计；
-  - **Work / post 型**（Danbooru post、Pixiv illust、本地单图或用户分组）：
-    顶层标签描述这个 post；Danbooru 单图 Work 的标签即图片标签；
-    **Pixiv illust 的多页作品不能只做 Work 级标签**：来源 metadata/tags 虽然是
-    illust 级，但不保证符合每一页内容，因此需要每张图片可单独打标签（Asset 级用户/
-    未来 AI 标签），同时保留 illust 级来源 metadata；
-  - 本地数据由用户决定导入单位/类型；单图可以作为 Work，漫画文件夹可以作为 Gallery。
+- [ ] **Work / Pool 模型与用户标注层（需求继续讨论中，暂停实现）**
+  已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
+  不再用 `Work` 同时笼统表示本子和 post：
+  - `Work`：独立单图作品，拥有自己的元数据和标签；可以直接存在，也可以属于一个或
+    多个 Pool；Danbooru post、单页 Pixiv illust、本地单图都是 Work；
+  - `Pool`：有序分组，拥有自己的元数据和标签；成员是图片，不要求每张图片都有 Work；
+    Pixiv 多页 illust、Danbooru pool、nhentai/e-hentai 本子、本地漫画/合集都使用 Pool；
+    Gallery 是 `Pool(kind=gallery)` 一类的语义类型，不是额外第四个实体；
+  - `Asset`：真正的媒体内容；同一 Work/Asset 可以属于多个 Pool（兼容 Danbooru pool）；
+  - 单页 Pixiv illust 特判为单个 Work，不包一层单元素 Pool。
 
-  还需要明确：
-  - Work 级与 Asset 级标签的搜索语义：搜索返回 Work 还是图片，多个 Asset 标签的 AND
-    是同一页同时命中还是任意页面分别命中，以及如何标出命中页；
-  - gallery/本子逐页标签保持禁止或默认忽略，不进入默认搜索、标签统计和 caption；
-  - 用户标签仍复用 canonical `tag` / `tagging(source=manual)`，不新建独立 custom tags
-    表；Asset 级用户标签需要按内容身份持久化（sidecar 需扩展；gallery sidecar v3
-    `user_tags[]` 目前只有 Work 级，Danbooru post sidecar 也缺用户标签），并保证 DB
-    重建可恢复、来源 metadata 不被污染；
-  - 训练导出 Phase 6 需要明确：Pixiv 多页是否逐页样本、逐页标签与 illust 级标签如何
-    进入 caption；本子默认整本处理。
-  这与暂停的「桌面打标 M1 / AI 自动打标」是不同需求；具体抽象、搜索和迁移待后续确认。
+  Pool 标签与 Work 标签完全分离：
+  - Pool 级标签（如 Pixiv illust 的来源标签、本子整本标签/Danbooru pool 标签）搜索
+    返回 Pool，不自动下发给 Pool 中的图片；
+  - Work 级标签搜索只返回 Work，不会返回 Pool；Work 搜索/训练集可以包含属于 Pool
+    的独立 Work（例如 Pixiv 某几页被单独提升为 Work）；Pool 本身不作为训练样本；
+  - 继续复用 canonical `tag` / `tagging`；Pool 标签需要让 tagging 能表达“某 Pool
+    拥有某标签”，倾向增加 `target_kind = pool`（可讨论其他表示），不新建独立 custom
+    tags 表，也不污染来源 metadata。
+
+  Work 创建规则（已明确方向）：
+  - 仅仅被放入 Pool 不会自动创建 Work；裸图片本身没有独立标签；
+  - 一旦用户给某一页加标签（或显式“为这一页创建 Work”/添加独立 metadata），就创建
+    该页的 Work，标签挂在 Work 上；这是页级标注的必要载体；
+  - AI 批量打标是用户发起、需监看/审核的操作，可以给被标注的页面创建 Work 并写入
+    pending 标签；用户需要能修正/增删这些标签；本子页面默认不批量逐页打标，通常仅
+    整页插画值得作为训练数据；
+  - Work 与 Asset 可选地一对一；多个 Pool 使用同一内容时共享同一 Work/Asset。
+
+  仍需继续讨论/设计：
+  - Pool 的有序成员关系（成员为 Asset，Asset 可选地有 Work）、跨 Pool 共享后的
+    创建/解除/删除生命周期；
+  - Pool 和 Work 的搜索 UI/入口（Pool 搜索 vs Work 搜索、标签筛选、结果卡片）；
+  - sidecar/持久化：Pool 级 metadata/tags + 有序成员 + 可选 Work 元数据/标签，
+    DB 重建恢复；现有 gallery sidecar v3、Pixiv/nhentai 多 Asset Work 的迁移；
+  - 作者关系、来源 metadata、训练导出（Work-only，AI pending ↔ accepted 审核）的
+    边界；
+  - 哪些历史数据迁移为 Pool、哪些保留为 Work；现有单页/多页 Pixiv、nhentai、
+    e-hentai、Danbooru pool 的具体迁移规则。
+  这与暂停的「桌面打标 M1 / AI 自动打标」是不同需求；具体搜索、schema、迁移和
+  UI 待后续确认。
 - [ ] **第二轮 LoRA 的后续验证（暂缓，2027-01-01）**
   用户目前未发现明显问题，至少人物形象正确；多个 seed、姿势、场景下的角色稳定性，
   以及发色/发型标签可控性验证暂缓，后续有需要再继续。
