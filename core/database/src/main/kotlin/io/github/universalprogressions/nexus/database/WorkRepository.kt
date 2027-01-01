@@ -66,6 +66,21 @@ class WorkRepository(private val db: NexusDb) {
             )
         }
 
+    /** 全量 Work；迁移/审计用，不要放进列表页热路径。 */
+    fun all(): List<Work> =
+        queries.selectAllWorks().executeAsList().map { row ->
+            Work(
+                id = row.id.toId(),
+                title = row.title,
+                kind = WorkKind.fromWireName(row.work_kind),
+                createdAt = row.created_at,
+                source = null,
+                layout = WorkLayout.fromWireName(row.layout),
+                folderPath = row.folder_path,
+                sidecarPath = row.sidecar_path,
+            )
+        }
+
     /**
      * 按来源查 work（新模型：work_source）。用于「这个 gallery/post 已经导入过」的判断。
      *
@@ -534,7 +549,7 @@ class WorkRepository(private val db: NexusDb) {
                 position = position.toInt(),
                 byteSize = byteSize,
                 mediaKind = MediaKind.fromWireName(mediaKind),
-                path = path,
+                path = path.takeIf { it.isNotBlank() },
             )
         }.executeAsList()
             // 按 role 分组；先看显式 position（新导入），position 相同/旧数据全 0 时

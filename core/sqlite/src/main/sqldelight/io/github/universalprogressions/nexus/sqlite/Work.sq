@@ -28,6 +28,9 @@ DELETE FROM work WHERE id = ?;
 selectWorkById:
 SELECT * FROM work WHERE id = ?;
 
+selectAllWorks:
+SELECT * FROM work ORDER BY created_at, id;
+
 /**
  * 把 work 迁到新路径 —— 「整理」成功后调用（storage-layout.md §6）。
  *
@@ -189,6 +192,7 @@ SELECT
           WHERE l.asset_id = a.id AND l.is_primary = 1 LIMIT 1),
         (SELECT l.path FROM asset_location AS l
           WHERE l.asset_id = a.id AND l.is_missing = 0 LIMIT 1)
+        , ''
     ) AS path
 FROM work_asset AS wa
 JOIN asset AS a ON a.id = wa.asset_id
