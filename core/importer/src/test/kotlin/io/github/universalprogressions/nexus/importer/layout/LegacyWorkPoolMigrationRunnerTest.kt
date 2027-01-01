@@ -57,6 +57,39 @@ class LegacyWorkPoolMigrationRunnerTest {
     }
 
     @Test
+    fun `local multi image Work migrates to DB-only user Pool without sidecar`() {
+        val root = Files.createTempDirectory("nexus-legacy-local-").toFile()
+        try {
+            val db = newDatabase()
+            val workId = IdFactory.random()
+            val workDir = File(root, "imports/group")
+            db.works.insert(
+                Work(id = workId, title = "local", kind = WorkKind.Sequence, createdAt = 1L),
+            )
+            val p0 = insertAsset(db, workDir, "p0.jpg", 1, site = "local")
+            val p1 = insertAsset(db, workDir, "p1.jpg", 2, site = "local")
+            db.works.addAsset(workId, p0, position = 0)
+            db.works.addAsset(workId, p1, position = 1)
+
+            val outcome = LegacyWorkPoolMigrationRunner(db).run(root, now = 100L)
+
+            assertTrue(outcome.plan.applicable)
+            assertEquals(1, outcome.applied!!.appliedPools)
+            assertTrue(outcome.sidecarFiles.isEmpty())
+            assertTrue(outcome.sidecarErrors.isEmpty())
+            val pool = db.pools.findById(workId)!!
+            assertEquals(io.github.universalprogressions.nexus.model.PoolKind.LocalCollection, pool.kind)
+            assertEquals(io.github.universalprogressions.nexus.model.PoolAuthority.User, pool.authority)
+            assertEquals(listOf(p0, p1), db.pools.membersOf(workId).map { it.assetId })
+            assertNull(pool.sidecarPath)
+            assertFalse(File(workDir, ".nexus-pool.json").exists())
+            assertTrue("旧 Work 在最终化前保留", db.works.findById(workId) != null)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `plans applies and writes v4 Pool sidecar without deleting old Work`() {
         val root = Files.createTempDirectory("nexus-legacy-pool-").toFile()
         try {

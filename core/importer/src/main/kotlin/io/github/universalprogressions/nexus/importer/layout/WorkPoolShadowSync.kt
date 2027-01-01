@@ -3,6 +3,7 @@ package io.github.universalprogressions.nexus.importer.layout
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.model.Id
 import io.github.universalprogressions.nexus.model.PoolAuthority
+import io.github.universalprogressions.nexus.model.PoolKind
 import io.github.universalprogressions.nexus.model.PoolSourceArtist
 import io.github.universalprogressions.nexus.model.PoolSourceRecord
 import io.github.universalprogressions.nexus.model.PoolSourceTag
@@ -86,6 +87,10 @@ class WorkPoolShadowSync(private val database: NexusDatabase) {
         val errors = mutableListOf<String>()
         val poolWriter = PoolSidecarV4Writer(database)
         plan.pools.forEach { pool ->
+            // 本地多图旧 Work 迁成用户 Pool：只存数据库，永不写 Pool sidecar。
+            if (database.pools.findById(pool.id)?.authority != PoolAuthority.Source) {
+                return@forEach
+            }
             runCatching {
                 poolWriter.write(pool.id, libraryRoot)
             }.onSuccess {
@@ -117,8 +122,13 @@ class WorkPoolShadowSync(private val database: NexusDatabase) {
     private fun refreshPool(planned: LegacyWorkMigrationPlanner.PlannedPool) {
         val pool = database.pools.findById(planned.id)
             ?: error("Pool 不存在：${planned.id.asUuidString()}")
-        if (pool.authority != PoolAuthority.Source) {
-            error("Pool ${planned.id.asUuidString()} 不是来源 Pool，拒绝覆盖")
+        val expectedAuthority = if (planned.kind == PoolKind.LocalCollection) {
+            PoolAuthority.User
+        } else {
+            PoolAuthority.Source
+        }
+        if (pool.authority != expectedAuthority) {
+            error("Pool ${planned.id.asUuidString()} 的 authority 与目标类型不一致")
         }
         if (pool.title != planned.title || pool.kind != planned.kind) {
             database.pools.update(pool.copy(title = planned.title, kind = planned.kind))
@@ -126,6 +136,10 @@ class WorkPoolShadowSync(private val database: NexusDatabase) {
         val currentMembers = database.pools.membersOf(planned.id).map { it.assetId }
         if (currentMembers != planned.assetIds) {
             database.pools.replaceMembers(planned.id, planned.assetIds)
+        }
+        if (pool.authority == PoolAuthority.User) {
+            // local_collection 是 DB-only 用户 Pool，没有来源层需要刷新。
+            return
         }
 
         val existingSources = database.pools.sourcesOf(planned.id)

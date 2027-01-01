@@ -93,7 +93,11 @@
   `.nexus-pool.json`；重复导入会刷新成员与来源层，保留用户层。本地导入已实现：
   单文件进 `Nexus/local` 并创建 Work 与 Work v4 sidecar；多文件默认只建裸 Asset，可显式
   创建 DB-only 本地用户 Pool；只与 local 域按 SHA-256 复用，跨来源不合并。导入首页已
-  新增“本地媒体导入”入口与独立页面。删除 Asset、Asset 页的移出入口仍待实现。
+  新增“本地媒体导入”入口与独立页面。新增 WorkAssetFinalizer 作为 schema v12 前清理工具：
+  分析旧 Work→Pool 投影、合并旧 Work 用户层后删除投影 Work，存在阻塞时零修改；本地多图
+  旧 Work 的影子 Pool 已修正为 DB-only 用户 Pool（不写 sidecar）。该工具尚未在启动时
+  调用，需先完成旧 Work 读写路径切换和迁移彩排，再启用 work_asset 唯一约束。删除 Asset、
+  Asset 页的移出入口仍待实现。
   以下保留实施前冻结的设计背景，施工细节以规格为准。
   已确认的核心抽象：**Work（单图）× Pool（有序分组）+ Asset（媒体内容）**，
   不再用 `Work` 同时笼统表示本子和 post：

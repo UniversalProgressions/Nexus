@@ -275,6 +275,13 @@ class LibraryOrganizerTest {
             layout = WorkLayout.Folder,
             folderPath = source.absolutePath,
             files = listOf(a, b),
+            fileSourceSite = "danbooru",
+        )
+        database.works.addSource(
+            workId,
+            site = "danbooru",
+            sourceKind = "pool",
+            sourceId = "12345",
         )
 
         val root = tmp.newFolder("Nexus")

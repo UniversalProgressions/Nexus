@@ -3,6 +3,7 @@ package io.github.universalprogressions.nexus.importer.layout
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.model.Pool
 import io.github.universalprogressions.nexus.model.PoolAuthority
+import io.github.universalprogressions.nexus.model.PoolKind
 import io.github.universalprogressions.nexus.model.PoolSourceRecord
 import io.github.universalprogressions.nexus.model.PoolSourceTag
 import io.github.universalprogressions.nexus.model.TagSource
@@ -67,7 +68,11 @@ class LegacyWorkMigrationApplier(private val database: NexusDatabase) {
                         id = planned.id,
                         title = planned.title,
                         kind = planned.kind,
-                        authority = PoolAuthority.Source,
+                        authority = if (planned.kind == PoolKind.LocalCollection) {
+                            PoolAuthority.User
+                        } else {
+                            PoolAuthority.Source
+                        },
                         createdAt = oldWork.createdAt,
                         sidecarPath = null,
                     ),

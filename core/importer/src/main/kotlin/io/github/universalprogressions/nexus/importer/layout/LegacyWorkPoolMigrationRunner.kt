@@ -1,6 +1,7 @@
 package io.github.universalprogressions.nexus.importer.layout
 
 import io.github.universalprogressions.nexus.database.NexusDatabase
+import io.github.universalprogressions.nexus.model.PoolAuthority
 import java.io.File
 
 /**
@@ -36,6 +37,9 @@ class LegacyWorkPoolMigrationRunner(private val database: NexusDatabase) {
         val writer = PoolSidecarV4Writer(database)
         val workWriter = WorkSidecarV4Writer(database)
         plan.pools.forEach { pool ->
+            if (database.pools.findById(pool.id)?.authority != PoolAuthority.Source) {
+                return@forEach
+            }
             runCatching {
                 writer.write(pool.id, libraryRoot)
             }.onSuccess {
