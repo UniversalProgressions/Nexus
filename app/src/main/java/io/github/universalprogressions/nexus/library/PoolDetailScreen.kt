@@ -476,22 +476,26 @@ private fun PoolActionToolbar(
     onDelete: () -> Unit,
 ) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        // 右利手：工具栏整体靠右，拇指从右下角最容易够到；按钮多时仍可横向滚动。
+        Box(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+            contentAlignment = Alignment.CenterEnd,
         ) {
-            ToolbarAction("编辑备注", onEditNote)
-            ToolbarAction("编辑标签", onEditTags)
-            ToolbarAction("编辑 artists", onEditArtists)
-            if (canAddAsset) ToolbarAction("添加 Asset", onAddAsset)
-            if (isUserPool) {
-                ToolbarAction("改名", onRename)
-                ToolbarAction("删除 Pool", onDelete, error = true)
+            Row(
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ToolbarAction("编辑备注", onEditNote)
+                ToolbarAction("编辑标签", onEditTags)
+                ToolbarAction("编辑 artists", onEditArtists)
+                if (canAddAsset) ToolbarAction("添加 Asset", onAddAsset)
+                if (isUserPool) {
+                    ToolbarAction("改名", onRename)
+                    ToolbarAction("删除 Pool", onDelete, error = true)
+                }
             }
         }
     }
