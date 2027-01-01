@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import io.github.universalprogressions.nexus.database.AssetLibrarySummary
 import io.github.universalprogressions.nexus.database.NexusDatabase
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.download.DownloadQueueBus
+import io.github.universalprogressions.nexus.gallerydl.DanbooruClient
+import io.github.universalprogressions.nexus.gallerydl.DanbooruUrl
 import io.github.universalprogressions.nexus.importer.layout.LocalCollectionService
 import io.github.universalprogressions.nexus.importer.layout.PoolUserLayerService
 import io.github.universalprogressions.nexus.importer.layout.UserPoolService
@@ -30,6 +33,11 @@ data class PoolDetailUiState(
     val memberWorks: Map<Id, WorkSummary> = emptyMap(),
     /** 当前显示排序；默认保持 Pool 自身的有序成员。 */
     val sort: PoolMemberSort = PoolMemberSort.POOL_ORDER,
+    /** 来源是 Danbooru pool 时对应的远端 id 与 URL；用于更新同步/全量核对。 */
+    val danbooruPoolId: Long? = null,
+    val danbooruPoolUrl: String? = null,
+    val auditRunning: Boolean = false,
+    val auditReport: DanbooruPoolAuditReport? = null,
     val allAssets: List<AssetLibrarySummary> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
@@ -47,6 +55,7 @@ class PoolDetailViewModel(
     private val database: NexusDatabase,
     private val poolIdText: String,
     private val libraryRoot: File,
+    private val auditEngine: DanbooruPoolAuditEngine? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(PoolDetailUiState())
@@ -69,6 +78,14 @@ class PoolDetailViewModel(
                     val pool = database.pools.findById(poolId)
                         ?: error("Pool 不存在")
                     val summary = database.poolSearch.all().firstOrNull { it.id == poolId }
+                    val danbooruPoolSource = database.pools.sourcesOf(poolId).firstOrNull {
+                        it.site.equals("danbooru", ignoreCase = true) && it.sourceKind == "pool"
+                    }
+                    val danbooruPoolId = danbooruPoolSource?.sourceId?.toLongOrNull()
+                    val danbooruPoolUrl = danbooruPoolId?.let { id ->
+                        danbooruPoolSource.url?.takeIf { it.isNotBlank() }
+                            ?: "${DanbooruClient.DEFAULT_SITE_ROOT}/pools/$id"
+                    }
                     val allAssets = database.assetLibrary.all()
                     val byId = allAssets.associateBy { it.id }
                     val members = database.pools.membersOf(poolId).mapNotNull { byId[it.assetId] }
@@ -85,6 +102,8 @@ class PoolDetailViewModel(
                         note = summary?.note.orEmpty(),
                         members = members,
                         memberWorks = memberWorks,
+                        danbooruPoolId = danbooruPoolId,
+                        danbooruPoolUrl = danbooruPoolUrl,
                         allAssets = allAssets,
                         loading = false,
                         userTags = layer.userTags(poolId),
@@ -98,9 +117,12 @@ class PoolDetailViewModel(
                     poolOrderedMembers = loaded.members
                     memberWorksById = loaded.memberWorks
                     val sort = _state.value.sort
+                    val previous = _state.value
                     _state.value = loaded.copy(
                         sort = sort,
                         members = sortPoolMembers(loaded.members, loaded.memberWorks, sort),
+                        auditRunning = previous.auditRunning,
+                        auditReport = previous.auditReport,
                     )
                 },
                 onFailure = {
@@ -124,6 +146,67 @@ class PoolDetailViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * 全量核对（只读）：拉取远端 pool 元数据与 post_ids，和本地 Pool 成员/内容比较。
+     * 不下载、不修改成员；同步进行中时拒绝启动。
+     */
+    fun auditDanbooruPool() {
+        val current = _state.value
+        val remotePoolId = current.danbooruPoolId ?: return
+        val poolId = Id.fromUuidString(poolIdText) ?: return
+        if (current.auditRunning) return
+
+        val syncTask = findLatestDanbooruPoolSyncTask(
+            DownloadQueueBus.queue.value.tasks,
+            remotePoolId,
+        )
+        if (isActivePoolSyncTask(syncTask)) {
+            _state.update {
+                it.copy(
+                    auditReport = DanbooruPoolAuditReport(
+                        poolId = poolIdText,
+                        remotePoolId = remotePoolId,
+                        error = "同步正在运行；完成后再进行全量核对。",
+                    ),
+                )
+            }
+            return
+        }
+        val engine = auditEngine
+        if (engine == null) {
+            _state.update {
+                it.copy(
+                    auditReport = DanbooruPoolAuditReport(
+                        poolId = poolIdText,
+                        remotePoolId = remotePoolId,
+                        error = "全量核对服务不可用",
+                    ),
+                )
+            }
+            return
+        }
+        val siteRoot = DanbooruUrl.parseAny(current.danbooruPoolUrl.orEmpty())
+            ?.siteRoot
+            ?: DanbooruClient.DEFAULT_SITE_ROOT
+        _state.update { it.copy(auditRunning = true, auditReport = null) }
+        viewModelScope.launch {
+            val report = runCatching {
+                engine.audit(poolId, remotePoolId, siteRoot)
+            }.getOrElse { error ->
+                DanbooruPoolAuditReport(
+                    poolId = poolIdText,
+                    remotePoolId = remotePoolId,
+                    error = "核对异常：${error.message ?: error.javaClass.simpleName}",
+                )
+            }
+            _state.update { it.copy(auditRunning = false, auditReport = report) }
+        }
+    }
+
+    fun dismissAuditReport() {
+        _state.update { it.copy(auditReport = null) }
     }
 
     fun addAsset(assetId: Id) {

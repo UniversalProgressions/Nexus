@@ -55,8 +55,11 @@ import io.github.universalprogressions.nexus.importflow.NhentaiDirectViewModel
 import io.github.universalprogressions.nexus.importflow.PixivDirectScreen
 import io.github.universalprogressions.nexus.importflow.PixivDirectViewModel
 import io.github.universalprogressions.nexus.download.DownloadQueueBus
+import io.github.universalprogressions.nexus.download.DownloadQueueService
 import io.github.universalprogressions.nexus.download.DownloadQueueScreen
 import io.github.universalprogressions.nexus.download.DownloadQueueViewModel
+import io.github.universalprogressions.nexus.download.TaskPayloads
+import io.github.universalprogressions.nexus.gallerydl.TreeScope
 import io.github.universalprogressions.nexus.importflow.SourceAttachService
 import io.github.universalprogressions.nexus.importer.NhentaiPoolImporter
 import io.github.universalprogressions.nexus.importer.layout.PoolGalleryOrganizer
@@ -309,6 +312,15 @@ fun NexusAppRoot(
         }
     }
 
+    // Danbooru pool 的更新同步复用统一队列里的 Danbooru 导入任务：
+    // 重新拉取当前 pool，只补下载本地缺失/不完整的 post，全部成功后更新 Pool 顺序与 sidecar。
+    val syncDanbooruPool: (String) -> Unit = { url ->
+        DownloadQueueService.enqueue(
+            context.applicationContext,
+            TaskPayloads.danbooruImportTask(url, TreeScope.Single),
+        )
+    }
+
     when (val current = stack.current) {
     is Route.Library -> screenState.SaveableStateProvider(current.encode()) {
       val gridState = libraryGridStates.getOrPut(current.encode()) { LazyGridState() }
@@ -381,6 +393,7 @@ fun NexusAppRoot(
                     database = AppGraph.database(context),
                     poolIdText = current.poolId,
                     libraryRoot = AppGraph.libraryRoot(context),
+                    auditEngine = AppGraph.danbooruPoolAuditEngine(context),
                 )
             }
             screenState.SaveableStateProvider(current.encode()) {
@@ -390,6 +403,10 @@ fun NexusAppRoot(
                     onDeleted = { stack.pop()?.let { stack = it } },
                     onOpenMember = { index ->
                         stack = stack.push(Route.PoolViewer(current.poolId, index))
+                    },
+                    onSyncDanbooruPool = syncDanbooruPool,
+                    onRetryDanbooruPoolSync = { taskId ->
+                        DownloadQueueService.retryTask(context.applicationContext, taskId)
                     },
                 )
             }
@@ -735,6 +752,7 @@ fun NexusAppRoot(
                         database = AppGraph.database(context),
                         poolIdText = poolId.asUuidString(),
                         libraryRoot = AppGraph.libraryRoot(context),
+                        auditEngine = AppGraph.danbooruPoolAuditEngine(context),
                     )
                 }
                 PoolDetailScreen(
@@ -743,6 +761,10 @@ fun NexusAppRoot(
                     onDeleted = { stack.pop()?.let { stack = it } },
                     onOpenMember = { index ->
                         stack = stack.push(Route.PoolViewer(poolId.asUuidString(), index))
+                    },
+                    onSyncDanbooruPool = syncDanbooruPool,
+                    onRetryDanbooruPoolSync = { taskId ->
+                        DownloadQueueService.retryTask(context.applicationContext, taskId)
                     },
                 )
             } else {

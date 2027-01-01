@@ -2,10 +2,10 @@ package io.github.universalprogressions.nexus.library
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -58,7 +58,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.universalprogressions.nexus.database.AssetLibrarySummary
 import io.github.universalprogressions.nexus.database.WorkSummary
+import io.github.universalprogressions.nexus.download.DownloadQueueBus
 import io.github.universalprogressions.nexus.model.PoolAuthority
+import io.github.universalprogressions.nexus.queue.TaskStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,8 +70,30 @@ fun PoolDetailScreen(
     onDeleted: () -> Unit,
     /** 点开第 index 个成员进入大图查看器，按 Pool 成员顺序左右翻看。 */
     onOpenMember: (Int) -> Unit = {},
+    /** 把 Danbooru pool 的更新同步任务加入统一队列。参数是远端 pool URL。 */
+    onSyncDanbooruPool: (String) -> Unit = {},
+    /** 重试上一次失败的 pool 同步任务；失败任务会挡住同 dedupeKey 的新入队。 */
+    onRetryDanbooruPoolSync: (String) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val queue by DownloadQueueBus.queue.collectAsStateWithLifecycle()
+    val syncTask = remember(queue, state.danbooruPoolId) {
+        state.danbooruPoolId?.let { id -> findLatestDanbooruPoolSyncTask(queue.tasks, id) }
+    }
+    val syncActive = isActivePoolSyncTask(syncTask)
+    val openedAt = remember { System.currentTimeMillis() }
+    var reloadedSyncVersion by remember { mutableStateOf<Long?>(null) }
+    // 同步在统一下载队列里执行；完成后刷新当前 Pool（成员/顺序/来源 metadata 可能已变）。
+    LaunchedEffect(syncTask?.id, syncTask?.status, syncTask?.updatedAt) {
+        val task = syncTask ?: return@LaunchedEffect
+        if (isTerminalPoolSyncTask(task) &&
+            task.updatedAt >= openedAt &&
+            reloadedSyncVersion != task.updatedAt
+        ) {
+            reloadedSyncVersion = task.updatedAt
+            vm.reload()
+        }
+    }
     var pickerOpen by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
@@ -122,6 +146,18 @@ fun PoolDetailScreen(
                     onDelete = { deleteConfirm = true },
                     sort = state.sort,
                     onSelectSort = vm::setSort,
+                    danbooruPoolId = state.danbooruPoolId,
+                    syncActive = syncActive,
+                    auditRunning = state.auditRunning,
+                    onSyncDanbooruPool = {
+                        val failed = syncTask?.takeIf { it.status == TaskStatus.Failed }
+                        if (failed != null) {
+                            onRetryDanbooruPoolSync(failed.id)
+                        } else {
+                            state.danbooruPoolUrl?.let(onSyncDanbooruPool)
+                        }
+                    },
+                    onAuditDanbooruPool = vm::auditDanbooruPool,
                 )
             }
         },
@@ -208,6 +244,26 @@ fun PoolDetailScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (state.auditRunning) {
+                        Text(
+                            text = "正在全量核对远端画集…",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    syncTask?.let { task ->
+                        Text(
+                            text = describeDanbooruPoolSyncTask(task),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                task.status == TaskStatus.Failed -> MaterialTheme.colorScheme.error
+                                isActivePoolSyncTask(task) -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     }
                     if (state.members.isEmpty()) {
@@ -467,12 +523,86 @@ fun PoolDetailScreen(
             },
         )
     }
+    state.auditReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = vm::dismissAuditReport,
+            title = { Text(if (report.error != null) "全量核对失败" else "全量核对完成") },
+            text = {
+                Text(
+                    text = formatDanbooruPoolAuditReport(report),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = vm::dismissAuditReport) { Text("好") }
+            },
+        )
+    }
 }
+
+internal fun formatDanbooruPoolAuditReport(report: DanbooruPoolAuditReport): String {
+    report.error?.let { return it }
+    return buildString {
+        append("画集：")
+        append(report.remoteName.ifBlank { "pool ${report.remotePoolId}" })
+        append("（#")
+        append(report.remotePoolId)
+        append("）\n核对时间：")
+        append(report.auditedAt)
+        append("\n远端 post ")
+        append(report.remotePostCount)
+        append(" 条；本地成员 ")
+        append(report.localMemberCount)
+        append(" 条；本地已有完整内容 ")
+        append(report.remotePostCount - report.missingLocalContentIds.size)
+        append(" 条。")
+        append("\n成员顺序：")
+        append(if (report.orderMatches) "一致" else "不一致")
+        append("\n来源元数据：")
+        append(if (report.sourceMetadataOutdated) "需要更新（更新同步会刷新）" else "一致")
+        if (report.missingLocalContentIds.isNotEmpty()) {
+            append("\n本地缺失/不完整（不自动下载）：")
+            append(poolIdPreview(report.missingLocalContentIds))
+        }
+        if (report.missingFromPoolIds.isNotEmpty()) {
+            append("\n远端有但不在当前本地 Pool 成员里：")
+            append(poolIdPreview(report.missingFromPoolIds))
+        }
+        if (report.extraLocalMemberIds.isNotEmpty()) {
+            append("\n本地成员中远端已不再包含：")
+            append(poolIdPreview(report.extraLocalMemberIds))
+        }
+        if (report.unmappedLocalMembers > 0) {
+            append("\n无法映射到 Danbooru post 的本地成员：")
+            append(report.unmappedLocalMembers)
+            append(" 个")
+        }
+        if (report.missingLocalContentIds.isEmpty() &&
+            report.missingFromPoolIds.isEmpty() &&
+            report.extraLocalMemberIds.isEmpty() &&
+            report.unmappedLocalMembers == 0 &&
+            report.orderMatches &&
+            !report.sourceMetadataOutdated
+        ) {
+            append("\n未发现差异。")
+        }
+        append("\n仅报告差异，不删除、不下载、不修改本地作品。")
+    }
+}
+
+private fun poolIdPreview(ids: List<Long>, max: Int = 8): String =
+    ids.take(max).joinToString(", ") +
+        if (ids.size > max) " … 另有 ${ids.size - max} 条" else ""
 
 @Composable
 private fun PoolActionToolbar(
     isUserPool: Boolean,
     canAddAsset: Boolean,
+    danbooruPoolId: Long?,
+    syncActive: Boolean,
+    auditRunning: Boolean,
+    onSyncDanbooruPool: () -> Unit,
+    onAuditDanbooruPool: () -> Unit,
     onEditNote: () -> Unit,
     onEditTags: () -> Unit,
     onEditArtists: () -> Unit,
@@ -484,49 +614,58 @@ private fun PoolActionToolbar(
 ) {
     var sortExpanded by remember { mutableStateOf(false) }
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-        // 右利手：工具栏整体靠右，拇指从右下角最容易够到；按钮多时仍可横向滚动。
-        Box(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-            contentAlignment = Alignment.CenterEnd,
+        // 右利手：工具栏整体靠右；Danbooru pool 操作变多时换行而不隐藏任何按钮。
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                ToolbarAction("编辑备注", onEditNote)
-                ToolbarAction("编辑标签", onEditTags)
-                ToolbarAction("编辑 artists", onEditArtists)
-                if (canAddAsset) ToolbarAction("添加 Asset", onAddAsset)
-                if (isUserPool) {
-                    ToolbarAction("改名", onRename)
-                    ToolbarAction("删除 Pool", onDelete, error = true)
-                }
-                Box {
-                    ToolbarAction("排序", onClick = { sortExpanded = true })
-                    DropdownMenu(
-                        expanded = sortExpanded,
-                        onDismissRequest = { sortExpanded = false },
-                    ) {
-                        PoolMemberSort.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                onClick = {
-                                    onSelectSort(option)
-                                    sortExpanded = false
-                                },
-                                leadingIcon = {
-                                    if (option == sort) {
-                                        Icon(
-                                            Icons.Default.Check,
-                                            contentDescription = "当前排序",
-                                        )
-                                    }
-                                },
-                            )
-                        }
+            if (danbooruPoolId != null) {
+                val busy = syncActive || auditRunning
+                ToolbarAction(
+                    "更新同步",
+                    onClick = onSyncDanbooruPool,
+                    enabled = !busy,
+                )
+                ToolbarAction(
+                    if (auditRunning) "核对中…" else "全量核对",
+                    onClick = onAuditDanbooruPool,
+                    enabled = !busy,
+                )
+            }
+            ToolbarAction("编辑备注", onEditNote)
+            ToolbarAction("编辑标签", onEditTags)
+            ToolbarAction("编辑 artists", onEditArtists)
+            if (canAddAsset) ToolbarAction("添加 Asset", onAddAsset)
+            if (isUserPool) {
+                ToolbarAction("改名", onRename)
+                ToolbarAction("删除 Pool", onDelete, error = true)
+            }
+            Box {
+                ToolbarAction("排序", onClick = { sortExpanded = true })
+                DropdownMenu(
+                    expanded = sortExpanded,
+                    onDismissRequest = { sortExpanded = false },
+                ) {
+                    PoolMemberSort.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                onSelectSort(option)
+                                sortExpanded = false
+                            },
+                            leadingIcon = {
+                                if (option == sort) {
+                                    Icon(
+                                        Icons.Default.Check,
+                                        contentDescription = "当前排序",
+                                    )
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -539,9 +678,11 @@ private fun ToolbarAction(
     label: String,
     onClick: () -> Unit,
     error: Boolean = false,
+    enabled: Boolean = true,
 ) {
     TextButton(
         onClick = onClick,
+        enabled = enabled,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         colors = if (error) {
             ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)

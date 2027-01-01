@@ -15,6 +15,7 @@ import io.github.universalprogressions.nexus.hashing.Sha256Hasher
 import io.github.universalprogressions.nexus.gallerydl.DanbooruClient
 import io.github.universalprogressions.nexus.gallerydl.DanbooruTreeFetcher
 import io.github.universalprogressions.nexus.importer.DanbooruMetadataBackfill
+import io.github.universalprogressions.nexus.importer.DanbooruPostImporter
 import io.github.universalprogressions.nexus.importer.GalleryImporter
 import io.github.universalprogressions.nexus.importer.WorkDeleter
 import io.github.universalprogressions.nexus.importer.layout.DanbooruLibraryWriter
@@ -28,6 +29,7 @@ import io.github.universalprogressions.nexus.importer.layout.LibraryRoot
 import io.github.universalprogressions.nexus.importer.layout.LibraryWriter
 import io.github.universalprogressions.nexus.importer.layout.WorkPoolShadowMigrationGate
 import io.github.universalprogressions.nexus.library.WorkRefresher
+import io.github.universalprogressions.nexus.library.DanbooruPoolAuditEngine
 import io.github.universalprogressions.nexus.sqlite.NexusDb
 import io.github.universalprogressions.nexus.storage.DoctorChecker
 import okhttp3.OkHttpClient
@@ -379,6 +381,20 @@ object AppGraph {
         // the new credentials immediately after the user signs in.
         authorizationProvider = { url -> DanbooruAccountStore.authorizationFor(url) },
     )
+
+    /** Danbooru pool 的只读全量核对；每次新建，不常驻。 */
+    fun danbooruPoolAuditEngine(context: Context): DanbooruPoolAuditEngine {
+        val db = database(context)
+        return DanbooruPoolAuditEngine(
+            database = db,
+            client = danbooruClient(),
+            postImporter = DanbooruPostImporter(
+                database = db,
+                deviceId = DEVICE_ID,
+                rootId = ROOT_ID,
+            ),
+        )
+    }
 
     /** e-hentai / exhentai 元数据客户端；cookie 每次请求动态读取。 */
     fun ehentaiClient(): EhentaiClient = EhentaiClient(

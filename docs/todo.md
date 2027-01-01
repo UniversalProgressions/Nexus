@@ -108,7 +108,13 @@
   工具栏；成员卡片复用库页 Work 卡片（裸 Asset 显示“第 N 项 + 来源”），点击成员进入
   `PoolViewer`，按当前显示顺序左右滑动查看。底部工具栏还提供显示排序：默认“Pool 顺序”，
   其余沿用库页的添加时间 / Danbooru 根 ID 排序；排序只改显示与查看器翻看顺序，不改写 Pool
-  成员持久化顺序。来源 Work 的用户层仍走旧 Work 详情/作者匹配路径。Work 库列表现已排除存在同 id
+  成员持久化顺序。Danbooru 来源 Pool 详情底部另有“更新同步”和“全量核对”：更新同步复用
+  统一队列里的 Danbooru 导入任务，拉取远端当前画集，只补下载本地缺失/不完整 post；全部
+  成功后用 DanbooruPoolRecorder 更新成员顺序、来源 metadata 与 `.nexus-pool.json`（保留
+  用户层；有下载失败时不更新 Pool，再点更新同步会重试失败任务）。全量核对只读拉取远端
+  pool 的 `post_ids`，对比本地成员顺序、远端新增/移除、本地完整性与无法映射成员、来源
+  metadata，仅报告不下载也不修改本地数据。来源 Work 的用户层仍走旧 Work 详情/作者匹配
+  路径。Work 库列表现已排除存在同 id
   Pool 的旧 Work 投影，旧 Work 详情入口会改开
   Pool 详情；迁移前旧 Work 行保留，最终化成功后删除 Pool 投影 Work。多页 Pixiv 的新导入
   与检查更新已切换为 Pool 原生管线（PixivPoolImporter / PixivPoolGalleryDownloader /
