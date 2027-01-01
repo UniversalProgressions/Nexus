@@ -56,13 +56,6 @@
     AI 生成判定来源、哈希去重、按作者切分和训练前视觉近似重复检查；具体方案由用户
     进一步说明。
 
-- [ ] **LoRA 训练保存策略简化（待确认）**
-  当前 `training_web.py` 使用 `--save_every_n_epochs 1` 和 `--save_state`，每个
-  epoch 都保存 LoRA checkpoint 与 `-state` 目录。用户认为不需要保留每个迭代阶段，
-  只需最后一个阶段；需要确认是关闭 state、只保留最终 LoRA，还是只保留一份“最新”
-  state 用于中断恢复。旧的“从任意 epoch state 续训 API/UI”不再作为计划待办。
-  相关说明见 [LoRA 导出与训练设计](../../nexus-companion/docs/lora-workflow-design.md)。
-
 ## 候补 / 可延迟
 
 - [ ] **从其它位置导入收藏备份**：v1 只能从手机 `Nexus/backups/` 列出
